@@ -82219,15 +82219,15 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
       <button id="sw-btn-scan-all" class="sw-btn sw-btn-scan" title="Quét toàn bộ CVE">
         <i class="fa-solid fa-magnifying-glass-chart"></i> Quét CVE
       </button>
-      <button id="sw-btn-import" class="sw-btn">
+      ${swCanRole('analyst') ? `<button id="sw-btn-import" class="sw-btn">
         <i class="fa-solid fa-file-import"></i> Nhập CSV
-      </button>
+      </button>` : ''}
       <button id="sw-btn-export" class="sw-btn">
         <i class="fa-solid fa-file-export"></i> Xuất CSV
       </button>
-      <button id="sw-btn-add" class="sw-btn sw-btn-primary">
+      ${swCanRole('analyst') ? `<button id="sw-btn-add" class="sw-btn sw-btn-primary">
         <i class="fa-solid fa-plus"></i> Thêm mới
-      </button>
+      </button>` : ''}
     </div>
   </div>
 
@@ -82758,15 +82758,15 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
   </select>
   <div class="sw-toolbar-sep"></div>
   <span class="sw-count-badge">${escapeHtml(String(swState.libraries.length))} thư viện</span>
-  <button id="sw-lib-import" class="sw-btn">
+  ${swCanRole('analyst') ? `<button id="sw-lib-import" class="sw-btn">
     <i class="fa-solid fa-file-import"></i> Nhập CSV
-  </button>
+  </button>` : ''}
   <button id="sw-lib-export" class="sw-btn">
     <i class="fa-solid fa-file-export"></i> Xuất CSV
   </button>
-  <button id="sw-lib-add" class="sw-btn sw-btn-primary">
+  ${swCanRole('analyst') ? `<button id="sw-lib-add" class="sw-btn sw-btn-primary">
     <i class="fa-solid fa-plus"></i> Thêm mới
-  </button>
+  </button>` : ''}
 </div>`;
 
         if (swState.libraries.length === 0) {
@@ -82830,6 +82830,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
             await swFetchSummary();
         } catch (e) {
             console.error('sw load error', e);
+            swShowToast('Tải dữ liệu thất bại. Vui lòng thử lại.', 'error');
         }
         swRender();
     }
@@ -82879,7 +82880,12 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
         const name = asset ? asset.software_name : String(assetId);
         if (!confirm(`Xóa "${name}" và tất cả cảnh báo liên quan?`)) return;
         try {
-            await fetch(`${SW_API}/assets/${assetId}`, { method: 'DELETE' });
+            const r = await fetch(`${SW_API}/assets/${assetId}`, { method: 'DELETE' });
+            if (!r.ok) {
+                const d = await r.json().catch(() => ({}));
+                swShowToast(d.detail || 'Xóa thất bại', 'error');
+                return;
+            }
             await swLoadAndRender();
         } catch (e) {
             swShowToast('Lỗi xóa: ' + e.message, 'error');
@@ -82888,13 +82894,21 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
 
     async function swAckAlert(alertId) {
         try {
-            await fetch(`${SW_API}/alerts/ack`, {
+            const r = await fetch(`${SW_API}/alerts/ack`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ alert_id: alertId }),
             });
+            if (!r.ok) {
+                const d = await r.json().catch(() => ({}));
+                swShowToast(d.detail || 'Không thể đánh dấu, thử lại.', 'error');
+                return;
+            }
             await swLoadAndRender();
-        } catch (e) { console.error(e); }
+        } catch (e) {
+            console.error(e);
+            swShowToast('Không thể đánh dấu, thử lại.', 'error');
+        }
     }
 
     async function swAckAll() {
@@ -82919,9 +82933,16 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
     async function swDeleteAlert(alertId) {
         if (!confirm('Xóa cảnh báo CVE này?')) return;
         try {
-            await fetch(`${SW_API}/alerts/${alertId}`, { method: 'DELETE' });
+            const r = await fetch(`${SW_API}/alerts/${alertId}`, { method: 'DELETE' });
+            if (!r.ok) {
+                const d = await r.json().catch(() => ({}));
+                swShowToast(d.detail || 'Xóa thất bại', 'error');
+                return;
+            }
             await swLoadAndRender();
-        } catch (e) { console.error(e); }
+        } catch (e) {
+            swShowToast('Lỗi xóa: ' + e.message, 'error');
+        }
     }
 
     async function swShowCveModal(alertId) {
@@ -83119,7 +83140,12 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
     async function swDeleteLibrary(libId) {
         if (!confirm('Xóa thư viện này?')) return;
         try {
-            await fetch(`${SW_API}/libraries/${libId}`, { method: 'DELETE' });
+            const r = await fetch(`${SW_API}/libraries/${libId}`, { method: 'DELETE' });
+            if (!r.ok) {
+                const d = await r.json().catch(() => ({}));
+                swShowToast(d.detail || 'Xóa thất bại', 'error');
+                return;
+            }
             await swFetchLibraries();
             swRenderTabContent();
         } catch (e) {
