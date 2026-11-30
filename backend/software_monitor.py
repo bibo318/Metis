@@ -840,7 +840,8 @@ def scan_asset(asset_id: int) -> Dict:
                 new_row = conn.execute("SELECT changes()").fetchone()[0] > 0
                 if new_row:
                     found += 1
-                    if severity in ("CRITICAL", "HIGH") and (is_kev or epss >= 0.5):
+                    _epss_threshold = float(get_setting("webhook_epss_threshold", "0.5"))
+                    if severity in ("CRITICAL", "HIGH") and (is_kev or epss >= _epss_threshold):
                         try:
                             notify_webhook(cve, sw_name, asset.get("environment", ""),
                                            severity, bool(is_kev), epss, fixed_version)

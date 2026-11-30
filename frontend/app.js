@@ -82334,12 +82334,17 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
                     <input type="url" id="sw-webhook-url" placeholder="https://ntfy.sh/my-topic hoặc Slack/Discord webhook URL" value="${escapeHtml(cfg.webhook_url||'')}" style="width:100%;padding:7px 10px;background:rgba(10,14,23,0.95);border:1px solid rgba(255,255,255,0.1);border-radius:5px;color:var(--text-main);font-size:0.85rem;">
                     <div style="font-size:0.72rem;color:var(--text-muted);margin-top:4px;">Hỗ trợ ntfy.sh (thông báo điện thoại), Slack Incoming Webhook, Discord Webhook</div>
                 </div>
+                <div class="sw-form-row" style="margin-top:14px;">
+                    <label>Ngưỡng EPSS cảnh báo</label>
+                    <input type="number" id="sw-epss-threshold" min="0" max="1" step="0.01" value="${escapeHtml(String(cfg.webhook_epss_threshold ?? 0.5))}" style="width:100px;padding:7px 10px;background:rgba(10,14,23,0.95);border:1px solid rgba(255,255,255,0.1);border-radius:5px;color:var(--text-main);font-size:0.85rem;">
+                    <div style="font-size:0.72rem;color:var(--text-muted);margin-top:4px;">0.0 → 1.0 — CVE CRITICAL/HIGH có EPSS ≥ ngưỡng này sẽ được gửi thông báo (mặc định 0.5)</div>
+                </div>
                 <div style="display:flex;align-items:center;gap:10px;margin:10px 0 6px;">
                     <input type="checkbox" id="sw-webhook-enabled" ${cfg.webhook_enabled ? 'checked' : ''} style="accent-color:var(--accent);width:16px;height:16px;">
                     <label for="sw-webhook-enabled" style="font-size:0.85rem;color:var(--text-main);cursor:pointer;">Kích hoạt thông báo</label>
                 </div>
                 <div style="font-size:0.78rem;color:var(--text-muted);margin-bottom:16px;padding:8px;background:rgba(255,255,255,0.03);border-radius:6px;">
-                    Gửi thông báo khi phát hiện CVE mới <strong>CRITICAL</strong> hoặc <strong>HIGH</strong> với KEV hoặc EPSS ≥ 50%
+                    Gửi thông báo khi phát hiện CVE mới <strong>CRITICAL</strong> hoặc <strong>HIGH</strong> với KEV hoặc EPSS ≥ ngưỡng
                 </div>
                 <div style="display:flex;gap:8px;">
                     <button class="sw-btn sw-btn-primary" id="sw-webhook-save"><i class="fa-solid fa-floppy-disk"></i> Lưu cài đặt</button>
@@ -82352,7 +82357,8 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
                 const enabled = document.getElementById('sw-webhook-enabled').checked;
                 const msg = document.getElementById('sw-settings-msg');
                 try {
-                    const r = await fetch('/api/software-watch/settings', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({webhook_url:url, webhook_enabled:enabled})});
+                    const threshold = parseFloat(document.getElementById('sw-epss-threshold')?.value ?? '0.5');
+                    const r = await fetch('/api/software-watch/settings', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({webhook_url:url, webhook_enabled:enabled, webhook_epss_threshold: isNaN(threshold) ? 0.5 : threshold})});
                     const d = await r.json();
                     if (r.ok) { msg.style.color='#2ed573'; msg.textContent='✓ Đã lưu cài đặt'; }
                     else { msg.style.color='var(--danger)'; msg.textContent='Lỗi: '+(d.detail||'Không thể lưu'); }

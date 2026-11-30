@@ -946,6 +946,7 @@ def sw_get_settings(user: dict = Depends(require_role("viewer"))):
     return {
         "webhook_url": sw_mod.get_setting("webhook_url", ""),
         "webhook_enabled": sw_mod.get_setting("webhook_enabled", "1") == "1",
+        "webhook_epss_threshold": float(sw_mod.get_setting("webhook_epss_threshold", "0.5")),
     }
 
 
@@ -958,6 +959,12 @@ def sw_save_settings(payload: dict = Body(...), user: dict = Depends(require_rol
         sw_mod.save_setting("webhook_url", url)
     if "webhook_enabled" in payload:
         sw_mod.save_setting("webhook_enabled", "1" if payload["webhook_enabled"] else "0")
+    if "webhook_epss_threshold" in payload:
+        try:
+            threshold = max(0.0, min(1.0, float(payload["webhook_epss_threshold"])))
+        except (ValueError, TypeError):
+            threshold = 0.5
+        sw_mod.save_setting("webhook_epss_threshold", str(threshold))
     return {"ok": True}
 
 
