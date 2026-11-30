@@ -122,6 +122,7 @@ def init_db():
             "ALTER TABLE sw_alerts ADD COLUMN fixed_version TEXT DEFAULT ''",
             "ALTER TABLE sw_alerts ADD COLUMN sources_json TEXT DEFAULT '[]'",
             "ALTER TABLE sw_alerts ADD COLUMN kev_due_date TEXT DEFAULT ''",
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_sw_lib_unique ON sw_libraries(system_name, library_name)",
         ]:
             try:
                 conn.execute(col_def)
@@ -244,8 +245,18 @@ def get_assets(search: str = "", environment: str = "") -> List[Dict]:
     init_db()
     conn = _connect()
     try:
+        where_parts = ["1=1"]
+        params: list = []
+        if search:
+            where_parts.append("(a.software_name LIKE ? OR a.system_name LIKE ? OR a.vendor LIKE ? OR a.environment LIKE ?)")
+            like = f"%{search}%"
+            params += [like, like, like, like]
+        if environment:
+            where_parts.append("a.environment LIKE ?")
+            params.append(f"%{environment}%")
+        where = " AND ".join(where_parts)
         rows = conn.execute(
-            "SELECT a.*, "
+            f"SELECT a.*, "
             "(SELECT COUNT(*) FROM sw_alerts al WHERE al.asset_id=a.id AND al.status='new') as new_alerts,"
             "(SELECT COUNT(*) FROM sw_alerts al WHERE al.asset_id=a.id) as total_alerts,"
             "(SELECT al.severity FROM sw_alerts al WHERE al.asset_id=a.id AND al.status='new' ORDER BY CASE al.severity WHEN 'CRITICAL' THEN 1 WHEN 'HIGH' THEN 2 WHEN 'MEDIUM' THEN 3 WHEN 'LOW' THEN 4 ELSE 5 END LIMIT 1) as top_severity,"
@@ -253,21 +264,10 @@ def get_assets(search: str = "", environment: str = "") -> List[Dict]:
             "(SELECT CAST(MIN(al.kev_due_date) AS TEXT) FROM sw_alerts al WHERE al.asset_id=a.id AND al.status='new' AND al.is_kev=1 AND al.kev_due_date!='') as nearest_kev_due,"
             "(SELECT CAST(ROUND(MIN(CAST((julianday(al.kev_due_date) - julianday('now')) AS REAL))) AS INTEGER) FROM sw_alerts al WHERE al.asset_id=a.id AND al.status='new' AND al.is_kev=1 AND al.kev_due_date!='') as kev_days_left,"
             "(SELECT CAST(ROUND(SUM(CASE al.severity WHEN 'CRITICAL' THEN al.epss*3 WHEN 'HIGH' THEN al.epss*2 WHEN 'MEDIUM' THEN al.epss ELSE al.epss*0.3 END * CASE WHEN al.is_kev=1 THEN 1.5 ELSE 1.0 END)*10) AS INTEGER) FROM sw_alerts al WHERE al.asset_id=a.id AND al.status='new') as risk_score "
-            "FROM sw_assets a ORDER BY a.system_name, a.software_name"
+            f"FROM sw_assets a WHERE {where} ORDER BY a.system_name, a.software_name",
+            params
         ).fetchall()
-        result = []
-        for r in rows:
-            d = dict(r)
-            if search:
-                s = search.lower()
-                if not any(s in str(d.get(f) or "").lower() for f in
-                           ["system_name", "software_name", "vendor", "environment"]):
-                    continue
-            if environment:
-                if environment.lower() not in (d.get("environment") or "").lower():
-                    continue
-            result.append(d)
-        return result
+        return [dict(r) for r in rows]
     finally:
         conn.close()
 

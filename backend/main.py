@@ -727,6 +727,8 @@ def sw_delete_asset(asset_id: int, user: dict = Depends(require_role("admin"))):
 
 @app.post("/api/software-watch/import")
 async def sw_import_csv(file: UploadFile = File(...), replace: bool = False, full_reset: bool = False, user: dict = Depends(require_role("analyst"))):
+    if not (file.filename or "").lower().endswith(".csv"):
+        raise HTTPException(status_code=400, detail="Chỉ chấp nhận file .csv")
     MAX_CSV_BYTES = 5 * 1024 * 1024  # 5MB
     try:
         content = await file.read(MAX_CSV_BYTES + 1)
@@ -767,8 +769,6 @@ def sw_get_alerts(asset_id: Optional[int] = None, status: str = "",
 @app.get("/api/software-watch/alerts/{alert_id}")
 def sw_get_alert_detail(alert_id: int, user: dict = Depends(require_role("viewer"))):
     try:
-        result = sw_mod.get_alerts()
-        # Tìm trong toàn bộ alerts không filter
         conn = sw_mod._connect()
         try:
             row = conn.execute(
@@ -901,6 +901,8 @@ def sw_delete_library(lib_id: int, user: dict = Depends(require_role("admin"))):
 
 @app.post("/api/software-watch/libraries/import")
 async def sw_import_libraries_csv(file: UploadFile = File(...), user: dict = Depends(require_role("analyst"))):
+    if not (file.filename or "").lower().endswith(".csv"):
+        raise HTTPException(status_code=400, detail="Chỉ chấp nhận file .csv")
     MAX_CSV_BYTES = 5 * 1024 * 1024  # 5MB
     try:
         content = await file.read(MAX_CSV_BYTES + 1)
