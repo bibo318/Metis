@@ -726,14 +726,14 @@ def sw_delete_asset(asset_id: int, user: dict = Depends(require_role("admin"))):
         raise HTTPException(500, str(exc))
 
 @app.post("/api/software-watch/import")
-async def sw_import_csv(file: UploadFile = File(...), replace: bool = False, user: dict = Depends(require_role("analyst"))):
+async def sw_import_csv(file: UploadFile = File(...), replace: bool = False, full_reset: bool = False, user: dict = Depends(require_role("analyst"))):
     MAX_CSV_BYTES = 5 * 1024 * 1024  # 5MB
     try:
         content = await file.read(MAX_CSV_BYTES + 1)
         if len(content) > MAX_CSV_BYTES:
             raise HTTPException(413, "File CSV quá lớn (tối đa 5MB)")
         text = content.decode("utf-8-sig", errors="replace")
-        return sw_mod.import_csv(text, replace=replace)
+        return sw_mod.import_csv(text, replace=replace, full_reset=full_reset)
     except HTTPException:
         raise
     except Exception as exc:
@@ -908,6 +908,8 @@ async def sw_import_libraries_csv(file: UploadFile = File(...), user: dict = Dep
             raise HTTPException(413, "File CSV quá lớn (tối đa 5MB)")
         text = content.decode("utf-8-sig", errors="replace")
         return sw_mod.import_libraries_csv(text)
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(500, str(exc))
 

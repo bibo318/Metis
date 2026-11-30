@@ -320,7 +320,7 @@ def delete_asset(asset_id: int) -> Dict:
         conn.close()
 
 
-def import_csv(csv_text: str, replace: bool = False) -> Dict:
+def import_csv(csv_text: str, replace: bool = False, full_reset: bool = False) -> Dict:
     """Import danh sách phần mềm từ CSV (hỗ trợ cả tiếng Việt và tiếng Anh)."""
     init_db()
     reader = csv.DictReader(io.StringIO(csv_text.strip()))
@@ -365,7 +365,8 @@ def import_csv(csv_text: str, replace: bool = False) -> Dict:
     conn = _connect()
     try:
         if replace:
-            conn.execute("DELETE FROM sw_alerts")
+            if full_reset:
+                conn.execute("DELETE FROM sw_alerts")
             conn.execute("DELETE FROM sw_assets")
 
         added = skipped = 0
@@ -501,7 +502,7 @@ def ack_all_alerts(asset_id: Optional[int] = None) -> Dict:
     init_db()
     conn = _connect()
     try:
-        if asset_id:
+        if asset_id is not None:
             cur = conn.execute(
                 "UPDATE sw_alerts SET status='acknowledged' WHERE asset_id=? AND status='new'",
                 (asset_id,)
