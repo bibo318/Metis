@@ -402,7 +402,8 @@ def export_csv() -> str:
 # ── Alerts ────────────────────────────────────────────────────────────────────
 
 def get_alerts(asset_id: Optional[int] = None, status: str = "",
-               severity: str = "", page: int = 1, per_page: int = 100) -> Dict:
+               severity: str = "", cve_id: str = "",
+               page: int = 1, per_page: int = 100) -> Dict:
     init_db()
     conn = _connect()
     try:
@@ -417,6 +418,9 @@ def get_alerts(asset_id: Optional[int] = None, status: str = "",
         if severity:
             clauses.append("al.severity=?")
             params.append(severity.upper())
+        if cve_id:
+            clauses.append("al.cve_id=?")
+            params.append(cve_id.upper())
         where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
         per_page = max(10, min(per_page, 500))
         page = max(1, page)

@@ -82228,7 +82228,11 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
             btn.addEventListener('click', () => {
                 swState.tab = btn.dataset.swTab;
                 swState.selectedAsset = null;
-                swRenderTabContent();
+                if (swState.tab === 'alerts' || swState.tab === 'libraries') {
+                    swLoadAndRender();
+                } else {
+                    swRenderTabContent();
+                }
             });
         });
 
@@ -82353,7 +82357,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
                     groups[g].push(a);
                 }
                 for (const [gName, gAssets] of Object.entries(groups)) {
-                    rows += `<tr class="sw-group-header"><td colspan="7"><i class="fa-solid fa-server" style="margin-right:6px;"></i>${escapeHtml(gName)} <span style="font-weight:400;font-size:0.78rem;opacity:0.7;">(${gAssets.length})</span></td></tr>`;
+                    rows += `<tr class="sw-group-header"><td colspan="8"><i class="fa-solid fa-server" style="margin-right:6px;"></i>${escapeHtml(gName)} <span style="font-weight:400;font-size:0.78rem;opacity:0.7;">(${gAssets.length})</span></td></tr>`;
                     for (const a of gAssets) {
                         rows += swAssetRow(a);
                     }
@@ -82833,6 +82837,8 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ asset_id: swState.selectedAsset || null }),
             });
+            await swFetchSummary();
+            swRenderTabContent();
         } catch (e) {
             console.error(e);
             await swLoadAndRender();
@@ -82882,13 +82888,18 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
     ${srcList ? `<div style="margin-bottom:14px;"><div style="font-size:0.78rem;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:8px;">Nguồn tình báo</div>${srcList}</div>` : ''}
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
       <a href="https://nvd.nist.gov/vuln/detail/${encodeURIComponent(al.cve_id||'')}" target="_blank" rel="noopener" class="sw-btn" style="text-decoration:none;"><i class="fa-solid fa-arrow-up-right-from-square"></i> Mở NVD</a>
-      ${al.status==='new' ? `<button class="sw-btn sw-btn-primary" onclick="swAckAlert(${escapeHtml(String(al.id))});document.getElementById('sw-cve-modal-overlay').remove()"><i class="fa-solid fa-check"></i> Đã xem</button>` : ''}
+      ${al.status==='new' ? `<button id="sw-modal-ack-btn" class="sw-btn sw-btn-primary"><i class="fa-solid fa-check"></i> Đã xem</button>` : ''}
     </div>
   </div>
 </div>`;
         document.body.insertAdjacentHTML('beforeend', html);
-        document.getElementById('sw-cve-modal-overlay').addEventListener('click', e => {
+        const overlay = document.getElementById('sw-cve-modal-overlay');
+        overlay.addEventListener('click', e => {
             if (e.target.id === 'sw-cve-modal-overlay') e.target.remove();
+        });
+        overlay.querySelector('#sw-modal-ack-btn')?.addEventListener('click', () => {
+            swAckAlert(al.id);
+            overlay.remove();
         });
     }
 

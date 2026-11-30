@@ -2860,7 +2860,9 @@
 
         { id: 'azure_openai', label: 'Azure OpenAI', endpoint: 'https://YOUR-RESOURCE.openai.azure.com/openai/deployments/YOUR-DEPLOYMENT/chat/completions?api-version=2024-06-01', model: 'YOUR-DEPLOYMENT', api_key_required: true, adapter: 'azure_openai' },
 
-        { id: 'openai_compatible', label: 'Custom OpenAI-compatible', endpoint: 'https://api.openai.com/v1/chat/completions', model: 'gpt-4o-mini', api_key_required: true, adapter: 'openai_compatible' }
+        { id: 'openai_compatible', label: 'Custom OpenAI-compatible', endpoint: 'https://api.openai.com/v1/chat/completions', model: 'gpt-4o-mini', api_key_required: true, adapter: 'openai_compatible' },
+
+        { id: '9router', label: '9Router (Local Proxy)', endpoint: 'http://localhost:20128/v1', model: 'gpt-4o-mini', api_key_required: false, adapter: 'openai_compatible' }
 
     ];
 
@@ -2950,7 +2952,11 @@
 
             'ai-timeout': s.timeout_seconds || 30,
 
-            'ai-max-tokens': s.max_output_tokens || 2200
+            'ai-max-tokens': s.max_output_tokens || 2200,
+
+            'ai-model-deep': s.model_deep || '',
+
+            'ai-daily-budget': s.daily_budget_usd ?? 0
 
         };
 
@@ -3066,7 +3072,11 @@
 
             timeout_seconds: Number(document.getElementById('ai-timeout')?.value || 30),
 
-            max_output_tokens: Number(document.getElementById('ai-max-tokens')?.value || 2200)
+            max_output_tokens: Number(document.getElementById('ai-max-tokens')?.value || 2200),
+
+            model_deep: document.getElementById('ai-model-deep')?.value?.trim() || '',
+
+            daily_budget_usd: parseFloat(document.getElementById('ai-daily-budget')?.value || 0)
 
         };
 
@@ -3154,6 +3164,10 @@
                 <label>Timeout Seconds<input type="number" id="ai-timeout" min="5" max="120" step="1"></label>
 
                 <label>Max Output Tokens<input type="number" id="ai-max-tokens" min="128" max="8000" step="128"></label>
+
+                <label>Model chuyên sâu<input type="text" id="ai-model-deep" placeholder="Để trống = dùng model chính"></label>
+
+                <label>Ngân sách AI/ngày (USD, 0 = không giới hạn)<input type="number" id="ai-daily-budget" min="0" step="0.01"></label>
 
             </div>
 
