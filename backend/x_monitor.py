@@ -19,12 +19,13 @@ from typing import Any
 from urllib.parse import urlparse, urlunparse
 
 from intel_query import query_twitter_user_tweets
+import x_providers
 
-logger = logging.getLogger("mantis.x_monitor")
+logger = logging.getLogger("metis.x_monitor")
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "data")
-DB_PATH = os.environ.get("MANTIS_X_MONITOR_DB") or os.path.join(DATA_DIR, "x_monitor.db")
+DB_PATH = os.environ.get("METIS_X_MONITOR_DB") or os.environ.get("MANTIS_X_MONITOR_DB") or os.path.join(DATA_DIR, "x_monitor.db")
 SEED_PATH = os.path.join(DATA_DIR, "x_monitor_accounts_seed.txt")
 
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{1,15}$")
@@ -716,16 +717,19 @@ def _classify_error_status(message: str) -> str:
     return "provider_error"
 
 
-def _query_timeline_with_retry(username: str, twitter_key: str, cursor: str, max_retries: int, force_refresh: bool) -> dict:
+def _query_timeline_with_retry(username: str, twitter_key: str, cursor: str, max_retries: int, force_refresh: bool, provider: str = "twitterapi") -> dict:
     attempt = 0
     while True:
-        data = query_twitter_user_tweets(
-            username,
-            twitter_key,
-            cursor=cursor,
-            include_replies=False,
-            force_refresh=force_refresh,
-        )
+        if provider and provider != "twitterapi":
+            data = x_providers.fetch_timeline_page(provider, username, credential=twitter_key, cursor=cursor)
+        else:
+            data = query_twitter_user_tweets(
+                username,
+                twitter_key,
+                cursor=cursor,
+                include_replies=False,
+                force_refresh=force_refresh,
+            )
         if not (isinstance(data, dict) and data.get("error") and "timeout" in str(data.get("error")).lower()):
             return data
         if attempt >= max_retries:
@@ -734,7 +738,7 @@ def _query_timeline_with_retry(username: str, twitter_key: str, cursor: str, max
         time.sleep(min(0.25 * (2 ** (attempt - 1)), 1.0))
 
 
-def collect_account_timeline(row: sqlite3.Row, twitter_key: str, conn: sqlite3.Connection, start: str, end: str, max_pages: int, mode: str = "monitor") -> dict:
+def collect_account_timeline(row: sqlite3.Row, twitter_key: str, conn: sqlite3.Connection, start: str, end: str, max_pages: int, mode: str = "monitor", provider: str = "twitterapi") -> dict:
     normalized: list[dict] = []
     cursor = ""
     seen_cursors: set[str] = set()
@@ -750,7 +754,7 @@ def collect_account_timeline(row: sqlite3.Row, twitter_key: str, conn: sqlite3.C
     max_retries = 1
     historical = mode == "backfill"
     while pages < max_pages:
-        data = _query_timeline_with_retry(row["username"], twitter_key, cursor, max_retries, force_refresh=True)
+        data = _query_timeline_with_retry(row["username"], twitter_key, cursor, max_retries, force_refresh=True, provider=provider)
         api_requests += 1
         if isinstance(data, dict) and data.get("error"):
             if "timeout" in str(data.get("error")).lower():
@@ -854,7 +858,8 @@ def collect(payload: dict) -> dict:
     init_db()
     started_at = time.time()
     twitter_key = (payload.get("twitter_key") or "").strip()
-    if not twitter_key:
+    x_provider = x_providers.normalize_provider(payload.get("x_provider") or "twitterapi") or "twitterapi"
+    if not twitter_key and x_providers.provider_requires_key(x_provider):
         return {
             "ok": False,
             "reason": "Twitter/X API key is required for X Monitor account timeline collection.",
@@ -906,7 +911,7 @@ def collect(payload: dict) -> dict:
             conn.execute("UPDATE x_accounts SET last_checked_at = ?, collection_status = 'collecting', collection_error = '' WHERE id = ?", (ts, row["id"]))
             conn.commit()
             try:
-                result = collect_account_timeline(row, twitter_key, conn, start, end, max_pages, mode=mode)
+                result = collect_account_timeline(row, twitter_key, conn, start, end, max_pages, mode=mode, provider=x_provider)
                 collected += int(result.get("collected") or 0)
                 provider_tweets += int(result.get("provider_tweets") or 0)
                 normalized_posts += int(result.get("normalized_posts") or 0)
