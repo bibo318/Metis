@@ -82131,6 +82131,10 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
 
     // ── API Calls ─────────────────────────────────────────────────────────
 
+    function swCanRole(r) {
+        return window.authHasRole ? window.authHasRole(r) : true;
+    }
+
     async function swFetchSummary() {
         try {
             const r = await fetch(`${SW_API}/summary`);
@@ -82500,9 +82504,9 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
   })()}</td>
   <td>${newCount > 0 ? `<span class="sw-sev-badge ${swSevClass(topSev)}" style="margin-right:4px;">${escapeHtml(String(newCount))} mới</span>` : '<span style="color:var(--text-muted);font-size:0.8rem;">Không có</span>'}</td>
   <td style="white-space:nowrap;">
-    <button class="sw-btn-scan" data-id="${escapeHtml(String(a.id))}" title="Quét CVE" style="background:none;border:none;color:var(--accent);cursor:pointer;padding:3px 8px;font-size:0.85rem;"><i class="fa-solid fa-magnifying-glass"></i></button>
-    <button class="sw-btn-edit" data-id="${escapeHtml(String(a.id))}" title="Sửa" style="background:none;border:none;color:var(--text-secondary);cursor:pointer;padding:3px 8px;font-size:0.85rem;"><i class="fa-solid fa-pen"></i></button>
-    <button class="sw-btn-del" data-id="${escapeHtml(String(a.id))}" title="Xóa" style="background:none;border:none;color:#ef4444;cursor:pointer;padding:3px 8px;font-size:0.85rem;"><i class="fa-solid fa-trash"></i></button>
+    ${swCanRole('analyst') ? `<button class="sw-btn-scan" data-id="${escapeHtml(String(a.id))}" title="Quét CVE" style="background:none;border:none;color:var(--accent);cursor:pointer;padding:3px 8px;font-size:0.85rem;"><i class="fa-solid fa-magnifying-glass"></i></button>` : ''}
+    ${swCanRole('analyst') ? `<button class="sw-btn-edit" data-id="${escapeHtml(String(a.id))}" title="Sửa" style="background:none;border:none;color:var(--text-secondary);cursor:pointer;padding:3px 8px;font-size:0.85rem;"><i class="fa-solid fa-pen"></i></button>` : ''}
+    ${swCanRole('admin') ? `<button class="sw-btn-del" data-id="${escapeHtml(String(a.id))}" title="Xóa" style="background:none;border:none;color:#ef4444;cursor:pointer;padding:3px 8px;font-size:0.85rem;"><i class="fa-solid fa-trash"></i></button>` : ''}
   </td>
 </tr>`;
     }
@@ -82688,8 +82692,8 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
   <td style="line-height:1.6;">${srcBadges}</td>
   <td>${escapeHtml(swFmt(al.published))}</td>
   <td style="white-space:nowrap;">
-    ${al.status === 'new' ? `<button class="sw-btn-ack" data-id="${escapeHtml(String(al.id))}" title="Đánh dấu đã xem" style="background:none;border:none;color:var(--accent);cursor:pointer;padding:3px 6px;"><i class="fa-solid fa-check"></i></button>` : ''}
-    <button class="sw-btn-del-al" data-id="${escapeHtml(String(al.id))}" title="Xóa" style="background:none;border:none;color:#ef4444;cursor:pointer;padding:3px 6px;"><i class="fa-solid fa-trash"></i></button>
+    ${al.status === 'new' && swCanRole('analyst') ? `<button class="sw-btn-ack" data-id="${escapeHtml(String(al.id))}" title="Đánh dấu đã xem" style="background:none;border:none;color:var(--accent);cursor:pointer;padding:3px 6px;"><i class="fa-solid fa-check"></i></button>` : ''}
+    ${swCanRole('admin') ? `<button class="sw-btn-del-al" data-id="${escapeHtml(String(al.id))}" title="Xóa" style="background:none;border:none;color:#ef4444;cursor:pointer;padding:3px 6px;"><i class="fa-solid fa-trash"></i></button>` : ''}
   </td>
 </tr>`;
             }
@@ -82784,8 +82788,8 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
   <td><span class="sw-lib-status sw-lib-status-${st.toLowerCase()}">${escapeHtml(st)}</span></td>
   <td style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(lib.notes || '—')}</td>
   <td style="white-space:nowrap;">
-    <button class="sw-lib-btn-edit" data-id="${escapeHtml(String(lib.id))}" title="Sửa" style="background:none;border:none;color:var(--text-secondary);cursor:pointer;padding:3px 6px;"><i class="fa-solid fa-pen"></i></button>
-    <button class="sw-lib-btn-del" data-id="${escapeHtml(String(lib.id))}" title="Xóa" style="background:none;border:none;color:#ef4444;cursor:pointer;padding:3px 6px;"><i class="fa-solid fa-trash"></i></button>
+    ${swCanRole('analyst') ? `<button class="sw-lib-btn-edit" data-id="${escapeHtml(String(lib.id))}" title="Sửa" style="background:none;border:none;color:var(--text-secondary);cursor:pointer;padding:3px 6px;"><i class="fa-solid fa-pen"></i></button>` : ''}
+    ${swCanRole('admin') ? `<button class="sw-lib-btn-del" data-id="${escapeHtml(String(lib.id))}" title="Xóa" style="background:none;border:none;color:#ef4444;cursor:pointer;padding:3px 6px;"><i class="fa-solid fa-trash"></i></button>` : ''}
   </td>
 </tr>`;
             }
