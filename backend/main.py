@@ -3,7 +3,7 @@
 # Xem NOTICE.md để biết chi tiết attribution
 import json
 import binary_lab as binary_lab_mod
-from fastapi import Body, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import Body, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
 import requests
 from typing import Any, Dict, List, Optional
@@ -93,7 +93,7 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] [%(threadName)s] %(name)s: %(message)s",
 )
-logger = logging.getLogger("mantis.startup")
+logger = logging.getLogger("metis.startup")
 
 
 def _mantis_env(*names: str, default: str = "") -> str:
@@ -111,6 +111,7 @@ def _timed_task(name: str, func, *args, **kwargs):
     started = time.monotonic()
     logger.info("startup task started: %s", name)
     _startup_status[name] = {"state": "running", "started_at": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    startup_progress.start(name)
     try:
         result = func(*args, **kwargs)
         elapsed = time.monotonic() - started
@@ -120,6 +121,7 @@ def _timed_task(name: str, func, *args, **kwargs):
             "duration_s": round(elapsed, 2),
             "finished_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         }
+        startup_progress.finish(name)
         return result
     except Exception:
         elapsed = time.monotonic() - started
@@ -129,6 +131,7 @@ def _timed_task(name: str, func, *args, **kwargs):
             "duration_s": round(elapsed, 2),
             "finished_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         }
+        startup_progress.fail(name, "Task thất bại")
         return None
 
 
@@ -351,18 +354,27 @@ def start_background_update_loops():
     except ValueError:
         heavy_delay = 120.0
     heavy_delay = max(0.0, heavy_delay)
-    logger.info("MANTIS startup: UI-first mode (fast jobs now, heavy jobs in %.0fs)", heavy_delay)
-    _startup_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mantis-startup")
+    logger.info("Metis startup: UI-first mode (fast jobs now, heavy jobs in %.0fs)", heavy_delay)
+    # Register all tasks into startup_progress BEFORE submitting so the overlay
+    # shows a task list immediately (not an empty "ready" state).
+    # Register one-shot startup tasks — these have a clear finish point and block
+    # the overlay from clearing until they complete.
+    startup_progress.register("misp-clusters", "MISP Galaxy Clusters")
+    startup_progress.register("pocindex-init", "PoC / KEV Index")
+    startup_progress.register("yara-forge", "YARA Forge Rules")
+    startup_progress.register("yara-elastic", "Elastic YARA Rules")
+    startup_progress.register("yara-repos", "Local YARA Repos")
+    _startup_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="metis-startup")
     _startup_executor.submit(_timed_task, "misp-clusters", download_misp_clusters)
     _startup_executor.submit(_timed_task, "pocindex-init", pocindex_mod.init_pocindex)
-    for name in ("yara-forge", "yara-elastic", "yara-repos", "rss-refresh", "cti-registry", "cti-sync"):
+    for name in ("yara-forge", "yara-elastic", "yara-repos"):
         _startup_status[name] = {"state": "waiting", "starts_in_s": heavy_delay}
-    threading.Thread(target=_delayed_heavy_startup, name="mantis-heavy-starter",
+    threading.Thread(target=_delayed_heavy_startup, name="metis-heavy-starter",
                      args=(heavy_delay,), daemon=True).start()
     if _mantis_env("MANTIS_INFRA_MONITOR_ENABLED", default="true").lower() not in {"0", "false", "no"}:
         _infra_monitor_stop.clear()
-        threading.Thread(target=_infra_monitor_loop, name="mantis-infra-monitor", daemon=True).start()
-    logger.info("MANTIS startup: fast tasks submitted in %.2fs (heavy tasks deferred, see per-task finish logs)", time.monotonic() - t0)
+        threading.Thread(target=_infra_monitor_loop, name="metis-infra-monitor", daemon=True).start()
+    logger.info("Metis startup: fast tasks submitted in %.2fs (heavy tasks deferred, see per-task finish logs)", time.monotonic() - t0)
 
 
 @app.on_event("shutdown")
@@ -387,7 +399,7 @@ def _delayed_heavy_startup(delay_s: float):
         time.sleep(delay_s)
     if _startup_executor is None:  # shutting down before the delay elapsed
         return
-    logger.info("MANTIS startup: launching deferred heavy tasks in parallel threads")
+    logger.info("Metis startup: launching deferred heavy tasks in parallel threads")
     _startup_executor.submit(_timed_task, "yara-forge", download_yara_forge)
     _startup_executor.submit(_timed_task, "yara-elastic", download_elastic_yara)
     # Local YARA rule repositories are built lazily by Rule Explorer/search.
@@ -403,17 +415,18 @@ def _delayed_heavy_startup(delay_s: float):
             "message": "Startup YARA prebuild disabled; Rule Explorer builds lazily when needed.",
             "finished_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         }
+        startup_progress.skip("yara-repos", "Đã cache; build lazy khi cần")
     # RSS does its first refresh inside its own loop thread (also parallel),
     # then keeps refreshing on schedule — no duplicate initial refresh.
-    threading.Thread(target=refresh_rss_feeds_periodically, name="mantis-rss-loop", daemon=True).start()
+    threading.Thread(target=refresh_rss_feeds_periodically, name="metis-rss-loop", daemon=True).start()
     # CTI articles: registry build (catalog + approved domains) then polite
     # periodic collection, all in one background thread. Collection failures
     # never affect startup or other tasks.
-    threading.Thread(target=refresh_cti_periodically, name="mantis-cti-loop", daemon=True).start()
+    threading.Thread(target=refresh_cti_periodically, name="metis-cti-loop", daemon=True).start()
     # OpenPhish Community feed: local index refresh only (~12h).
-    threading.Thread(target=refresh_openphish_periodically, name="mantis-openphish-loop", daemon=True).start()
+    threading.Thread(target=refresh_openphish_periodically, name="metis-openphish-loop", daemon=True).start()
     # Batch 4 reputation feeds: background refresh only (~hourly check).
-    threading.Thread(target=refresh_rep_feeds_periodically, name="mantis-repfeeds-loop", daemon=True).start()
+    threading.Thread(target=refresh_rep_feeds_periodically, name="metis-repfeeds-loop", daemon=True).start()
 
 
 @app.get("/api/meta/startup-status")
@@ -545,9 +558,8 @@ class _CreateUserReq(BaseModel):
 
 
 @app.post("/api/auth/login")
-def auth_login(req: _LoginReq, request: Any = None):
-    from fastapi import Request
-    client_ip = ""
+def auth_login(req: _LoginReq, request: Request):
+    client_ip = request.client.host if request.client else ""
     throttle = throttle_mod.get_throttle()
     wait = throttle.retry_after(req.username, client_ip)
     if wait > 0:
@@ -623,7 +635,7 @@ def user_get_api_keys_status(user: dict = Depends(require_role("viewer"))):
 
 
 @app.get("/api/user/api-keys/bulk-decrypt")
-def user_api_keys_bulk_decrypt(user: dict = Depends(require_role("viewer"))):
+def user_api_keys_bulk_decrypt(user: dict = Depends(require_role("analyst"))):
     keys = auth_mod.get_all_user_api_keys(user["id"], mask=False)
     return {"keys": keys}
 
@@ -1279,7 +1291,7 @@ def ai_test_connection(req: Optional[dict] = None, user: dict = Depends(require_
 
 
 @app.post("/api/todays-intelligence")
-def todays_intelligence(req: TodaysIntelRequest):
+def todays_intelligence(req: TodaysIntelRequest, _user: dict = Depends(require_role("viewer"))):
     try:
         return todays_intel_mod.build_dashboard(
             rwlive_key=(req.rwlive_key or "").strip(),
@@ -1310,7 +1322,7 @@ def todays_intelligence(req: TodaysIntelRequest):
 
 
 @app.post("/api/todays-intelligence/ai-brief")
-def todays_intelligence_ai_brief(req: TodaysIntelRequest):
+def todays_intelligence_ai_brief(req: TodaysIntelRequest, _user: dict = Depends(require_role("analyst"))):
     try:
         snapshot = req.snapshot or todays_intel_mod.build_dashboard(
             rwlive_key=(req.rwlive_key or "").strip(),
@@ -1348,7 +1360,7 @@ def todays_intelligence_ai_brief(req: TodaysIntelRequest):
 
 
 @app.post("/api/todays-intelligence/ai-report")
-def todays_intelligence_ai_report(req: TodaysIntelRequest):
+def todays_intelligence_ai_report(req: TodaysIntelRequest, _user: dict = Depends(require_role("analyst"))):
     try:
         snapshot = req.snapshot or todays_intel_mod.build_dashboard(
             rwlive_key=(req.rwlive_key or "").strip(),
@@ -1450,7 +1462,7 @@ def _x_monitor_payload(req: XMonitorRequest) -> dict:
 
 
 @app.post("/api/x-monitor/dashboard")
-def x_monitor_dashboard(req: XMonitorRequest):
+def x_monitor_dashboard(req: XMonitorRequest, _user: dict = Depends(require_role("viewer"))):
     try:
         return x_monitor_mod.dashboard(_x_monitor_payload(req))
     except Exception as e:
@@ -1459,7 +1471,7 @@ def x_monitor_dashboard(req: XMonitorRequest):
 
 
 @app.get("/api/x-monitor/accounts")
-def x_monitor_accounts():
+def x_monitor_accounts(_user: dict = Depends(require_role("viewer"))):
     try:
         return x_monitor_mod.list_accounts()
     except Exception as e:
@@ -1468,7 +1480,7 @@ def x_monitor_accounts():
 
 
 @app.post("/api/x-monitor/accounts")
-def x_monitor_add_account(req: XMonitorRequest):
+def x_monitor_add_account(req: XMonitorRequest, _user: dict = Depends(require_role("analyst"))):
     try:
         return {"account": x_monitor_mod.add_account(req.dict())}
     except ValueError as e:
@@ -1479,7 +1491,7 @@ def x_monitor_add_account(req: XMonitorRequest):
 
 
 @app.post("/api/x-monitor/accounts/update")
-def x_monitor_update_account(req: XMonitorRequest):
+def x_monitor_update_account(req: XMonitorRequest, _user: dict = Depends(require_role("analyst"))):
     account_id = (req.id or "").strip()
     if not account_id:
         raise HTTPException(status_code=400, detail="Account id is required.")
@@ -1495,7 +1507,7 @@ def x_monitor_update_account(req: XMonitorRequest):
 
 
 @app.post("/api/x-monitor/accounts/delete")
-def x_monitor_delete_account(req: XMonitorRequest):
+def x_monitor_delete_account(req: XMonitorRequest, _user: dict = Depends(require_role("admin"))):
     account_id = (req.id or "").strip()
     if not account_id:
         raise HTTPException(status_code=400, detail="Account id is required.")
@@ -1507,7 +1519,7 @@ def x_monitor_delete_account(req: XMonitorRequest):
 
 
 @app.post("/api/x-monitor/refresh")
-def x_monitor_refresh(req: XMonitorRequest):
+def x_monitor_refresh(req: XMonitorRequest, _user: dict = Depends(require_role("analyst"))):
     try:
         return x_monitor_mod.collect({
             "twitter_key": (req.twitter_key or "").strip(),
@@ -1595,7 +1607,7 @@ def _vt_sample_stream(file_hash: str, vt_key: str):
 
 
 @app.post("/api/vt/download")
-def download_vt_sample_post(req: VTSampleDownloadRequest):
+def download_vt_sample_post(req: VTSampleDownloadRequest, _user: dict = Depends(require_role("analyst"))):
     return _vt_sample_stream(req.file_hash, req.vt_key)
 
 

@@ -28,6 +28,15 @@
     function clearSession() {
         try { sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(USER_KEY); } catch (_) {}
         try { localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(USER_KEY); } catch (_) {}
+        // Xóa API keys đã sync từ server để tránh rò rỉ sang user khác trên cùng browser
+        try {
+            for (let i = localStorage.length - 1; i >= 0; i--) {
+                const k = localStorage.key(i);
+                if (k && k.startsWith('ioc_') && k.endsWith('_key')) {
+                    localStorage.removeItem(k);
+                }
+            }
+        } catch (_) {}
         _currentUser = null;
     }
 
@@ -164,6 +173,8 @@
 
     // --- User menu ---
 
+    let _menuClickHandler = null;
+
     function _renderUserMenu() {
         const user = window.authGetUser();
         if (!user) return;
@@ -200,10 +211,9 @@
             _menuOpen = !_menuOpen;
             dropdown.classList.toggle('open', _menuOpen);
         });
-        document.addEventListener('click', () => {
-            _menuOpen = false;
-            dropdown.classList.remove('open');
-        });
+        if (_menuClickHandler) document.removeEventListener('click', _menuClickHandler);
+        _menuClickHandler = () => { _menuOpen = false; dropdown.classList.remove('open'); };
+        document.addEventListener('click', _menuClickHandler);
 
         wrap.querySelector('#auth-logout-btn').addEventListener('click', async () => {
             await doLogout();
