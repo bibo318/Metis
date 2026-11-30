@@ -1,0 +1,418 @@
+/* ============================================================
+   Metis Auth — Xác thực và phân quyền frontend
+   ============================================================ */
+(function () {
+    'use strict';
+
+    const TOKEN_KEY = 'metis_session_token';
+    const USER_KEY = 'metis_session_user';
+    const API_BASE = '/api/auth';
+
+    let _currentUser = null;
+    let _menuOpen = false;
+
+    // --- Token storage ---
+
+    function saveSession(token, user) {
+        try {
+            sessionStorage.setItem(TOKEN_KEY, token);
+            sessionStorage.setItem(USER_KEY, JSON.stringify(user));
+        } catch (_) {}
+        try {
+            localStorage.setItem(TOKEN_KEY, token);
+            localStorage.setItem(USER_KEY, JSON.stringify(user));
+        } catch (_) {}
+        _currentUser = user;
+    }
+
+    function clearSession() {
+        try { sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(USER_KEY); } catch (_) {}
+        try { localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(USER_KEY); } catch (_) {}
+        _currentUser = null;
+    }
+
+    function getToken() {
+        try { const t = sessionStorage.getItem(TOKEN_KEY); if (t) return t; } catch (_) {}
+        try { return localStorage.getItem(TOKEN_KEY); } catch (_) { return null; }
+    }
+
+    function getSavedUser() {
+        try {
+            const raw = sessionStorage.getItem(USER_KEY) || localStorage.getItem(USER_KEY);
+            return raw ? JSON.parse(raw) : null;
+        } catch (_) { return null; }
+    }
+
+    // --- Expose globally ---
+
+    window.authGetToken = getToken;
+    window.authGetUser = () => _currentUser || getSavedUser();
+    window.authIsLoggedIn = () => !!getToken();
+    window.authHasRole = function (minRole) {
+        const weights = { viewer: 1, analyst: 2, admin: 3 };
+        const user = window.authGetUser();
+        if (!user) return false;
+        return (weights[user.role] || 0) >= (weights[minRole] || 1);
+    };
+
+    // Inject Authorization header vào mọi fetch
+    const _origFetch = window.fetch;
+    window.fetch = function (input, init) {
+        const token = getToken();
+        if (token) {
+            init = init || {};
+            init.headers = new Headers(init.headers || {});
+            if (!init.headers.has('Authorization')) {
+                init.headers.set('Authorization', 'Bearer ' + token);
+            }
+        }
+        return _origFetch(input, init);
+    };
+
+    // --- Login page ---
+
+    function renderLoginPage() {
+        const overlay = document.createElement('div');
+        overlay.id = 'auth-login-overlay';
+        overlay.className = 'auth-overlay';
+        overlay.innerHTML = `
+<div class="auth-card">
+  <div class="auth-logo">
+    <div class="auth-logo-icon">M</div>
+    <div>
+      <div class="auth-logo-name">Metis</div>
+      <div class="auth-logo-sub">Nền tảng Tình báo Mối đe dọa</div>
+    </div>
+  </div>
+  <div class="auth-title">Đăng nhập</div>
+  <div class="auth-form-group">
+    <label class="auth-label" for="auth-username">Tên đăng nhập</label>
+    <input class="auth-input" id="auth-username" type="text" autocomplete="username" placeholder="Nhập tên đăng nhập">
+  </div>
+  <div class="auth-form-group">
+    <label class="auth-label" for="auth-password">Mật khẩu</label>
+    <input class="auth-input" id="auth-password" type="password" autocomplete="current-password" placeholder="Nhập mật khẩu">
+  </div>
+  <button class="auth-btn" id="auth-submit-btn">Đăng nhập</button>
+  <div class="auth-error" id="auth-error-msg"></div>
+</div>`;
+        document.body.appendChild(overlay);
+
+        const userInput = overlay.querySelector('#auth-username');
+        const passInput = overlay.querySelector('#auth-password');
+        const btn = overlay.querySelector('#auth-submit-btn');
+        const errDiv = overlay.querySelector('#auth-error-msg');
+
+        function showErr(msg) {
+            errDiv.textContent = msg;
+            errDiv.classList.add('visible');
+        }
+
+        async function doLogin() {
+            const username = userInput.value.trim();
+            const password = passInput.value;
+            if (!username || !password) { showErr('Vui lòng nhập đầy đủ tên đăng nhập và mật khẩu.'); return; }
+            btn.disabled = true;
+            btn.textContent = 'Đang đăng nhập…';
+            errDiv.classList.remove('visible');
+            try {
+                const resp = await _origFetch(API_BASE + '/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username, password }),
+                });
+                const data = await resp.json();
+                if (!resp.ok) {
+                    showErr(data.detail || 'Đăng nhập thất bại.');
+                    btn.disabled = false;
+                    btn.textContent = 'Đăng nhập';
+                    return;
+                }
+                saveSession(data.token, data.user);
+                overlay.remove();
+                _renderUserMenu();
+            } catch (e) {
+                showErr('Lỗi kết nối đến máy chủ.');
+                btn.disabled = false;
+                btn.textContent = 'Đăng nhập';
+            }
+        }
+
+        btn.addEventListener('click', doLogin);
+        passInput.addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
+        userInput.addEventListener('keydown', e => { if (e.key === 'Enter') passInput.focus(); });
+        setTimeout(() => userInput.focus(), 100);
+    }
+
+    // --- User menu ---
+
+    function _renderUserMenu() {
+        const user = window.authGetUser();
+        if (!user) return;
+
+        const existing = document.getElementById('auth-user-menu');
+        if (existing) existing.remove();
+
+        const roleClass = `auth-role-${user.role || 'viewer'}`;
+        const roleLabel = { admin: 'Admin', analyst: 'Phân tích viên', viewer: 'Xem' }[user.role] || user.role;
+        const initials = (user.username || '?').slice(0, 2).toUpperCase();
+
+        const wrap = document.createElement('div');
+        wrap.id = 'auth-user-menu';
+        wrap.className = 'auth-user-menu';
+        wrap.innerHTML = `
+<div class="auth-user-badge" id="auth-badge-btn" title="Tài khoản của bạn">
+  <div class="auth-user-avatar">${initials}</div>
+  <span>${escHtml(user.username)}</span>
+  <span class="auth-role-badge ${roleClass}">${escHtml(roleLabel)}</span>
+  <span style="font-size:0.65rem;margin-left:2px;">▾</span>
+</div>
+<div class="auth-dropdown" id="auth-dropdown">
+  <button class="auth-dropdown-item" id="auth-chpw-btn">🔑 Đổi mật khẩu</button>
+  ${user.role === 'admin' ? '<button class="auth-dropdown-item" id="auth-users-btn">👥 Quản lý người dùng</button>' : ''}
+  <hr class="auth-dropdown-sep">
+  <button class="auth-dropdown-item danger" id="auth-logout-btn">↩ Đăng xuất</button>
+</div>`;
+        document.body.appendChild(wrap);
+
+        const badge = wrap.querySelector('#auth-badge-btn');
+        const dropdown = wrap.querySelector('#auth-dropdown');
+        badge.addEventListener('click', e => {
+            e.stopPropagation();
+            _menuOpen = !_menuOpen;
+            dropdown.classList.toggle('open', _menuOpen);
+        });
+        document.addEventListener('click', () => {
+            _menuOpen = false;
+            dropdown.classList.remove('open');
+        });
+
+        wrap.querySelector('#auth-logout-btn').addEventListener('click', async () => {
+            await doLogout();
+        });
+
+        const chpwBtn = wrap.querySelector('#auth-chpw-btn');
+        if (chpwBtn) chpwBtn.addEventListener('click', () => { dropdown.classList.remove('open'); _menuOpen = false; showChangePasswordModal(); });
+
+        const usersBtn = wrap.querySelector('#auth-users-btn');
+        if (usersBtn) usersBtn.addEventListener('click', () => { dropdown.classList.remove('open'); _menuOpen = false; showUsersModal(); });
+    }
+
+    async function doLogout() {
+        const token = getToken();
+        if (token) {
+            try {
+                await fetch(API_BASE + '/logout', { method: 'POST' });
+            } catch (_) {}
+        }
+        clearSession();
+        const menu = document.getElementById('auth-user-menu');
+        if (menu) menu.remove();
+        renderLoginPage();
+    }
+
+    // --- Change password modal ---
+
+    function showChangePasswordModal() {
+        const ov = document.createElement('div');
+        ov.className = 'auth-modal-overlay';
+        ov.innerHTML = `
+<div class="auth-modal">
+  <div class="auth-modal-title">Đổi mật khẩu</div>
+  <div class="auth-form-group">
+    <label class="auth-label">Mật khẩu hiện tại</label>
+    <input class="auth-input" id="chpw-old" type="password" placeholder="Mật khẩu hiện tại">
+  </div>
+  <div class="auth-form-group">
+    <label class="auth-label">Mật khẩu mới</label>
+    <input class="auth-input" id="chpw-new" type="password" placeholder="Ít nhất 8 ký tự">
+  </div>
+  <div class="auth-error" id="chpw-err"></div>
+  <div class="auth-modal-actions">
+    <button class="auth-btn-cancel" id="chpw-cancel">Hủy</button>
+    <button class="auth-btn" id="chpw-save" style="width:auto;margin-top:0;padding:9px 20px;">Lưu</button>
+  </div>
+</div>`;
+        document.body.appendChild(ov);
+        const oldInput = ov.querySelector('#chpw-old');
+        const newInput = ov.querySelector('#chpw-new');
+        const errDiv = ov.querySelector('#chpw-err');
+        const saveBtn = ov.querySelector('#chpw-save');
+
+        ov.querySelector('#chpw-cancel').addEventListener('click', () => ov.remove());
+        ov.addEventListener('click', e => { if (e.target === ov) ov.remove(); });
+
+        saveBtn.addEventListener('click', async () => {
+            const old_password = oldInput.value;
+            const new_password = newInput.value;
+            if (!old_password || !new_password) { errDiv.textContent = 'Vui lòng điền đầy đủ.'; errDiv.classList.add('visible'); return; }
+            saveBtn.disabled = true;
+            try {
+                const resp = await fetch(API_BASE + '/change-password', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ old_password, new_password }),
+                });
+                const data = await resp.json();
+                if (!resp.ok) { errDiv.textContent = data.detail || 'Thất bại.'; errDiv.classList.add('visible'); saveBtn.disabled = false; return; }
+                ov.remove();
+                clearSession();
+                renderLoginPage();
+            } catch (e) {
+                errDiv.textContent = 'Lỗi kết nối.'; errDiv.classList.add('visible'); saveBtn.disabled = false;
+            }
+        });
+        setTimeout(() => oldInput.focus(), 50);
+    }
+
+    // --- Users management modal (admin only) ---
+
+    async function showUsersModal() {
+        const ov = document.createElement('div');
+        ov.className = 'auth-modal-overlay';
+        ov.id = 'auth-users-modal';
+        ov.innerHTML = `
+<div class="auth-modal" style="max-width:520px;width:95vw;">
+  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;">
+    <div class="auth-modal-title" style="margin:0;">Quản lý người dùng</div>
+    <button class="auth-btn-cancel" id="users-modal-close">✕</button>
+  </div>
+  <div id="users-list-wrap" style="max-height:280px;overflow-y:auto;margin-bottom:16px;"></div>
+  <hr style="border-color:rgba(255,255,255,0.08);margin:12px 0;">
+  <div style="font-weight:600;font-size:0.85rem;color:#94a3b8;margin-bottom:12px;">Thêm người dùng mới</div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+    <div class="auth-form-group" style="margin:0"><input class="auth-input" id="nu-username" placeholder="Tên đăng nhập"></div>
+    <div class="auth-form-group" style="margin:0"><input class="auth-input" id="nu-password" type="password" placeholder="Mật khẩu"></div>
+  </div>
+  <div class="auth-form-group" style="margin-top:10px;">
+    <select class="auth-input" id="nu-role" style="cursor:pointer;">
+      <option value="viewer">Xem (viewer)</option>
+      <option value="analyst" selected>Phân tích viên (analyst)</option>
+      <option value="admin">Quản trị (admin)</option>
+    </select>
+  </div>
+  <div class="auth-error" id="nu-err"></div>
+  <div class="auth-modal-actions">
+    <button class="auth-btn" id="nu-create-btn" style="width:auto;margin-top:0;padding:9px 20px;">Tạo tài khoản</button>
+  </div>
+</div>`;
+        document.body.appendChild(ov);
+        ov.querySelector('#users-modal-close').addEventListener('click', () => ov.remove());
+        ov.addEventListener('click', e => { if (e.target === ov) ov.remove(); });
+
+        async function loadUsers() {
+            const wrap = ov.querySelector('#users-list-wrap');
+            wrap.innerHTML = '<div style="color:#64748b;font-size:0.82rem;padding:8px 0;">Đang tải…</div>';
+            try {
+                const resp = await fetch('/api/admin/users');
+                if (!resp.ok) { wrap.innerHTML = '<div style="color:#f87171;font-size:0.82rem;">Lỗi tải danh sách.</div>'; return; }
+                const data = await resp.json();
+                const me = window.authGetUser();
+                wrap.innerHTML = data.users.map(u => `
+<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid rgba(255,255,255,0.06);">
+  <div style="display:flex;align-items:center;gap:8px;">
+    <div class="auth-user-avatar" style="width:26px;height:26px;font-size:0.7rem;">${escHtml((u.username||'?').slice(0,2).toUpperCase())}</div>
+    <div>
+      <div style="font-size:0.85rem;color:#f8fafc;">${escHtml(u.username)}</div>
+      <div style="font-size:0.72rem;color:#64748b;">${u.last_login ? new Date(u.last_login*1000).toLocaleDateString('vi-VN') : 'Chưa đăng nhập'}</div>
+    </div>
+  </div>
+  <div style="display:flex;align-items:center;gap:8px;">
+    <span class="auth-role-badge auth-role-${u.role}">${escHtml(u.role)}</span>
+    ${u.id !== me?.id ? `<button class="auth-dropdown-item danger" data-uid="${u.id}" style="padding:3px 8px;border-radius:4px;font-size:0.76rem;" title="Xóa">🗑</button>` : '<span style="font-size:0.72rem;color:#64748b;">(bạn)</span>'}
+  </div>
+</div>`).join('');
+                wrap.querySelectorAll('button[data-uid]').forEach(btn => {
+                    btn.addEventListener('click', async () => {
+                        if (!confirm(`Xóa người dùng "${btn.closest('div').querySelector('.auth-user-avatar').nextElementSibling?.querySelector('div')?.textContent}"?`)) return;
+                        btn.disabled = true;
+                        const resp2 = await fetch('/api/admin/users/' + btn.dataset.uid, { method: 'DELETE' });
+                        if (resp2.ok) await loadUsers();
+                        else btn.disabled = false;
+                    });
+                });
+            } catch (e) {
+                wrap.innerHTML = '<div style="color:#f87171;font-size:0.82rem;">Lỗi kết nối.</div>';
+            }
+        }
+
+        await loadUsers();
+
+        const nuErrDiv = ov.querySelector('#nu-err');
+        ov.querySelector('#nu-create-btn').addEventListener('click', async () => {
+            const username = ov.querySelector('#nu-username').value.trim();
+            const password = ov.querySelector('#nu-password').value;
+            const role = ov.querySelector('#nu-role').value;
+            nuErrDiv.classList.remove('visible');
+            if (!username || !password) { nuErrDiv.textContent = 'Điền đủ thông tin.'; nuErrDiv.classList.add('visible'); return; }
+            const btn = ov.querySelector('#nu-create-btn');
+            btn.disabled = true;
+            try {
+                const resp = await fetch('/api/admin/users', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username, password, role }),
+                });
+                const data = await resp.json();
+                if (!resp.ok) { nuErrDiv.textContent = data.detail || 'Lỗi.'; nuErrDiv.classList.add('visible'); btn.disabled = false; return; }
+                ov.querySelector('#nu-username').value = '';
+                ov.querySelector('#nu-password').value = '';
+                await loadUsers();
+                btn.disabled = false;
+            } catch (e) {
+                nuErrDiv.textContent = 'Lỗi kết nối.'; nuErrDiv.classList.add('visible'); btn.disabled = false;
+            }
+        });
+    }
+
+    // --- Helpers ---
+
+    function escHtml(s) {
+        return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+
+    // --- Server mode check & init ---
+
+    async function checkServerMode() {
+        try {
+            const resp = await _origFetch('/api/auth/me', {
+                headers: { 'Authorization': 'Bearer ' + (getToken() || '') }
+            });
+            if (resp.ok) {
+                const user = await resp.json();
+                _currentUser = user;
+                try { sessionStorage.setItem(USER_KEY, JSON.stringify(user)); } catch (_) {}
+                return { serverMode: true, authenticated: true, user };
+            }
+            if (resp.status === 401) {
+                return { serverMode: true, authenticated: false };
+            }
+            return { serverMode: false, authenticated: true };
+        } catch (_) {
+            return { serverMode: false, authenticated: true };
+        }
+    }
+
+    async function init() {
+        const { serverMode, authenticated, user } = await checkServerMode();
+        if (!serverMode) {
+            return;
+        }
+        if (!authenticated) {
+            renderLoginPage();
+            return;
+        }
+        _currentUser = user || getSavedUser();
+        _renderUserMenu();
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', init);
+    } else {
+        init();
+    }
+
+    window.authInit = init;
+    window.authLogout = doLogout;
+    window.authShowUsersModal = showUsersModal;
+
+})();

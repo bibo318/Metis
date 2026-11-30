@@ -331,6 +331,10 @@ def start_background_update_loops():
     if _background_updates_started:
         return
     _background_updates_started = True
+    try:
+        auth_mod.init_users_db(rotate_admin=False)
+    except Exception as _e:
+        logger.warning("auth DB init warning: %s", _e)
     t0 = time.monotonic()
     # UI-first startup: the server is already listening, but the browser (opened
     # ~2s after launch) must get the page shell, CSS/JS and first API calls in a
@@ -480,6 +484,155 @@ def feeds_status():
 # ── Software Watch API ────────────────────────────────────────────────────────
 
 import software_monitor as sw_mod
+import auth_service as auth_mod
+import login_throttle as throttle_mod
+from fastapi import Depends
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+
+_bearer = HTTPBearer(auto_error=False)
+
+ROLE_WEIGHTS = {"viewer": 1, "analyst": 2, "admin": 3}
+
+
+def _get_session_user(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer),
+    authorization: Optional[str] = Header(default=None),
+) -> Optional[dict]:
+    token = None
+    if credentials and credentials.credentials:
+        token = credentials.credentials
+    elif authorization and authorization.lower().startswith("bearer "):
+        token = authorization[7:].strip()
+    if not token:
+        return None
+    return auth_mod.verify_session_token(token)
+
+
+def require_role(min_role: str = "viewer"):
+    def _dep(user: Optional[dict] = Depends(_get_session_user)) -> dict:
+        if not auth_mod._is_server_mode():
+            return {"id": "workstation_user", "username": "local_analyst", "role": "admin"}
+        if not user:
+            raise HTTPException(status_code=401, detail="Chưa xác thực — vui lòng đăng nhập.")
+        if ROLE_WEIGHTS.get(user.get("role", "viewer"), 0) < ROLE_WEIGHTS.get(min_role, 1):
+            raise HTTPException(status_code=403, detail="Không đủ quyền hạn.")
+        return user
+    return _dep
+
+
+class _LoginReq(BaseModel):
+    username: str
+    password: str
+
+
+class _ChangePasswordReq(BaseModel):
+    old_password: str
+    new_password: str
+
+
+class _CreateUserReq(BaseModel):
+    username: str
+    password: str
+    role: str = "analyst"
+
+
+@app.post("/api/auth/login")
+def auth_login(req: _LoginReq, request: Any = None):
+    from fastapi import Request
+    client_ip = ""
+    throttle = throttle_mod.get_throttle()
+    wait = throttle.retry_after(req.username, client_ip)
+    if wait > 0:
+        raise HTTPException(status_code=429, detail=f"Quá nhiều lần thử sai. Vui lòng đợi {wait} giây.")
+    user = auth_mod.authenticate_user(req.username, req.password)
+    if not user:
+        throttle.register_failure(req.username, client_ip)
+        raise HTTPException(status_code=401, detail="Sai tên đăng nhập hoặc mật khẩu.")
+    throttle.reset(req.username, client_ip)
+    token = auth_mod.create_session_token(user)
+    return {"token": token, "user": {"id": user["id"], "username": user["username"], "role": user["role"]}}
+
+
+@app.post("/api/auth/logout")
+def auth_logout(user: dict = Depends(require_role("viewer")),
+                credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer)):
+    if credentials and credentials.credentials:
+        auth_mod.revoke_session(credentials.credentials)
+    return {"ok": True}
+
+
+@app.get("/api/auth/me")
+def auth_me(user: dict = Depends(require_role("viewer"))):
+    full = auth_mod.get_user_by_id(user["id"])
+    if not full:
+        return user
+    return {k: full[k] for k in ("id", "username", "role", "created_at", "last_login") if k in full}
+
+
+@app.post("/api/auth/change-password")
+def auth_change_password(req: _ChangePasswordReq, user: dict = Depends(require_role("viewer"))):
+    current = auth_mod.authenticate_user(user["username"], req.old_password)
+    if not current:
+        raise HTTPException(400, "Mật khẩu hiện tại không đúng.")
+    if len(req.new_password) < 8:
+        raise HTTPException(400, "Mật khẩu mới phải ít nhất 8 ký tự.")
+    auth_mod.set_user_password(user["id"], req.new_password)
+    return {"ok": True}
+
+
+@app.get("/api/admin/users")
+def admin_list_users(user: dict = Depends(require_role("admin"))):
+    return {"users": auth_mod.list_users()}
+
+
+@app.post("/api/admin/users")
+def admin_create_user(req: _CreateUserReq, user: dict = Depends(require_role("admin"))):
+    try:
+        created = auth_mod.create_user(req.username, req.password, req.role)
+        return {"ok": True, "user": created}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/api/admin/users/{user_id}")
+def admin_delete_user(user_id: str, user: dict = Depends(require_role("admin"))):
+    if user_id == user["id"]:
+        raise HTTPException(400, "Không thể xóa chính mình.")
+    if not auth_mod.delete_user(user_id):
+        raise HTTPException(404, "Không tìm thấy người dùng.")
+    return {"ok": True}
+
+
+@app.post("/api/admin/users/{user_id}/revoke-sessions")
+def admin_revoke_sessions(user_id: str, user: dict = Depends(require_role("admin"))):
+    auth_mod.revoke_user_sessions(user_id)
+    return {"ok": True}
+
+
+@app.get("/api/user/api-keys")
+def user_get_api_keys_status(user: dict = Depends(require_role("viewer"))):
+    return {"keys": auth_mod.get_api_keys_status(user["id"])}
+
+
+@app.put("/api/user/api-keys/{provider}")
+def user_save_api_key(provider: str, body: dict = Body(...), user: dict = Depends(require_role("analyst"))):
+    raw_key = body.get("key", "").strip()
+    provider = provider.strip().lower()
+    if not re.fullmatch(r"[a-z0-9_\-]{1,64}", provider):
+        raise HTTPException(400, "Tên nhà cung cấp không hợp lệ.")
+    try:
+        auth_mod.save_user_api_key(user["id"], provider, raw_key)
+    except RuntimeError as e:
+        raise HTTPException(503, str(e))
+    return {"ok": True, "provider": provider, "set": bool(raw_key)}
+
+
+@app.delete("/api/user/api-keys/{provider}")
+def user_delete_api_key(provider: str, user: dict = Depends(require_role("analyst"))):
+    provider = provider.strip().lower()
+    auth_mod.delete_user_api_key(user["id"], provider)
+    return {"ok": True}
+
 
 class _SwAssetReq(BaseModel):
     system_name: str = ""
