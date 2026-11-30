@@ -43,6 +43,23 @@
         } catch (_) { return null; }
     }
 
+    // --- Sync API keys từ server về localStorage sau login ---
+
+    async function _syncKeysFromServer(token) {
+        try {
+            const resp = await fetch('/api/user/api-keys/bulk-decrypt', {
+                headers: { 'Authorization': 'Bearer ' + token }
+            });
+            if (!resp.ok) return;
+            const data = await resp.json();
+            for (const [provider, key] of Object.entries(data.keys || {})) {
+                if (key) {
+                    try { localStorage.setItem('ioc_' + provider + '_key', key); } catch (_) {}
+                }
+            }
+        } catch (_) {}
+    }
+
     // --- Expose globally ---
 
     window.authGetToken = getToken;
@@ -129,6 +146,7 @@
                     return;
                 }
                 saveSession(data.token, data.user);
+                _syncKeysFromServer(data.token);
                 overlay.remove();
                 _renderUserMenu();
             } catch (e) {

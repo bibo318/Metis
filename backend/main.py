@@ -21,6 +21,7 @@ import ai_case_service as ai_case_mod
 from agent_tools.router import router as agent_tools_router
 import similarity_service as similarity_mod
 import tg_intel as tg_mod
+import startup_progress
 import ransomware_monitor as ransomware_monitor_mod
 import todays_intelligence as todays_intel_mod
 import x_monitor as x_monitor_mod
@@ -421,6 +422,11 @@ def startup_status():
     return {"tasks": dict(_startup_status)}
 
 
+@app.get("/api/meta/startup-progress")
+def meta_startup_progress():
+    return startup_progress.snapshot()
+
+
 
 class FeedToggleRequest(BaseModel):
     id: str
@@ -614,6 +620,12 @@ def admin_revoke_sessions(user_id: str, user: dict = Depends(require_role("admin
 @app.get("/api/user/api-keys")
 def user_get_api_keys_status(user: dict = Depends(require_role("viewer"))):
     return {"keys": auth_mod.get_api_keys_status(user["id"])}
+
+
+@app.get("/api/user/api-keys/bulk-decrypt")
+def user_api_keys_bulk_decrypt(user: dict = Depends(require_role("viewer"))):
+    keys = auth_mod.get_all_user_api_keys(user["id"], mask=False)
+    return {"keys": keys}
 
 
 @app.put("/api/user/api-keys/{provider}")
