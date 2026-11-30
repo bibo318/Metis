@@ -110,26 +110,19 @@ MIN_ADMIN_PASSWORD_LEN = 8
 
 
 def update_env_admin_password(new_password: str) -> None:
-    os.environ["METIS_ADMIN_PASSWORD"] = new_password
+    """Xóa plaintext admin password khỏi .env — hash đã được lưu trong DB."""
+    # Không lưu plaintext vào .env nữa; chỉ xóa dòng cũ nếu có
+    os.environ.pop("METIS_ADMIN_PASSWORD", None)
     try:
-        lines = []
-        found = False
-        if os.path.exists(ENV_PATH):
-            with open(ENV_PATH, "r", encoding="utf-8") as f:
-                for line in f:
-                    if line.strip().startswith("METIS_ADMIN_PASSWORD="):
-                        lines.append(f"METIS_ADMIN_PASSWORD={new_password}\n")
-                        found = True
-                    else:
-                        lines.append(line)
-        if not found:
-            if lines and not lines[-1].endswith("\n"):
-                lines[-1] += "\n"
-            lines.append(f"\n# Mật khẩu admin\nMETIS_ADMIN_PASSWORD={new_password}\n")
+        if not os.path.exists(ENV_PATH):
+            return
+        with open(ENV_PATH, "r", encoding="utf-8") as f:
+            lines = f.readlines()
+        filtered = [l for l in lines if not l.strip().startswith("METIS_ADMIN_PASSWORD=")]
         with open(ENV_PATH, "w", encoding="utf-8") as f:
-            f.writelines(lines)
+            f.writelines(filtered)
     except Exception as e:
-        logger.warning("Không thể lưu METIS_ADMIN_PASSWORD vào .env: %s", e)
+        logger.warning("Không thể cập nhật .env: %s", e)
 
 
 def set_user_password(user_id: str, new_password: str, persist_env: bool = False) -> None:
@@ -249,8 +242,12 @@ def init_users_db(rotate_admin: bool = False) -> None:
     logger.info("Admin '%s' đã khởi tạo (random=%s)", default_user, is_random)
 
 
+_PBKDF2_ITERATIONS = 210000
+_PBKDF2_ITERATIONS_LEGACY = 120000
+
+
 def _hash_password(password: str, salt: bytes) -> str:
-    return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 120000).hex()
+    return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, _PBKDF2_ITERATIONS).hex()
 
 
 def create_user(username: str, password: str, role: str = "analyst") -> Dict[str, Any]:
@@ -286,7 +283,11 @@ def authenticate_user(username: str, password: str) -> Optional[Dict[str, Any]]:
         if not row:
             return None
         salt = bytes.fromhex(row["salt"])
-        if hmac.compare_digest(row["password_hash"], _hash_password(password, salt)):
+        # Lazy migration: thử 210k trước, fallback 120k cho passwords cũ
+        h_new = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, _PBKDF2_ITERATIONS).hex()
+        h_old = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, _PBKDF2_ITERATIONS_LEGACY).hex()
+        matched = hmac.compare_digest(row["password_hash"], h_new) or hmac.compare_digest(row["password_hash"], h_old)
+        if matched:
             now = int(time.time())
             conn.execute("UPDATE users SET last_login = ? WHERE id = ?", (now, row["id"]))
             conn.commit()
