@@ -67754,7 +67754,7 @@ if (data.misp) {
 
 
 
-            document.getElementById('cti-modal-content').innerHTML = d.content_html || '';
+            document.getElementById('cti-modal-content').innerHTML = typeof DOMPurify !== 'undefined' ? DOMPurify.sanitize(d.content_html || '') : (d.content_html || '');
 
 
 
@@ -83499,6 +83499,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
 
     // Poll badge mỗi 5 phút khi trang đang mở
     setInterval(swFetchSummary, 5 * 60 * 1000);
+    swFetchSummary();
 
 }());
 
