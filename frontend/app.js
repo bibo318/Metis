@@ -3165,139 +3165,154 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
 
-        saveSettings.addEventListener('click', () => {
+        saveSettings.addEventListener('click', async () => {
+            // Lưu API keys lên server (AES-GCM encrypted) nếu đã đăng nhập
+            // Giữ localStorage là fallback cho workstation mode (không cần login)
+            const _saveKey = async (provider, value) => {
+                const v = (value || '').trim();
+                // localStorage fallback luôn
+                try { localStorage.setItem('ioc_' + provider + '_key', v); } catch(_) {}
+                // Server-side: chỉ gửi khi user đã đăng nhập
+                if (window.authIsLoggedIn && window.authIsLoggedIn()) {
+                    try {
+                        await fetch('/api/user/api-keys/' + provider, {
+                            method: 'PUT',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ key: v }),
+                        });
+                    } catch(_) {}
+                }
+            };
 
+            if (vtKeyInput) await _saveKey('vt', vtKeyInput.value);
 
 
-            if (vtKeyInput) localStorage.setItem('ioc_vt_key', vtKeyInput.value.trim());
 
+            if (abuseipdbKeyInput) await _saveKey('abuseipdb', abuseipdbKeyInput.value);
 
 
-            if (abuseipdbKeyInput) localStorage.setItem('ioc_abuseipdb_key', abuseipdbKeyInput.value.trim());
 
+            if (abusechKeyInput) await _saveKey('abusech', abusechKeyInput.value);
 
 
-            if (abusechKeyInput) localStorage.setItem('ioc_abusech_key', abusechKeyInput.value.trim());
 
+            if (otxKeyInput) await _saveKey('otx', otxKeyInput.value);
 
 
-            if (otxKeyInput) localStorage.setItem('ioc_otx_key', otxKeyInput.value.trim());
 
+            if (triageKeyInput) await _saveKey('triage', triageKeyInput.value);
 
 
-            if (triageKeyInput) localStorage.setItem('ioc_triage_key', triageKeyInput.value.trim());
 
+            if (tipKeyInput) await _saveKey('tip', tipKeyInput.value);
 
 
-            if (tipKeyInput) localStorage.setItem('ioc_tip_key', tipKeyInput.value.trim());
 
+            if (rwliveKeyInput) await _saveKey('rwlive', rwliveKeyInput.value);
 
 
-            if (rwliveKeyInput) localStorage.setItem('ioc_rwlive_key', rwliveKeyInput.value.trim());
 
+            if (cbKeyInput) await _saveKey('cb', cbKeyInput.value);
 
 
-            if (cbKeyInput) localStorage.setItem('ioc_cb_key', cbKeyInput.value.trim());
 
+            if (threatbookKeyInput) await _saveKey('threatbook', threatbookKeyInput.value);
 
 
-            if (threatbookKeyInput) localStorage.setItem('ioc_threatbook_key', threatbookKeyInput.value.trim());
 
+            if (silentpushKeyInput) await _saveKey('silentpush', silentpushKeyInput.value);
 
 
-            if (silentpushKeyInput) localStorage.setItem('ioc_silentpush_key', silentpushKeyInput.value.trim());
 
+            if (driftnetKeyInput) await _saveKey('driftnet', driftnetKeyInput.value);
 
 
-            if (driftnetKeyInput) localStorage.setItem('ioc_driftnet_key', driftnetKeyInput.value.trim());
 
+            if (fofaKeyInput) await _saveKey('fofa', fofaKeyInput.value);
 
+            if (zoomeyeKeyInput) await _saveKey('zoomeye', zoomeyeKeyInput.value);
 
-            if (fofaKeyInput) localStorage.setItem('ioc_fofa_key', fofaKeyInput.value.trim());
 
-            if (zoomeyeKeyInput) localStorage.setItem('ioc_zoomeye_key', zoomeyeKeyInput.value.trim());
 
+            if (validinKeyInput) await _saveKey('validin', validinKeyInput.value);
 
 
-            if (validinKeyInput) localStorage.setItem('ioc_validin_key', validinKeyInput.value.trim());
 
+            if (pulsediveKeyInput) await _saveKey('pulsedive', pulsediveKeyInput.value);
 
 
-            if (pulsediveKeyInput) localStorage.setItem('ioc_pulsedive_key', pulsediveKeyInput.value.trim());
 
+            if (urlscanKeyInput) await _saveKey('urlscan', urlscanKeyInput.value);
 
 
-            if (urlscanKeyInput) localStorage.setItem('ioc_urlscan_key', urlscanKeyInput.value.trim());
 
+            if (haKeyInput) await _saveKey('ha', haKeyInput.value);
 
 
-            if (haKeyInput) localStorage.setItem('ioc_ha_key', haKeyInput.value.trim());
 
+            if (malshareKeyInput) await _saveKey('malshare', malshareKeyInput.value);
 
 
-            if (malshareKeyInput) localStorage.setItem('ioc_malshare_key', malshareKeyInput.value.trim());
 
+            if (shodanKeyInput) await _saveKey('shodan', shodanKeyInput.value);
 
 
-            if (shodanKeyInput) localStorage.setItem('ioc_shodan_key', shodanKeyInput.value.trim());
 
+            if (censysKeyInput) await _saveKey('censys', censysKeyInput.value);
 
+            if (netlasKeyInput) await _saveKey('netlas', netlasKeyInput.value);
 
-            if (censysKeyInput) localStorage.setItem('ioc_censys_key', censysKeyInput.value.trim());
 
-            if (netlasKeyInput) localStorage.setItem('ioc_netlas_key', netlasKeyInput.value.trim());
 
+            if (etugenKeyInput) await _saveKey('etugen', etugenKeyInput.value);
 
 
-            if (etugenKeyInput) localStorage.setItem('ioc_etugen_key', etugenKeyInput.value.trim());
 
+            if (twitterKeyInput) await _saveKey('twitter', twitterKeyInput.value);
 
 
-            if (twitterKeyInput) localStorage.setItem('ioc_twitter_key', twitterKeyInput.value.trim());
 
+            if (githubKeyInput) await _saveKey('github', githubKeyInput.value);
 
 
-            if (githubKeyInput) localStorage.setItem('ioc_github_key', githubKeyInput.value.trim());
 
+            if (githubReposInput) { try { localStorage.setItem('ioc_github_repos', githubReposInput.value.trim()); } catch(_){} }
 
 
-            if (githubReposInput) localStorage.setItem('ioc_github_repos', githubReposInput.value.trim());
 
+            if (dnsdumpsterKeyInput) await _saveKey('dnsdumpster', dnsdumpsterKeyInput.value);
 
 
-            if (dnsdumpsterKeyInput) localStorage.setItem('ioc_dnsdumpster_key', dnsdumpsterKeyInput.value.trim());
 
+            if (ransomlookKeyInput) await _saveKey('ransomlook', ransomlookKeyInput.value);
 
 
-            if (ransomlookKeyInput) localStorage.setItem('ioc_ransomlook_key', ransomlookKeyInput.value.trim());
 
+            if (leaklookupKeyInput) await _saveKey('leaklookup', leaklookupKeyInput.value);
 
 
-            if (leaklookupKeyInput) localStorage.setItem('ioc_leaklookup_key', leaklookupKeyInput.value.trim());
 
+            if (greynoiseKeyInput) await _saveKey('greynoise', greynoiseKeyInput.value);
 
 
-            if (greynoiseKeyInput) localStorage.setItem('ioc_greynoise_key', greynoiseKeyInput.value.trim());
 
+            if (leakixKeyInput) await _saveKey('leakix', leakixKeyInput.value);
 
 
-            if (leakixKeyInput) localStorage.setItem('ioc_leakix_key', leakixKeyInput.value.trim());
 
+            if (phishstatsKeyInput) await _saveKey('phishstats', phishstatsKeyInput.value);
 
 
-            if (phishstatsKeyInput) localStorage.setItem('ioc_phishstats_key', phishstatsKeyInput.value.trim());
 
+            if (mispUrlInput) { try { localStorage.setItem('ioc_misp_url', mispUrlInput.value.trim()); } catch(_){} if (window.authIsLoggedIn && window.authIsLoggedIn()) { try { await fetch('/api/user/api-keys/misp_url', { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({key: mispUrlInput.value.trim()}) }); } catch(_){} } }
 
 
-            if (mispUrlInput) localStorage.setItem('ioc_misp_url', mispUrlInput.value.trim());
 
+            if (mispKeyInput) await _saveKey('misp', mispKeyInput.value);
 
 
-            if (mispKeyInput) localStorage.setItem('ioc_misp_key', mispKeyInput.value.trim());
 
-
-
-            if (mispVerifySslInput) localStorage.setItem('ioc_misp_verify_ssl', mispVerifySslInput.checked ? 'true' : 'false');
+            if (mispVerifySslInput) { try { localStorage.setItem('ioc_misp_verify_ssl', mispVerifySslInput.checked ? 'true' : 'false'); } catch(_){} }
 
 
 

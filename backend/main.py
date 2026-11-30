@@ -1011,6 +1011,33 @@ def _intel_or_500(label: str, fn, *args, **kwargs):
         logger.exception("%s intel query failed", label)
         raise HTTPException(status_code=500, detail="Lỗi máy chủ nội bộ")
 
+_INTEL_KEY_PROVIDERS = [
+    "vt_key", "abusech_key", "otx_key", "triage_key", "tip_key", "rwlive_key",
+    "cb_key", "ransomlook_key", "threatbook_key", "silentpush_key", "driftnet_key",
+    "urlscan_key", "ha_key", "malshare_key", "shodan_key", "censys_key",
+    "etugen_key", "zoomeye_key", "pulsedive_key", "fofa_key", "validin_key",
+    "netlas_key", "twitter_key", "github_key", "dnsdumpster_key", "mnemonic_key",
+    "greynoise_key", "leakix_key", "phishstats_key", "misp_key", "abuseipdb_key",
+]
+
+
+def _merge_db_keys(req_dict: dict, user: Optional[dict]) -> dict:
+    """Lấp đầy các key rỗng trong request bằng key đã lưu trong DB."""
+    if not user:
+        return req_dict
+    for field in _INTEL_KEY_PROVIDERS:
+        if not req_dict.get(field):
+            provider = field.replace("_key", "")
+            db_key = auth_mod.get_user_api_key(user["id"], provider)
+            if db_key:
+                req_dict[field] = db_key
+    if not req_dict.get("misp_url"):
+        misp_url = auth_mod.get_user_api_key(user["id"], "misp_url")
+        if misp_url:
+            req_dict["misp_url"] = misp_url
+    return req_dict
+
+
 class IntelRequest(BaseModel):
     indicator: str
     vt_key: str = ""
@@ -1937,32 +1964,36 @@ def ai_yara_analyze_test(req: AiYaraRequest):
         raise HTTPException(status_code=500, detail="MANTIS AI YARA test analysis failed. Check backend logs for diagnostics.")
 
 @app.post("/api/query/domain")
-def query_domain(req: IntelRequest):
-    domain = normalize_domain(req.indicator)
+def query_domain(req: IntelRequest, _user: Optional[dict] = Depends(_get_session_user)):
+    r = _merge_db_keys(req.dict(), _user)
+    domain = normalize_domain(r["indicator"])
     if not is_domain(domain):
         raise HTTPException(status_code=400, detail="Invalid domain format.")
-    return _intel_or_500("domain", do_domain_intel, domain, req.vt_key, req.abusech_key, req.otx_key, tip_key=req.tip_key, cb_key=req.cb_key, rwlive_key=req.rwlive_key, triage_key=req.triage_key, ha_key=req.ha_key, silentpush_key=req.silentpush_key, driftnet_key=req.driftnet_key, urlscan_key=req.urlscan_key, shodan_key=req.shodan_key, censys_key=req.censys_key, etugen_key=req.etugen_key, pulsedive_key=req.pulsedive_key, fofa_key=req.fofa_key, validin_key=req.validin_key, netlas_key=req.netlas_key, zoomeye_key=req.zoomeye_key, twitter_key=req.twitter_key, github_key=req.github_key, dnsdumpster_key=req.dnsdumpster_key, leakix_key=req.leakix_key, phishstats_key=req.phishstats_key, misp_url=req.misp_url, misp_key=req.misp_key, misp_verify_ssl=req.misp_verify_ssl, sources=req.sources)
+    return _intel_or_500("domain", do_domain_intel, domain, r["vt_key"], r["abusech_key"], r["otx_key"], tip_key=r["tip_key"], cb_key=r["cb_key"], rwlive_key=r["rwlive_key"], triage_key=r["triage_key"], ha_key=r["ha_key"], silentpush_key=r["silentpush_key"], driftnet_key=r["driftnet_key"], urlscan_key=r["urlscan_key"], shodan_key=r["shodan_key"], censys_key=r["censys_key"], etugen_key=r["etugen_key"], pulsedive_key=r["pulsedive_key"], fofa_key=r["fofa_key"], validin_key=r["validin_key"], netlas_key=r["netlas_key"], zoomeye_key=r["zoomeye_key"], twitter_key=r["twitter_key"], github_key=r["github_key"], dnsdumpster_key=r["dnsdumpster_key"], leakix_key=r["leakix_key"], phishstats_key=r["phishstats_key"], misp_url=r["misp_url"], misp_key=r["misp_key"], misp_verify_ssl=r["misp_verify_ssl"], sources=r["sources"])
 
 @app.post("/api/query/ip")
-def query_ip(req: IntelRequest):
-    ip = normalize_ip(req.indicator)
+def query_ip(req: IntelRequest, _user: Optional[dict] = Depends(_get_session_user)):
+    r = _merge_db_keys(req.dict(), _user)
+    ip = normalize_ip(r["indicator"])
     if not is_ip(ip):
         raise HTTPException(status_code=400, detail="Invalid IP address format. Must be IPv4 or IPv6.")
-    return _intel_or_500("ip", do_ip_intel, ip, req.vt_key, req.abusech_key, req.otx_key, tip_key=req.tip_key, cb_key=req.cb_key, threatbook_key=req.threatbook_key, triage_key=req.triage_key, ha_key=req.ha_key, silentpush_key=req.silentpush_key, driftnet_key=req.driftnet_key, urlscan_key=req.urlscan_key, shodan_key=req.shodan_key, censys_key=req.censys_key, etugen_key=req.etugen_key, pulsedive_key=req.pulsedive_key, fofa_key=req.fofa_key, validin_key=req.validin_key, netlas_key=req.netlas_key, zoomeye_key=req.zoomeye_key, twitter_key=req.twitter_key, github_key=req.github_key, abuseipdb_key=req.abuseipdb_key, greynoise_key=req.greynoise_key, leakix_key=req.leakix_key, phishstats_key=req.phishstats_key, misp_url=req.misp_url, misp_key=req.misp_key, misp_verify_ssl=req.misp_verify_ssl, sources=req.sources)
+    return _intel_or_500("ip", do_ip_intel, ip, r["vt_key"], r["abusech_key"], r["otx_key"], tip_key=r["tip_key"], cb_key=r["cb_key"], threatbook_key=r["threatbook_key"], triage_key=r["triage_key"], ha_key=r["ha_key"], silentpush_key=r["silentpush_key"], driftnet_key=r["driftnet_key"], urlscan_key=r["urlscan_key"], shodan_key=r["shodan_key"], censys_key=r["censys_key"], etugen_key=r["etugen_key"], pulsedive_key=r["pulsedive_key"], fofa_key=r["fofa_key"], validin_key=r["validin_key"], netlas_key=r["netlas_key"], zoomeye_key=r["zoomeye_key"], twitter_key=r["twitter_key"], github_key=r["github_key"], abuseipdb_key=r["abuseipdb_key"], greynoise_key=r["greynoise_key"], leakix_key=r["leakix_key"], phishstats_key=r["phishstats_key"], misp_url=r["misp_url"], misp_key=r["misp_key"], misp_verify_ssl=r["misp_verify_ssl"], sources=r["sources"])
 
 @app.post("/api/query/url")
-def query_url(req: IntelRequest):
-    url = normalize_url(req.indicator)
+def query_url(req: IntelRequest, _user: Optional[dict] = Depends(_get_session_user)):
+    r = _merge_db_keys(req.dict(), _user)
+    url = normalize_url(r["indicator"])
     if not is_url(url):
         raise HTTPException(status_code=400, detail="Invalid URL format. Include http:// or https:// and preserve the full URL.")
-    return _intel_or_500("url", do_url_intel, url, req.vt_key, req.abusech_key, req.otx_key, tip_key=req.tip_key, cb_key=req.cb_key, triage_key=req.triage_key, ha_key=req.ha_key, silentpush_key=req.silentpush_key, urlscan_key=req.urlscan_key, pulsedive_key=req.pulsedive_key, twitter_key=req.twitter_key, github_key=req.github_key, phishstats_key=req.phishstats_key, misp_url=req.misp_url, misp_key=req.misp_key, misp_verify_ssl=req.misp_verify_ssl, sources=req.sources)
+    return _intel_or_500("url", do_url_intel, url, r["vt_key"], r["abusech_key"], r["otx_key"], tip_key=r["tip_key"], cb_key=r["cb_key"], triage_key=r["triage_key"], ha_key=r["ha_key"], silentpush_key=r["silentpush_key"], urlscan_key=r["urlscan_key"], pulsedive_key=r["pulsedive_key"], twitter_key=r["twitter_key"], github_key=r["github_key"], phishstats_key=r["phishstats_key"], misp_url=r["misp_url"], misp_key=r["misp_key"], misp_verify_ssl=r["misp_verify_ssl"], sources=r["sources"])
 
 @app.post("/api/query/infra")
-def query_infra(req: IntelRequest):
-    indicator = req.indicator.strip()
+def query_infra(req: IntelRequest, _user: Optional[dict] = Depends(_get_session_user)):
+    r = _merge_db_keys(req.dict(), _user)
+    indicator = r["indicator"].strip()
     if not indicator:
         raise HTTPException(status_code=400, detail="Infra search query cannot be empty.")
-    return _intel_or_500("infra", do_infra_intel, indicator, silentpush_key=req.silentpush_key, driftnet_key=req.driftnet_key, shodan_key=req.shodan_key, censys_key=req.censys_key, etugen_key=req.etugen_key, pulsedive_key=req.pulsedive_key, fofa_key=req.fofa_key, validin_key=req.validin_key, ha_key=req.ha_key, abuseipdb_key=req.abuseipdb_key, urlscan_key=req.urlscan_key, dnsdumpster_key=req.dnsdumpster_key, greynoise_key=req.greynoise_key, netlas_key=req.netlas_key, vt_key=req.vt_key, sources=req.sources)
+    return _intel_or_500("infra", do_infra_intel, indicator, silentpush_key=r["silentpush_key"], driftnet_key=r["driftnet_key"], shodan_key=r["shodan_key"], censys_key=r["censys_key"], etugen_key=r["etugen_key"], pulsedive_key=r["pulsedive_key"], fofa_key=r["fofa_key"], validin_key=r["validin_key"], ha_key=r["ha_key"], abuseipdb_key=r["abuseipdb_key"], urlscan_key=r["urlscan_key"], dnsdumpster_key=r["dnsdumpster_key"], greynoise_key=r["greynoise_key"], netlas_key=r["netlas_key"], vt_key=r["vt_key"], sources=r["sources"])
 
 
 class InfraHuntRequest(IntelRequest):
@@ -2193,11 +2224,12 @@ def infra_hunts_run_due(req: InfraHuntRequest):
     return infra_hunt_mod.run_due_hunts(keys=_infra_hunt_keys(req))
 
 @app.post("/api/query/hash")
-def query_hash(req: IntelRequest):
-    file_hash = req.indicator.strip()
+def query_hash(req: IntelRequest, _user: Optional[dict] = Depends(_get_session_user)):
+    r = _merge_db_keys(req.dict(), _user)
+    file_hash = r["indicator"].strip()
     if not is_hash(file_hash):
         raise HTTPException(status_code=400, detail="Invalid hash format. Must be MD5, SHA-1, SHA-256, SHA-512, or SHA3-384 hex.")
-    return _intel_or_500("hash", do_hash_intel, file_hash, req.vt_key, req.abusech_key, req.otx_key, triage_key=req.triage_key, tip_key=req.tip_key, cb_key=req.cb_key, ha_key=req.ha_key, malshare_key=req.malshare_key, silentpush_key=req.silentpush_key, driftnet_key=req.driftnet_key, pulsedive_key=req.pulsedive_key, fofa_key=req.fofa_key, validin_key=req.validin_key, urlscan_key=req.urlscan_key, twitter_key=req.twitter_key, github_key=req.github_key, misp_url=req.misp_url, misp_key=req.misp_key, misp_verify_ssl=req.misp_verify_ssl, sources=req.sources, github_repos=req.github_repos)
+    return _intel_or_500("hash", do_hash_intel, file_hash, r["vt_key"], r["abusech_key"], r["otx_key"], triage_key=r["triage_key"], tip_key=r["tip_key"], cb_key=r["cb_key"], ha_key=r["ha_key"], malshare_key=r["malshare_key"], silentpush_key=r["silentpush_key"], driftnet_key=r["driftnet_key"], pulsedive_key=r["pulsedive_key"], fofa_key=r["fofa_key"], validin_key=r["validin_key"], urlscan_key=r["urlscan_key"], twitter_key=r["twitter_key"], github_key=r["github_key"], misp_url=r["misp_url"], misp_key=r["misp_key"], misp_verify_ssl=r["misp_verify_ssl"], sources=r["sources"], github_repos=r["github_repos"])
 
 
 
@@ -3570,8 +3602,9 @@ class KeywordRequest(BaseModel):
     github_repos: list = Field(default_factory=list)
 
 @app.post("/api/query/keyword")
-def query_keyword(req: KeywordRequest):
-    kw = req.keyword.strip()
+def query_keyword(req: KeywordRequest, _user: Optional[dict] = Depends(_get_session_user)):
+    r = _merge_db_keys(req.dict(), _user)
+    kw = r["keyword"].strip()
     if not kw:
         raise HTTPException(status_code=400, detail="Keyword cannot be empty.")
     allowed_query_types = {
@@ -3587,10 +3620,10 @@ def query_keyword(req: KeywordRequest):
         "ransomware_group", "ransomware_victim", "ransomware_country", "ransomware_sector",
         "filename", "malshare_search",
     }
-    query_type = (req.query_type or "all").strip() or "all"
+    query_type = (r.get("query_type") or "all").strip() or "all"
     if query_type not in allowed_query_types:
         raise HTTPException(status_code=400, detail=f"Invalid keyword query type: {query_type}")
-    return do_keyword_intel(kw, query_type, req.abusech_key, req.otx_key, req.triage_key, tip_key=req.tip_key, malshare_key=req.malshare_key, rwlive_key=req.rwlive_key, cb_key=req.cb_key, ha_key=req.ha_key, urlscan_key=req.urlscan_key, silentpush_key=req.silentpush_key, driftnet_key=req.driftnet_key, shodan_key=req.shodan_key, censys_key=req.censys_key, etugen_key=req.etugen_key, pulsedive_key=req.pulsedive_key, fofa_key=req.fofa_key, validin_key=req.validin_key, twitter_key=req.twitter_key, github_key=req.github_key, dnsdumpster_key=req.dnsdumpster_key, sources=req.sources, github_repos=req.github_repos)
+    return do_keyword_intel(kw, query_type, r["abusech_key"], r["otx_key"], r["triage_key"], tip_key=r["tip_key"], malshare_key=r["malshare_key"], rwlive_key=r["rwlive_key"], cb_key=r["cb_key"], ha_key=r["ha_key"], urlscan_key=r["urlscan_key"], silentpush_key=r["silentpush_key"], driftnet_key=r["driftnet_key"], shodan_key=r["shodan_key"], censys_key=r["censys_key"], etugen_key=r["etugen_key"], pulsedive_key=r["pulsedive_key"], fofa_key=r["fofa_key"], validin_key=r["validin_key"], twitter_key=r["twitter_key"], github_key=r["github_key"], dnsdumpster_key=r["dnsdumpster_key"], sources=r["sources"], github_repos=r["github_repos"])
 
 import requests
 
