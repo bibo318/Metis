@@ -451,6 +451,7 @@ def export_csv() -> str:
 
 def get_alerts(asset_id: Optional[int] = None, status: str = "",
                severity: str = "", cve_id: str = "",
+               is_kev: Optional[bool] = None, search: str = "",
                page: int = 1, per_page: int = 100) -> Dict:
     init_db()
     conn = _connect()
@@ -469,6 +470,13 @@ def get_alerts(asset_id: Optional[int] = None, status: str = "",
         if cve_id:
             clauses.append("al.cve_id=?")
             params.append(cve_id.upper())
+        if is_kev is not None:
+            clauses.append("al.is_kev=?")
+            params.append(1 if is_kev else 0)
+        if search:
+            clauses.append("(al.cve_id LIKE ? OR al.title LIKE ? OR a.software_name LIKE ?)")
+            like = f"%{search}%"
+            params += [like, like, like]
         where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
         per_page = max(10, min(per_page, 500))
         page = max(1, page)
@@ -635,8 +643,10 @@ def _fetch_osv_version_info(cve_id: str) -> Dict:
         if cached:
             try:
                 fetched = datetime.fromisoformat(cached["fetched_at"].replace("Z", "+00:00"))
-                if (datetime.now(timezone.utc) - fetched).days < 7:
-                    return {"affected_versions": cached["affected_v"], "fixed_version": cached["fixed_v"]}
+                # TTL: 7 ngày nếu có data, 1 ngày nếu empty (tránh spam API khi CVE không có fix version)
+                ttl_days = 7 if (cached["fixed_v"] or cached["affected_v"]) else 1
+                if (datetime.now(timezone.utc) - fetched).days < ttl_days:
+                    return {"affected_versions": cached["affected_v"] or "", "fixed_version": cached["fixed_v"] or ""}
             except Exception:
                 pass
     finally:
@@ -675,20 +685,20 @@ def _fetch_osv_version_info(cve_id: str) -> Dict:
     except Exception as exc:
         logger.debug(f"OSV.dev fetch {cve_up}: {exc}")
 
-    # Chỉ lưu cache khi có data thực sự (không cache kết quả rỗng do timeout)
-    if result["fixed_version"] or result["affected_versions"]:
-        conn = _connect()
-        try:
-            conn.execute(
-                "INSERT OR REPLACE INTO sw_version_cache (cve_id, affected_v, fixed_v, fetched_at) "
-                "VALUES (?, ?, ?, ?)",
-                (cve_up, result["affected_versions"], result["fixed_version"], _now())
-            )
-            conn.commit()
-        except Exception:
-            pass
-        finally:
-            conn.close()
+    # Luôn lưu cache (kể cả kết quả rỗng) để tránh spam API
+    # Empty result có TTL ngắn hơn (1 ngày) — xem logic cache check ở trên
+    conn = _connect()
+    try:
+        conn.execute(
+            "INSERT OR REPLACE INTO sw_version_cache (cve_id, affected_v, fixed_v, fetched_at) "
+            "VALUES (?, ?, ?, ?)",
+            (cve_up, result["affected_versions"], result["fixed_version"], _now())
+        )
+        conn.commit()
+    except Exception:
+        pass
+    finally:
+        conn.close()
 
     return result
 

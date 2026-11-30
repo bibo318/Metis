@@ -82094,10 +82094,13 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
         severityFilter: '',     // '' | 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW'
         alertSortBy: 'epss',    // 'epss' | 'severity' | 'published' | 'cve_id'
         alertSortDir: 'desc',   // 'asc' | 'desc'
+        kevFilter: false,       // filter chỉ hiển thị KEV alerts
         selectedAsset: null,
         groupBySystem: false,
         libSearch: '',
         libStatusFilter: '',
+        libSortBy: '',          // sort libraries client-side
+        libSortDir: 'asc',
         loading: false,
         alertPage: 1,
         alertTotal: 0,
@@ -82162,6 +82165,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
         if (swState.selectedAsset) params.set('asset_id', String(swState.selectedAsset));
         if (swState.alertFilter) params.set('status', swState.alertFilter);
         if (swState.severityFilter) params.set('severity', swState.severityFilter);
+        if (swState.kevFilter) params.set('is_kev', '1');
         const r = await fetch(`${SW_API}/alerts?${params}`);
         if (!r.ok) throw new Error('Lỗi tải cảnh báo');
         const d = await r.json();
@@ -82595,6 +82599,9 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
     <option value="MEDIUM" ${swState.severityFilter === 'MEDIUM' ? 'selected' : ''}>MEDIUM</option>
     <option value="LOW" ${swState.severityFilter === 'LOW' ? 'selected' : ''}>LOW</option>
   </select>
+  <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;font-size:0.82rem;color:var(--text-muted);padding:0 4px;" title="Chỉ hiển thị CVE trong danh sách KEV của CISA">
+    <input type="checkbox" id="sw-kev-filter" ${swState.kevFilter ? 'checked' : ''} style="accent-color:var(--accent);"> Chỉ KEV
+  </label>
   <div class="sw-toolbar-sep"></div>
   <span class="sw-count-badge">${escapeHtml(String(swState.alertTotal || swState.alerts.length))} cảnh báo</span>
   ${swState.alertTotal > swState.alertPerPage ? `
@@ -82723,6 +82730,11 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
             swState.alertPage = 1;
             swLoadAndRender();
         });
+        el.querySelector('#sw-kev-filter')?.addEventListener('change', e => {
+            swState.kevFilter = e.target.checked;
+            swState.alertPage = 1;
+            swLoadAndRender();
+        });
         el.querySelector('#sw-export-alerts')?.addEventListener('click', () => swShowExportModal());
         el.querySelector('#sw-ack-all')?.addEventListener('click', () => swAckAll());
         el.querySelector('.sw-pg-prev')?.addEventListener('click', () => {
@@ -82769,7 +82781,22 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
   </button>` : ''}
 </div>`;
 
-        if (swState.libraries.length === 0) {
+        function swLibSortTh(col, label) {
+            const active = swState.libSortBy === col;
+            const icon = active ? (swState.libSortDir === 'asc' ? '↑' : '↓') : '';
+            return `<th class="sw-lib-sort-th${active ? ' sw-sort-active' : ''}" data-col="${escapeHtml(col)}" style="cursor:pointer;user-select:none;">${escapeHtml(label)} <span style="opacity:${active?1:0.3};font-size:0.8em;">${icon || '↕'}</span></th>`;
+        }
+
+        const sortedLibs = [...swState.libraries].sort((a, b) => {
+            if (!swState.libSortBy) return 0;
+            const va = (a[swState.libSortBy] || '').toLowerCase();
+            const vb = (b[swState.libSortBy] || '').toLowerCase();
+            if (va < vb) return swState.libSortDir === 'asc' ? -1 : 1;
+            if (va > vb) return swState.libSortDir === 'asc' ? 1 : -1;
+            return 0;
+        });
+
+        if (sortedLibs.length === 0) {
             el.innerHTML = toolbar + `
 <div class="sw-empty">
   <i class="fa-solid fa-box-archive" style="font-size:2rem; opacity:0.3; margin-bottom:10px; display:block;"></i>
@@ -82777,7 +82804,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
 </div>`;
         } else {
             let rows = '';
-            for (const lib of swState.libraries) {
+            for (const lib of sortedLibs) {
                 const st = (lib.status || 'APPROVED').toUpperCase();
                 rows += `<tr>
   <td><span style="font-weight:600;">${escapeHtml(lib.library_name || '')}</span></td>
@@ -82797,7 +82824,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
 <div style="overflow-x:auto;">
 <table class="sw-asset-table">
   <thead><tr>
-    <th>Thư viện / Package</th><th>Hệ thống</th><th>Stack</th><th>Version tối thiểu</th><th>Version hiện tại</th><th>Trạng thái</th><th>Ghi chú</th><th>Hành động</th>
+    ${swLibSortTh('library_name','Thư viện / Package')}${swLibSortTh('system_name','Hệ thống')}${swLibSortTh('stack','Stack')}<th>Version tối thiểu</th><th>Version hiện tại</th>${swLibSortTh('status','Trạng thái')}<th>Ghi chú</th><th>Hành động</th>
   </tr></thead>
   <tbody>${rows}</tbody>
 </table>
@@ -82813,6 +82840,16 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
             swState.libStatusFilter = e.target.value;
             swFetchLibraries().then(() => swRenderTabContent()).catch(console.error);
         });
+        el.querySelectorAll('.sw-lib-sort-th').forEach(th => th.addEventListener('click', () => {
+            const col = th.dataset.col;
+            if (swState.libSortBy === col) {
+                swState.libSortDir = swState.libSortDir === 'asc' ? 'desc' : 'asc';
+            } else {
+                swState.libSortBy = col;
+                swState.libSortDir = 'asc';
+            }
+            swRenderTabContent();
+        }));
         el.querySelector('#sw-lib-import')?.addEventListener('click', swShowLibImport);
         el.querySelector('#sw-lib-export')?.addEventListener('click', swDoExportLibraries);
         el.querySelector('#sw-lib-add')?.addEventListener('click', () => swShowLibModal());

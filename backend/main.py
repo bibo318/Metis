@@ -757,11 +757,14 @@ def sw_export_csv(user: dict = Depends(require_role("viewer"))):
 @app.get("/api/software-watch/alerts")
 def sw_get_alerts(asset_id: Optional[int] = None, status: str = "",
                   severity: str = "", cve_id: str = "",
+                  is_kev: Optional[int] = None, search: str = "",
                   page: int = 1, per_page: int = 100, user: dict = Depends(require_role("viewer"))):
     try:
+        kev_filter = (bool(is_kev) if is_kev is not None else None)
         return sw_mod.get_alerts(
             asset_id=asset_id, status=status, severity=severity,
-            cve_id=cve_id, page=page, per_page=per_page
+            cve_id=cve_id, is_kev=kev_filter, search=search,
+            page=page, per_page=per_page
         )
     except Exception as exc:
         raise HTTPException(500, str(exc))
