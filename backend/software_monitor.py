@@ -323,7 +323,8 @@ def delete_asset(asset_id: int) -> Dict:
 def import_csv(csv_text: str, replace: bool = False, full_reset: bool = False) -> Dict:
     """Import danh sách phần mềm từ CSV (hỗ trợ cả tiếng Việt và tiếng Anh)."""
     init_db()
-    reader = csv.DictReader(io.StringIO(csv_text.strip()))
+    csv_text = csv_text.lstrip('﻿').strip()
+    reader = csv.DictReader(io.StringIO(csv_text))
     headers = [h.strip() for h in (reader.fieldnames or [])]
 
     # Map cột theo tiếng Việt hoặc tiếng Anh
@@ -418,11 +419,11 @@ def export_csv() -> str:
     try:
         rows = conn.execute(
             "SELECT system_name, environment, software_name, vendor, version, "
-            "latest_version, notes FROM sw_assets ORDER BY system_name, software_name"
+            "latest_version, cve_search_term, enabled, notes FROM sw_assets ORDER BY system_name, software_name"
         ).fetchall()
         out = io.StringIO()
         writer = csv.writer(out)
-        writer.writerow(CSV_COLUMNS + ["Phiên bản mới nhất", "Trạng thái phiên bản", "Ghi chú"])
+        writer.writerow(CSV_COLUMNS + ["Phiên bản mới nhất", "Trạng thái phiên bản", "Tên tra cứu CVE", "Kích hoạt", "Ghi chú"])
         for r in rows:
             cur_v = r["version"] or ""
             lat_v = r["latest_version"] or ""
@@ -438,7 +439,8 @@ def export_csv() -> str:
                 _csv_sanitize(r["system_name"]), _csv_sanitize(r["environment"]),
                 _csv_sanitize(r["software_name"]), _csv_sanitize(r["vendor"] or ""),
                 _csv_sanitize(cur_v), _csv_sanitize(lat_v),
-                ver_status, _csv_sanitize(r["notes"] or ""),
+                ver_status, _csv_sanitize(r["cve_search_term"] or ""),
+                "1" if r["enabled"] else "0", _csv_sanitize(r["notes"] or ""),
             ])
         return out.getvalue()
     finally:
@@ -835,6 +837,12 @@ def scan_asset(asset_id: int) -> Dict:
                         except Exception:
                             pass
                 else:
+                    # Luôn refresh EPSS/severity/poc_count vì chúng thay đổi hàng ngày
+                    conn.execute(
+                        """UPDATE sw_alerts SET epss=?, severity=?, poc_count=?, is_kev=?, title=?
+                           WHERE asset_id=? AND cve_id=?""",
+                        (epss, severity, poc_count, is_kev, title, asset_id, cve)
+                    )
                     # Upsert: refresh fixed_version và sources khi có data tốt hơn
                     has_better_sources = len(sources) > 1
                     if fixed_version or has_better_sources or kev_due_date:
@@ -935,7 +943,8 @@ def export_alerts_csv(asset_id: Optional[int] = None, status: str = "",
             "Phần mềm", "Hãng cung cấp", "Phiên bản hiện tại", "Phiên bản vá", "Hệ thống", "Môi trường",
             "CVE", "Tiêu đề", "Mức độ", "EPSS (%)", "Trong KEV",
             "Số PoC", "Ngày phát hiện", "Trạng thái",
-            "Link NVD", "Link GitHub PoC", "Link ExploitDB", "Link Nuclei", "Link Metasploit", "Link VulHub"
+            "Link NVD", "Link GitHub PoC", "Link ExploitDB", "Link Nuclei", "Link Metasploit", "Link VulHub",
+            "Phiên bản bị ảnh hưởng", "Ngày deadline KEV"
         ])
         for r in rows:
             epss_pct = f"{float(r['epss'] or 0) * 100:.1f}%" if r['epss'] else "0.0%"
@@ -965,6 +974,8 @@ def export_alerts_csv(asset_id: Optional[int] = None, status: str = "",
                 _src_link("Nuclei"),
                 _src_link("Metasploit"),
                 _src_link("VulHub"),
+                r["affected_versions"] or "",
+                r["kev_due_date"] or "",
             ])
         return out.getvalue()
     finally:
@@ -1060,7 +1071,8 @@ def delete_library(lib_id: int) -> Dict:
 def import_libraries_csv(csv_text: str) -> Dict:
     """Import danh sách thư viện từ CSV."""
     init_db()
-    reader = csv.DictReader(io.StringIO(csv_text.strip()))
+    csv_text = csv_text.lstrip('﻿').strip()
+    reader = csv.DictReader(io.StringIO(csv_text))
     headers = [h.strip() for h in (reader.fieldnames or [])]
 
     col_map = {}
@@ -1166,9 +1178,9 @@ def export_libraries_csv() -> str:
         ])
         for r in rows:
             writer.writerow([
-                r["system_name"], r["library_name"], r["stack"],
-                r["min_version"] or "", r["current_version"] or "",
-                r["status"], r["notes"] or ""
+                _csv_sanitize(r["system_name"]), _csv_sanitize(r["library_name"]), _csv_sanitize(r["stack"] or ""),
+                _csv_sanitize(r["min_version"] or ""), _csv_sanitize(r["current_version"] or ""),
+                _csv_sanitize(r["status"]), _csv_sanitize(r["notes"] or "")
             ])
         return out.getvalue()
     finally:
