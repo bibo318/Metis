@@ -84,6 +84,8 @@ INTERVALS = {
     "blocklist": 6 * 3600,
     "tor": 3 * 3600,
     "stevenblack": 24 * 3600,
+    "threatbook_artex": 6 * 3600,
+    "threatbook_csai": 6 * 3600,
 }
 
 
@@ -1057,8 +1059,9 @@ def refresh_c2intel(force: bool = False) -> dict:
             
     return _replace_dataset(source_id, "C2IntelFeeds", "https://github.com/drb-ra/C2IntelFeeds", indicators, [])
 
-def refresh_generic_feed(source_id: str, name: str, url: str, itype: str, category: str, force: bool = False) -> dict:
-    if not force and not _due(source_id, 3600 * 12):
+def _refresh_threatbook_ip(source_id: str, name: str, url: str, force: bool = False) -> dict:
+    """ThreatBook hubfs feeds: one "ip:port" (or bare ip) per line."""
+    if not force and not _due(source_id, INTERVALS[source_id]):
         return {"ok": True, "reason": "fresh"}
     ok, data = _get(url)
     if not ok:
@@ -1066,19 +1069,85 @@ def refresh_generic_feed(source_id: str, name: str, url: str, itype: str, catego
         return {"ok": False, "reason": str(data)}
     indicators = []
     for line in data.decode("utf-8", "ignore").splitlines():
-        # extremely naive CSV/TXT parsing: take first valid column
-        parts = line.strip().split(',')
-        if not parts: continue
-        val = parts[0].strip(' "')
-        if not val or val.startswith('#'): continue
-        if itype == 'ip' and _valid_ip_or_cidr(val):
-            indicators.append(("ip", val, val, category, "medium", "", "", {}))
-        elif itype == 'domain' and _valid_domain(val):
-            indicators.append(("domain", val, val.lower(), category, "medium", "", "", {}))
-        elif itype in ('md5', 'sha1', 'sha256'):
-            indicators.append(("hash", val, val.lower(), category, "medium", "", "", {}))
-        elif itype == 'url' and val.startswith("http"):
-            indicators.append(("url", val, val.lower(), category, "medium", "", "", {}))
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split(":")
+        ip = parts[0].strip()
+        port = parts[1].strip() if len(parts) > 1 else ""
+        if _valid_ip_or_cidr(ip):
+            meta = {"port": port, "feed": name} if port else {"feed": name}
+            indicators.append(("ip", ip, ip, "c2", "high", "", f"Port: {port}" if port else "", meta))
+    if not indicators:
+        reason = "Feed contained no valid indicators"
+        _mark_failed(source_id, name, reason)
+        return {"ok": False, "reason": reason}
+    return _replace_dataset(source_id, name, url, indicators, [])
+
+
+def refresh_threatbook_artex(force: bool = False) -> dict:
+    return _refresh_threatbook_ip("threatbook_artex", "ThreatBook ARTEX",
+                                  "https://threatbook.io/hubfs/Feeds/ARTEX.txt", force)
+
+
+def refresh_threatbook_csai(force: bool = False) -> dict:
+    return _refresh_threatbook_ip("threatbook_csai", "ThreatBook CyberStrikeAI",
+                                  "http://threatbook.io/hubfs/Feeds/CSAI.txt", force)
+
+
+def _threatmon_artex_ips(data: bytes) -> list:
+    """Block-list IPs from the ThreatMon ARTEX JSON (same rows as the CSV button)."""
+    try:
+        doc = json.loads(data.decode("utf-8", "ignore"))
+    except ValueError:
+        return []
+    out = []
+    for row in doc.get("ips") or []:
+        if str(row.get("list", "")).lower() != "block":
+            continue
+        ip = _valid_ip_or_cidr(str(row.get("ip", "")))
+        if ip:
+            out.append(ip)
+    return out
+
+
+# ThreatMon IntelHub ARTEX: HTML page URL → real JSON API
+_ARTEX_API_URLS = {
+    "https://intelhub.threatmon.io/artex-threat-feed",
+    "https://github.com/ThreatMon/ThreatMon-Daily-C2-Feeds",
+}
+
+
+def refresh_generic_feed(source_id: str, name: str, url: str, itype: str, category: str, force: bool = False) -> dict:
+    if not force and not _due(source_id, 3600 * 12):
+        return {"ok": True, "reason": "fresh"}
+    # ThreatMon ARTEX: redirect to JSON API
+    fetch_url = url
+    if url in _ARTEX_API_URLS:
+        fetch_url = "https://intelhub.threatmon.io/api/artex"
+    ok, data = _get(fetch_url)
+    if not ok:
+        _mark_failed(source_id, name, str(data))
+        return {"ok": False, "reason": str(data)}
+    indicators = []
+    if fetch_url.endswith("/api/artex"):
+        for ip in _threatmon_artex_ips(data):
+            indicators.append(("ip", ip, ip, category, "medium", "", "", {}))
+    else:
+        for line in data.decode("utf-8", "ignore").splitlines():
+            # naive CSV/TXT parsing: take first valid column
+            parts = line.strip().split(',')
+            if not parts: continue
+            val = parts[0].strip(' "')
+            if not val or val.startswith('#'): continue
+            if itype == 'ip' and _valid_ip_or_cidr(val):
+                indicators.append(("ip", val, val, category, "medium", "", "", {}))
+            elif itype == 'domain' and _valid_domain(val):
+                indicators.append(("domain", val, val.lower(), category, "medium", "", "", {}))
+            elif itype in ('md5', 'sha1', 'sha256'):
+                indicators.append(("hash", val, val.lower(), category, "medium", "", "", {}))
+            elif itype == 'url' and val.startswith("http"):
+                indicators.append(("url", val, val.lower(), category, "medium", "", "", {}))
     return _replace_dataset(source_id, name, url, indicators, [])
 
 def refresh_due(force: bool = False) -> dict:
@@ -1096,6 +1165,8 @@ def refresh_due(force: bool = False) -> dict:
         ("stevenblack", lambda: refresh_stevenblack(force=force)),
         ("destroylist", lambda: refresh_destroylist(force=force)),
         ("c2intel", lambda: refresh_c2intel(force=force)),
+        ("threatbook_artex", lambda: refresh_threatbook_artex(force=force)),
+        ("threatbook_csai", lambda: refresh_threatbook_csai(force=force)),
     ]
     for name, fn in jobs:
         # Check if enabled in DB

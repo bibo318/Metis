@@ -11164,13 +11164,14 @@ def do_hash_intel(file_hash: str, vt_key: str = "", abusech_key: str = "", otx_k
     with ThreadPoolExecutor(max_workers=24) as executor:
         futures = {}
         if inc("tip"): futures["tip"] = executor.submit(query_tip, 'hash', file_hash, tip_key)
-        if inc("virustotal"): futures["virustotal"] = executor.submit(query_vt, file_hash, 'hash', vt_key)
+        if inc("virustotal") or inc("vt"): futures["virustotal"] = executor.submit(query_vt, file_hash, 'hash', vt_key)
         if inc("threatfox"): futures["threatfox"] = executor.submit(query_threatfox, file_hash, abusech_key)
         if inc("malwarebazaar"): futures["malwarebazaar"] = executor.submit(query_malwarebazaar, file_hash, abusech_key)
         if inc("yaraify"): futures["yaraify"] = executor.submit(query_yaraify_hash, file_hash, abusech_key)
         if inc("alienvault"): futures["alienvault"] = executor.submit(query_otx, file_hash, 'file', otx_key)
         if inc("hybrid-analysis") or inc("hybrid_analysis"): futures["hybrid-analysis"] = executor.submit(query_hybrid_analysis, file_hash, ha_key)
-        if inc("triage"): futures["triage"] = executor.submit(query_triage, f"{triage_op}:{file_hash}", triage_key)
+        # Triage only indexes md5/sha1/sha256/sha512; skip SHA3-384 and other unsupported algorithms.
+        if inc("triage") and hash_algorithm in {"md5", "sha1", "sha256", "sha512"}: futures["triage"] = executor.submit(query_triage, f"{triage_op}:{file_hash}", triage_key)
         if inc("cb"): futures["cb"] = executor.submit(query_cb_ioc, file_hash, cb_key)
         if inc("malshare") and malshare_key: futures["malshare"] = executor.submit(query_malshare_hash, file_hash, malshare_key)
         if inc("github"): futures["github"] = executor.submit(query_github_search, file_hash, 'hash', github_key)

@@ -1099,38 +1099,101 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
 
+    // ── IOC Auto-Detect: classify an IOC-search input ───────────────────────────
+    const IOC_INFRA_FILTER_KEYS = new Set([
+        'asn', 'port', 'org', 'country', 'city', 'isp', 'os', 'product', 'version',
+        'service', 'tag', 'vuln', 'cloud.provider', 'ssl.jarm', 'ssl.cert.fingerprint',
+        'cert.names', 'cert.fingerprint', 'cert.parsed.subject_dn', 'cert.parsed.issuer_dn',
+        'cert.parsed.subject.common_name', 'http.title', 'http.headers', 'http.body',
+        'http.favicon.hash', 'hostname', 'net', 'ip'
+    ]);
+    const IOC_FILE_EXTENSIONS = new Set([
+        'exe', 'dll', 'sys', 'drv', 'ocx', 'scr', 'cpl', 'msi', 'msp', 'msix', 'appx',
+        'bat', 'cmd', 'ps1', 'psm1', 'vbs', 'vbe', 'wsf', 'wsh', 'hta', 'lnk', 'js', 'jse',
+        'jar', 'class', 'apk', 'elf', 'dylib', 'bin', 'dat', 'tmp', 'bak', 'log', 'txt',
+        'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'rtf', 'pdf', 'csv', 'json', 'xml',
+        'yml', 'yaml', 'ini', 'cfg', 'conf', 'php', 'asp', 'aspx', 'jsp', 'cgi', 'html',
+        'htm', 'iso', 'img', 'rar', '7z', 'gz', 'tar', 'jpg', 'jpeg', 'png', 'gif', 'mp4'
+    ]);
+
+    function refangIocInput(value) {
+        let text = String(value || '').trim();
+        text = text.replace(/^hxxp(s?)(?=:\/\/|\[:\]\/\/)/i, (_m, s) => `http${s}`);
+        text = text.replace(/\[:\]\/\//g, '://');
+        text = text.replace(/\[\.\]|\(\.\)|\{\.\}|\[dot\]|\(dot\)|\{dot\}/gi, '.');
+        return text.trim();
+    }
+
+    function isIpv4Literal(value) {
+        return /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/.test(value);
+    }
+
+    function isIpv6Literal(value) {
+        if (!value.includes(':') || !/^[0-9a-f:.]+$/i.test(value)) return false;
+        try {
+            return new URL(`http://[${value}]/`).hostname.startsWith('[');
+        } catch {
+            return false;
+        }
+    }
+
+    function isDomainLiteral(value) {
+        if (value.length > 253) return false;
+        const labels = value.split('.');
+        if (labels.length < 2) return false;
+        if (!labels.every(l => /^(?!-)[a-z0-9-]{1,63}(?<!-)$/i.test(l))) return false;
+        return /^(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$/i.test(labels[labels.length - 1]);
+    }
+
+    function isKnownFileName(value) {
+        const ext = value.split('.').pop().toLowerCase();
+        return IOC_FILE_EXTENSIONS.has(ext);
+    }
+
+    function classifyIocInput(val) {
+        const raw = refangIocInput(val);
+        if (!raw) return { type: '', value: '' };
+
+        if (/^[a-f0-9]+$/i.test(raw) && [32, 40, 64, 96, 128].includes(raw.length)) {
+            return { type: 'hash', value: raw };
+        }
+        if (/^https?:\/\//i.test(raw)) {
+            return { type: 'url', value: raw };
+        }
+        if (/^AS\d{1,10}$/i.test(raw)) return { type: 'infra', value: raw.toUpperCase() };
+        const cidr = raw.match(/^(.+)\/(\d{1,3})$/);
+        if (cidr) {
+            const [, base, bits] = cidr;
+            const maxBits = isIpv4Literal(base) ? 32 : (isIpv6Literal(base) ? 128 : -1);
+            if (maxBits > 0 && Number(bits) <= maxBits) return { type: 'infra', value: raw };
+        }
+        if (isIpv6Literal(raw.replace(/^\[(.*)\]$/, '$1'))) {
+            return { type: 'ip', value: raw.replace(/^\[(.*)\]$/, '$1') };
+        }
+        const filter = raw.match(/^([a-z][a-z0-9_.]*):(.+)$/i);
+        if (filter && IOC_INFRA_FILTER_KEYS.has(filter[1].toLowerCase())) {
+            return { type: 'infra', value: raw };
+        }
+        const ipPort = raw.match(/^(\d{1,3}(?:\.\d{1,3}){3}):\d{1,5}$/);
+        const ip4 = ipPort ? ipPort[1] : raw;
+        if (isIpv4Literal(ip4)) return { type: 'ip', value: ip4 };
+
+        const host = raw.replace(/\.$/, '').replace(/:\d{1,5}$/, '').toLowerCase();
+        if (isDomainLiteral(host) && !isKnownFileName(host)) {
+            return { type: 'domain', value: host };
+        }
+        const schemeless = raw.match(/^([^\/\s?#]+)([\/\?#]\S*)$/);
+        if (schemeless) {
+            const h = schemeless[1].replace(/:\d{1,5}$/, '').toLowerCase();
+            if (isIpv4Literal(h) || (isDomainLiteral(h) && !isKnownFileName(h))) {
+                return { type: 'url', value: `http://${raw}` };
+            }
+        }
+        return { type: 'keyword', value: raw };
+    }
+
     function detectIndicatorType(val) {
-
-
-
-        const raw = (val || '').trim();
-
-
-
-        if (!raw) return 'hash';
-
-
-
-        if (/^[a-fA-F0-9]{32,128}$/.test(raw)) return 'hash';
-
-
-
-        if (/^(https?|hxxps?|ftp):\/\//i.test(raw)) return 'url';
-
-
-
-        if (/^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$/.test(raw) || (raw.includes(':') && !raw.includes('/'))) return 'ip';
-
-
-
-        if (/^([a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}$/.test(raw)) return 'domain';
-
-
-
-        return 'keyword';
-
-
-
+        return classifyIocInput(val).type;
     }
 
 
@@ -5146,9 +5209,8 @@ const KEY_STORE = {
 
 
             const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `http://${raw}`);
-
-
-
+            // Chromium percent-encodes spaces in hosts instead of rejecting them; treat that as invalid input.
+            if (url.hostname.includes('%')) throw new Error('invalid host');
             return (url.hostname || raw).toLowerCase().replace(/\.$/, '');
 
 
@@ -5261,7 +5323,7 @@ const KEY_STORE = {
 
 
 
-            if (!/^https?:$/i.test(url.protocol) || !url.hostname) return raw;
+            if (!/^https?:$/i.test(url.protocol) || !url.hostname || url.hostname.includes('%')) return raw;
 
 
 
@@ -55708,17 +55770,12 @@ if (data.misp) {
 
 
                 let actualType = cachedSearchTab;
-
-
-
+                // Canonical value for domain/ip/url (defanged input is refanged, e.g. hxxp://evil[.]com).
+                let typeSource = refangIocInput(indicator);
                 if (activeIocTab === 'auto' && cachedSearchTab !== 'infra') {
-
-
-
-                    actualType = detectIndicatorType(indicator);
-
-
-
+                    const classified = classifyIocInput(indicator);
+                    actualType = classified.type || 'keyword';
+                    typeSource = classified.value;
                 }
 
 
@@ -55764,29 +55821,11 @@ if (data.misp) {
 
 
                 } else if (actualType === 'domain') {
-
-
-
-                    requestIndicator = normalizeDomainInput(indicator);
-
-
-
+                    requestIndicator = normalizeDomainInput(typeSource);
                 } else if (actualType === 'ip') {
-
-
-
-                    requestIndicator = normalizeIpInput(indicator);
-
-
-
+                    requestIndicator = normalizeIpInput(typeSource);
                 } else if (actualType === 'url') {
-
-
-
-                    requestIndicator = normalizeUrlInput(indicator);
-
-
-
+                    requestIndicator = normalizeUrlInput(typeSource);
                 }
 
 

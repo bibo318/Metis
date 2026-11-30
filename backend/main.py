@@ -24,6 +24,7 @@ import tg_intel as tg_mod
 import ransomware_monitor as ransomware_monitor_mod
 import todays_intelligence as todays_intel_mod
 import x_monitor as x_monitor_mod
+import http_defaults as http_defaults_mod
 import breach_watcher
 import tweetfeed_service as tweetfeed_mod
 import infra_hunt_service as infra_hunt_mod
@@ -331,6 +332,7 @@ def start_background_update_loops():
     if _background_updates_started:
         return
     _background_updates_started = True
+    http_defaults_mod.install()
     try:
         auth_mod.init_users_db(rotate_admin=False)
     except Exception as _e:
