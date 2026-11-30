@@ -741,6 +741,22 @@ async def sw_import_csv(file: UploadFile = File(...), replace: bool = False, ful
     except Exception as exc:
         raise HTTPException(500, str(exc))
 
+@app.post("/api/software-watch/import/preview")
+async def sw_preview_import_csv(file: UploadFile = File(...), user: dict = Depends(require_role("analyst"))):
+    if not (file.filename or "").lower().endswith(".csv"):
+        raise HTTPException(status_code=400, detail="Chỉ chấp nhận file .csv")
+    MAX_CSV_BYTES = 5 * 1024 * 1024
+    try:
+        content = await file.read(MAX_CSV_BYTES + 1)
+        if len(content) > MAX_CSV_BYTES:
+            raise HTTPException(413, "File CSV quá lớn (tối đa 5MB)")
+        text = content.decode("utf-8-sig", errors="replace")
+        return sw_mod.preview_import_csv(text)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(500, str(exc))
+
 @app.get("/api/software-watch/export")
 def sw_export_csv(user: dict = Depends(require_role("viewer"))):
     try:

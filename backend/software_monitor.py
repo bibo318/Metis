@@ -412,6 +412,93 @@ def import_csv(csv_text: str, replace: bool = False, full_reset: bool = False) -
         conn.close()
 
 
+def preview_import_csv(csv_text: str) -> Dict:
+    """Dry-run parse CSV assets — không insert DB, chỉ kiểm tra và trả về summary."""
+    init_db()
+    csv_text = csv_text.lstrip('﻿').strip()
+    reader = csv.DictReader(io.StringIO(csv_text))
+    headers = [h.strip() for h in (reader.fieldnames or [])]
+
+    col_map = {}
+    vi_map = {
+        "hệ thống thông tin thành phần": "system_name",
+        "môi trường": "environment",
+        "tên phần mềm": "software_name",
+        "hãng cung cấp": "vendor",
+        "phiên bản prod": "version",
+        "phiên bản": "version",
+        "phiên bản mới nhất": "latest_version",
+        "tên tra cứu cve": "cve_search_term",
+        "ghi chú": "notes",
+    }
+    en_map = {
+        "system name": "system_name",
+        "environment": "environment",
+        "software name": "software_name",
+        "vendor": "vendor",
+        "version": "version",
+        "prod version": "version",
+        "latest version": "latest_version",
+        "cve search term": "cve_search_term",
+        "notes": "notes",
+    }
+    for h in headers:
+        norm = h.lower().strip()
+        if norm in vi_map:
+            col_map[h] = vi_map[norm]
+        elif norm in en_map:
+            col_map[h] = en_map[norm]
+
+    if "software_name" not in col_map.values():
+        return {"ok": False, "reason": "Không tìm thấy cột 'Tên phần mềm' hoặc 'Software Name'"}
+
+    conn = _connect()
+    try:
+        valid_rows = 0
+        invalid_rows = 0
+        new_assets = 0
+        existing_assets = 0
+        errors: List[Dict] = []
+        row_num = 1
+
+        for row in reader:
+            row_num += 1
+            mapped: Dict[str, str] = {}
+            for orig_col, field in col_map.items():
+                mapped[field] = str(row.get(orig_col) or "").strip()
+
+            sw = mapped.get("software_name", "").strip()
+            if not sw:
+                invalid_rows += 1
+                errors.append({"row": row_num, "reason": "Thiếu Tên phần mềm"})
+                continue
+
+            valid_rows += 1
+            vendor = mapped.get("vendor", "")
+            version = mapped.get("version", "")
+            existing = conn.execute(
+                "SELECT id FROM sw_assets WHERE software_name=? AND vendor=? AND version=?",
+                (sw, vendor, version)
+            ).fetchone()
+            if existing:
+                existing_assets += 1
+            else:
+                new_assets += 1
+
+        return {
+            "ok": True,
+            "valid_rows": valid_rows,
+            "invalid_rows": invalid_rows,
+            "new_assets": new_assets,
+            "existing_assets": existing_assets,
+            "errors": errors[:20],
+        }
+    except Exception as exc:
+        return {"ok": False, "reason": str(exc)}
+    finally:
+        conn.close()
+
+
 def export_csv() -> str:
     """Xuất danh sách phần mềm ra CSV."""
     init_db()

@@ -83325,13 +83325,46 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
     <input type="checkbox" id="sw-import-replace">
     <label for="sw-import-replace" style="display:inline;margin:0;color:var(--text-primary);">Xóa danh sách cũ trước khi nhập</label>
   </div>
+  <div id="sw-import-preview" style="display:none;margin:10px 0;padding:10px 12px;border-radius:6px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.1);font-size:0.82rem;"></div>
   <div class="sw-btn-row">
     <button id="sw-import-cancel" class="sw-btn">Hủy</button>
+    <button id="sw-import-preview-btn" class="sw-btn">Xem trước</button>
     <button id="sw-import-ok" class="sw-btn sw-btn-primary">Nhập</button>
   </div>
 </div>`;
         document.body.appendChild(overlay);
         overlay.querySelector('#sw-import-cancel').addEventListener('click', () => overlay.remove());
+        overlay.querySelector('#sw-import-preview-btn').addEventListener('click', async () => {
+            const fileEl = overlay.querySelector('#sw-import-file');
+            if (!fileEl.files.length) { swShowToast('Chọn file trước.', 'error'); return; }
+            const previewEl = overlay.querySelector('#sw-import-preview');
+            previewEl.style.display = 'block';
+            previewEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang phân tích...';
+            const form = new FormData();
+            form.append('file', fileEl.files[0]);
+            try {
+                const r = await fetch(`${SW_API}/import/preview`, { method: 'POST', body: form });
+                const d = await r.json();
+                if (!d.ok) {
+                    previewEl.innerHTML = `<span style="color:#f87171;"><i class="fa-solid fa-xmark"></i> ${escapeHtml(d.reason || 'Lỗi không xác định')}</span>`;
+                    return;
+                }
+                let errHtml = '';
+                if (d.errors && d.errors.length) {
+                    errHtml = '<ul style="margin:6px 0 0 14px;padding:0;">' + d.errors.map(e => `<li style="color:#fbbf24;">Dòng ${e.row}: ${escapeHtml(e.reason)}</li>`).join('') + '</ul>';
+                    if (d.invalid_rows > d.errors.length) errHtml += `<div style="color:var(--text-muted);margin-top:2px;">...và ${d.invalid_rows - d.errors.length} lỗi khác</div>`;
+                }
+                previewEl.innerHTML = `
+<div style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:6px;">
+  <span><i class="fa-solid fa-check" style="color:#4ade80;"></i> <strong>${d.valid_rows}</strong> dòng hợp lệ</span>
+  <span><i class="fa-solid fa-plus" style="color:var(--accent);"></i> <strong>${d.new_assets}</strong> mới</span>
+  <span><i class="fa-solid fa-rotate" style="color:#60a5fa;"></i> <strong>${d.existing_assets}</strong> đã có</span>
+  ${d.invalid_rows ? `<span><i class="fa-solid fa-xmark" style="color:#f87171;"></i> <strong>${d.invalid_rows}</strong> lỗi</span>` : ''}
+</div>${errHtml}`;
+            } catch (e) {
+                previewEl.innerHTML = `<span style="color:#f87171;">Lỗi: ${escapeHtml(e.message)}</span>`;
+            }
+        });
         overlay.querySelector('#sw-import-ok').addEventListener('click', async () => {
             const fileEl = overlay.querySelector('#sw-import-file');
             const replace = overlay.querySelector('#sw-import-replace').checked;
