@@ -1,10 +1,12 @@
 """Theo dõi phần mềm - giám sát CVE/ATTT theo danh sách tài sản phần mềm."""
 import csv
 import io
+import ipaddress
 import json
 import logging
 import os
 import re
+import socket
 import sqlite3
 import time
 import urllib.error
@@ -152,11 +154,50 @@ def save_setting(key: str, value: str) -> None:
         conn.close()
 
 
+_BLOCKED_RANGES = [
+    ipaddress.ip_network(r) for r in [
+        "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+        "127.0.0.0/8", "169.254.0.0/16", "0.0.0.0/8",
+        "::1/128", "fc00::/7", "fe80::/10",
+    ]
+]
+
+
+def _validate_webhook_url(url: str) -> bool:
+    """Kiểm tra webhook URL không trỏ vào mạng nội bộ (SSRF protection)."""
+    if not url or not url.startswith(("http://", "https://")):
+        return False
+    from urllib.parse import urlparse
+    parsed = urlparse(url)
+    host = parsed.hostname
+    if not host:
+        return False
+    try:
+        addrs = socket.getaddrinfo(host, None)
+        for addr_info in addrs:
+            ip = ipaddress.ip_address(addr_info[4][0])
+            if any(ip in net for net in _BLOCKED_RANGES):
+                return False
+        return True
+    except (socket.gaierror, ValueError):
+        return False
+
+
+def _csv_sanitize(val: str) -> str:
+    """Ngăn chặn CSV formula injection khi mở trong Excel/Google Sheets."""
+    if val and val[0] in ("=", "+", "-", "@", "|", "%", "\r", "\n", "\t"):
+        return "'" + val
+    return val
+
+
 def notify_webhook(cve_id: str, software_name: str, environment: str, severity: str,
                    is_kev: bool, epss: float, fixed_version: str = "") -> None:
     url = get_setting("webhook_url", "")
     enabled = get_setting("webhook_enabled", "1")
     if not url or enabled != "1":
+        return
+    if not _validate_webhook_url(url):
+        logger.warning("Webhook URL bị từ chối (nội bộ/không hợp lệ): %s", url[:80])
         return
     payload = {
         "title": f"\U0001f534 CVE Mới: {cve_id}",
@@ -392,8 +433,12 @@ def export_csv() -> str:
                 ver_status = "ÁP DỤNG"
             else:
                 ver_status = "CHƯA XÁC ĐỊNH"
-            writer.writerow([r["system_name"], r["environment"], r["software_name"],
-                             r["vendor"], cur_v, lat_v, ver_status, r["notes"] or ""])
+            writer.writerow([
+                _csv_sanitize(r["system_name"]), _csv_sanitize(r["environment"]),
+                _csv_sanitize(r["software_name"]), _csv_sanitize(r["vendor"] or ""),
+                _csv_sanitize(cur_v), _csv_sanitize(lat_v),
+                ver_status, _csv_sanitize(r["notes"] or ""),
+            ])
         return out.getvalue()
     finally:
         conn.close()
@@ -627,18 +672,20 @@ def _fetch_osv_version_info(cve_id: str) -> Dict:
     except Exception as exc:
         logger.debug(f"OSV.dev fetch {cve_up}: {exc}")
 
-    conn = _connect()
-    try:
-        conn.execute(
-            "INSERT OR REPLACE INTO sw_version_cache (cve_id, affected_v, fixed_v, fetched_at) "
-            "VALUES (?, ?, ?, ?)",
-            (cve_up, result["affected_versions"], result["fixed_version"], _now())
-        )
-        conn.commit()
-    except Exception:
-        pass
-    finally:
-        conn.close()
+    # Chỉ lưu cache khi có data thực sự (không cache kết quả rỗng do timeout)
+    if result["fixed_version"] or result["affected_versions"]:
+        conn = _connect()
+        try:
+            conn.execute(
+                "INSERT OR REPLACE INTO sw_version_cache (cve_id, affected_v, fixed_v, fetched_at) "
+                "VALUES (?, ?, ?, ?)",
+                (cve_up, result["affected_versions"], result["fixed_version"], _now())
+            )
+            conn.commit()
+        except Exception:
+            pass
+        finally:
+            conn.close()
 
     return result
 
@@ -793,9 +840,9 @@ def scan_asset(asset_id: int) -> Dict:
                         conn.execute(
                             """UPDATE sw_alerts SET fixed_version=?, sources_json=?, affected_versions=?, kev_due_date=?
                                WHERE asset_id=? AND cve_id=? AND (
-                                   (fixed_version='' AND ?) OR
-                                   (sources_json='[]' OR sources_json LIKE '[{"name": "NVD"%') AND ? OR
-                                   (kev_due_date='' AND ?)
+                                   (fixed_version='' AND ?)
+                                   OR ((sources_json='[]' OR sources_json LIKE '[{"name": "NVD"%') AND ?)
+                                   OR (kev_due_date='' AND ?)
                                )""",
                             (fixed_version, sources_json, affected_versions, kev_due_date,
                              asset_id, cve, bool(fixed_version), has_better_sources, bool(kev_due_date))
@@ -904,9 +951,10 @@ def export_alerts_csv(asset_id: Optional[int] = None, status: str = "",
                 return ""
 
             writer.writerow([
-                r["software_name"], r["vendor"] or "", r["asset_version"] or "",
-                r["fixed_version"] or "", r["system_name"], r["environment"],
-                r["cve_id"], r["title"] or "", r["severity"] or "",
+                _csv_sanitize(r["software_name"]), _csv_sanitize(r["vendor"] or ""),
+                _csv_sanitize(r["asset_version"] or ""), _csv_sanitize(r["fixed_version"] or ""),
+                _csv_sanitize(r["system_name"]), _csv_sanitize(r["environment"]),
+                r["cve_id"], _csv_sanitize(r["title"] or ""), r["severity"] or "",
                 epss_pct, "Có" if r["is_kev"] else "Không",
                 r["poc_count"] or 0, r["published"] or "",
                 "Mới" if r["status"] == "new" else "Đã xem",

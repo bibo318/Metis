@@ -542,10 +542,15 @@ def sw_delete_asset(asset_id: int):
 
 @app.post("/api/software-watch/import")
 async def sw_import_csv(file: UploadFile = File(...), replace: bool = False):
+    MAX_CSV_BYTES = 5 * 1024 * 1024  # 5MB
     try:
-        content = await file.read()
+        content = await file.read(MAX_CSV_BYTES + 1)
+        if len(content) > MAX_CSV_BYTES:
+            raise HTTPException(413, "File CSV quá lớn (tối đa 5MB)")
         text = content.decode("utf-8-sig", errors="replace")
         return sw_mod.import_csv(text, replace=replace)
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(500, str(exc))
 
@@ -574,6 +579,30 @@ def sw_get_alerts(asset_id: Optional[int] = None, status: str = "",
     except Exception as exc:
         raise HTTPException(500, str(exc))
 
+@app.get("/api/software-watch/alerts/{alert_id}")
+def sw_get_alert_detail(alert_id: int):
+    try:
+        result = sw_mod.get_alerts()
+        # Tìm trong toàn bộ alerts không filter
+        conn = sw_mod._connect()
+        try:
+            row = conn.execute(
+                "SELECT al.*, a.software_name, a.vendor, a.version as asset_version, "
+                "a.system_name, a.environment "
+                "FROM sw_alerts al JOIN sw_assets a ON a.id=al.asset_id "
+                "WHERE al.id=?", (alert_id,)
+            ).fetchone()
+        finally:
+            conn.close()
+        if not row:
+            raise HTTPException(404, "Alert không tìm thấy")
+        return dict(row)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(500, str(exc))
+
+
 @app.post("/api/software-watch/alerts/ack")
 def sw_ack_alert(req: _SwAckReq):
     try:
@@ -590,14 +619,28 @@ def sw_delete_alert(alert_id: int):
     except Exception as exc:
         raise HTTPException(500, str(exc))
 
+_sw_scan_locks: dict = {}
+_sw_scan_locks_lock = __import__("threading").Lock()
+
+
 @app.post("/api/software-watch/scan")
 def sw_scan(asset_id: Optional[int] = None):
+    import threading
+    lock_key = asset_id if asset_id is not None else "all"
+    with _sw_scan_locks_lock:
+        if lock_key not in _sw_scan_locks:
+            _sw_scan_locks[lock_key] = threading.Lock()
+        lock = _sw_scan_locks[lock_key]
+    if not lock.acquire(blocking=False):
+        return {"ok": False, "reason": "Đang quét, vui lòng đợi..."}
     try:
         if asset_id is not None:
             return sw_mod.scan_asset(asset_id)
         return sw_mod.scan_all()
     except Exception as exc:
         raise HTTPException(500, str(exc))
+    finally:
+        lock.release()
 
 @app.get("/api/software-watch/export-alerts")
 def sw_export_alerts(asset_id: Optional[int] = None, status: str = "", severity: str = "",
@@ -729,6 +772,8 @@ def sw_test_webhook(payload: dict = Body(...)):
     url = str(payload.get("url", ""))[:512]
     if not url.startswith(("http://", "https://")):
         raise HTTPException(400, "URL không hợp lệ")
+    if not sw_mod._validate_webhook_url(url):
+        raise HTTPException(400, "URL không được phép (địa chỉ nội bộ bị từ chối)")
     test_payload = {"title": "✅ Test Metis Webhook",
                     "message": "Kết nối webhook thành công từ Metis!", "test": True}
     headers = {"Content-Type": "application/json"}
@@ -5374,9 +5419,21 @@ def binary_lab_job_ida_log(job_id: str, sample_index: int = 0):
 
 @app.post("/api/binary-lab/jobs/path")
 def binary_lab_start_path(payload: dict):
+    from pathlib import Path
     path = str(payload.get("path") or "").strip()
     if not path:
         raise HTTPException(status_code=400, detail="Missing path")
+    # Chỉ cho phép path trong thư mục data của ứng dụng (ngăn path traversal)
+    try:
+        resolved = Path(path).resolve()
+        allowed_roots = [
+            Path(binary_lab_mod.DATA_DIR).resolve(),
+            Path(binary_lab_mod.UPLOADS_DIR).resolve(),
+        ]
+        if not any(str(resolved).startswith(str(r)) for r in allowed_roots):
+            raise HTTPException(status_code=403, detail="Đường dẫn không được phép")
+    except (OSError, ValueError):
+        raise HTTPException(status_code=400, detail="Đường dẫn không hợp lệ")
     try:
         return binary_lab_mod.create_job_from_path(path, payload.get("settings") or {})
     except ValueError as exc:

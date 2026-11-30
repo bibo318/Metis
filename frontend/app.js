@@ -82228,6 +82228,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
             btn.addEventListener('click', () => {
                 swState.tab = btn.dataset.swTab;
                 swState.selectedAsset = null;
+                swState.alertPage = 1;  // reset về trang 1 khi đổi tab
                 if (swState.tab === 'alerts' || swState.tab === 'libraries') {
                     swLoadAndRender();
                 } else {
@@ -82781,6 +82782,10 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
         try {
             const r = await fetch(`${SW_API}/scan`, { method: 'POST' });
             const d = await r.json();
+            if (d.ok === false && d.reason) {
+                swShowToast(d.reason, 'warning');
+                return;
+            }
             try { localStorage.setItem('sw_last_scan', new Date().toISOString()); } catch (_) {}
             const msg = `Đã quét ${d.scanned || 0} phần mềm. Tìm thấy ${d.new_alerts || 0} cảnh báo mới.`;
             swShowToast(msg, d.new_alerts > 0 ? 'warning' : 'ok');
@@ -82793,13 +82798,21 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
     }
 
     async function swScanAsset(assetId) {
+        const btn = document.querySelector(`.sw-btn-scan[data-id="${assetId}"]`);
+        if (btn) btn.disabled = true;
         try {
             const r = await fetch(`${SW_API}/scan?asset_id=${assetId}`, { method: 'POST' });
             const d = await r.json();
+            if (d.ok === false && d.reason) {
+                swShowToast(d.reason, 'warning');
+                return;
+            }
             swShowToast(`Quét xong. Tìm thấy ${d.new_alerts || 0} cảnh báo mới.`, d.new_alerts > 0 ? 'warning' : 'ok');
             await swLoadAndRender();
         } catch (e) {
             swShowToast('Lỗi: ' + e.message, 'error');
+        } finally {
+            if (btn) btn.disabled = false;
         }
     }
 
@@ -82846,15 +82859,23 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
     }
 
     async function swDeleteAlert(alertId) {
+        if (!confirm('Xóa cảnh báo CVE này?')) return;
         try {
             await fetch(`${SW_API}/alerts/${alertId}`, { method: 'DELETE' });
             await swLoadAndRender();
         } catch (e) { console.error(e); }
     }
 
-    function swShowCveModal(alertId) {
-        const al = swState.alerts.find(a => a.id === alertId);
-        if (!al) return;
+    async function swShowCveModal(alertId) {
+        let al = swState.alerts.find(a => a.id === alertId);
+        if (!al) {
+            // Fetch từ server nếu không có trong state (ví dụ: trang khác)
+            try {
+                const r = await fetch(`${SW_API}/alerts/${alertId}`);
+                if (!r.ok) { swShowToast('Không tìm thấy thông tin CVE.', 'error'); return; }
+                al = await r.json();
+            } catch(e) { swShowToast('Lỗi tải thông tin CVE.', 'error'); return; }
+        }
         let sources = [];
         try { sources = JSON.parse(al.sources_json || '[]'); } catch(e) {}
         const daysLeft = al.kev_due_date ? Math.round((new Date(al.kev_due_date) - new Date()) / 86400000) : null;
