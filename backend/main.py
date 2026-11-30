@@ -3,8 +3,8 @@
 # Xem NOTICE.md để biết chi tiết attribution
 import json
 import binary_lab as binary_lab_mod
-from fastapi import Body, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi.responses import JSONResponse, StreamingResponse
 import requests
 from typing import Any, Dict, List, Optional
 from fastapi.staticfiles import StaticFiles
@@ -313,6 +313,12 @@ def refresh_cti_periodically():
 app = FastAPI(title="MANTIS")
 import tg_mtproto
 app.include_router(tg_mtproto.router)
+
+
+@app.exception_handler(Exception)
+async def _global_exception_handler(request: Request, exc: Exception):
+    logger.exception("Unhandled exception on %s %s", request.method, request.url.path)
+    return JSONResponse(status_code=500, content={"detail": "Lỗi nội bộ máy chủ. Vui lòng thử lại."})
 _background_updates_started = False
 _infra_monitor_stop = threading.Event()
 
@@ -446,16 +452,16 @@ class FeedToggleRequest(BaseModel):
     enabled: bool
 
 @app.get("/api/feeds/catalog")
-def feeds_catalog_list():
+def feeds_catalog_list(_user: dict = Depends(require_role("viewer"))):
     import feed_manager
     try:
         return {"sources": feed_manager.get_feed_list()}
     except Exception as e:
         logger.exception("Failed to get feed catalog")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Thao tác thất bại, vui lòng thử lại.")
 
 @app.post("/api/feeds/catalog/sync")
-def feeds_catalog_sync():
+def feeds_catalog_sync(_user: dict = Depends(require_role("analyst"))):
     import feed_manager
     try:
         res = feed_manager.sync_catalog()
@@ -466,10 +472,10 @@ def feeds_catalog_sync():
         raise
     except Exception as e:
         logger.exception("Failed to sync feed catalog")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Thao tác thất bại, vui lòng thử lại.")
 
 @app.post("/api/feeds/toggle")
-def feeds_catalog_toggle(req: FeedToggleRequest):
+def feeds_catalog_toggle(req: FeedToggleRequest, _user: dict = Depends(require_role("admin"))):
     import feed_manager
     try:
         result = feed_manager.toggle_feed(req.id, req.enabled)
@@ -480,11 +486,11 @@ def feeds_catalog_toggle(req: FeedToggleRequest):
         raise
     except Exception as e:
         logger.exception("Failed to toggle feed")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Thao tác thất bại, vui lòng thử lại.")
 
 @app.get("/api/feeds/status")
 
-def feeds_status():
+def feeds_status(_user: dict = Depends(require_role("viewer"))):
     """Compact feed health for Settings (no new page)."""
     import feed_intel as _fi
     import phish_feeds as _pf
@@ -1733,7 +1739,7 @@ def download_vt_samples_zip(req: VTSampleZipRequest):
 
 
 @app.post("/api/ai/chat")
-def ai_chat(req: AiChatRequest):
+def ai_chat(req: AiChatRequest, _user: dict = Depends(require_role("analyst"))):
     try:
         return ai_mod.chat(req.dict())
     except ai_mod.AIUnavailable as e:
@@ -1748,7 +1754,7 @@ def ai_chat(req: AiChatRequest):
 
 
 @app.post("/api/ai/tool/execute")
-def ai_tool_execute(req: AiToolRequest):
+def ai_tool_execute(req: AiToolRequest, _user: dict = Depends(require_role("analyst"))):
     try:
         return ai_mod.execute_tool(req.dict())
     except ValueError as e:
@@ -1759,17 +1765,17 @@ def ai_tool_execute(req: AiToolRequest):
 
 
 @app.get("/api/ai/audit")
-def ai_audit(limit: int = 100):
+def ai_audit(limit: int = 100, _user: dict = Depends(require_role("viewer"))):
     return ai_mod.audit_recent(limit=limit)
 
 
 @app.get("/api/ai/case/sources")
-def ai_case_sources():
+def ai_case_sources(_user: dict = Depends(require_role("viewer"))):
     return ai_case_mod.source_inventory()
 
 
 @app.get("/api/ai/case/list")
-def ai_case_list(limit: int = 30):
+def ai_case_list(limit: int = 30, _user: dict = Depends(require_role("viewer"))):
     try:
         return ai_case_mod.list_cases(limit=limit)
     except Exception:
@@ -1778,7 +1784,7 @@ def ai_case_list(limit: int = 30):
 
 
 @app.get("/api/ai/case/{case_id}")
-def ai_case_get(case_id: str):
+def ai_case_get(case_id: str, _user: dict = Depends(require_role("viewer"))):
     try:
         return ai_case_mod.get_case(case_id)
     except ValueError as e:
@@ -1789,7 +1795,7 @@ def ai_case_get(case_id: str):
 
 
 @app.post("/api/ai/case/sync")
-def ai_case_sync(req: AiCaseSyncRequest):
+def ai_case_sync(req: AiCaseSyncRequest, _user: dict = Depends(require_role("analyst"))):
     try:
         return ai_case_mod.sync_case_from_context(req.page_context or {}, note=req.note or "Manual case sync.")
     except ValueError as e:
@@ -1800,7 +1806,7 @@ def ai_case_sync(req: AiCaseSyncRequest):
 
 
 @app.post("/api/ai/case/step")
-def ai_case_step(req: AiCaseStepRequest):
+def ai_case_step(req: AiCaseStepRequest, _user: dict = Depends(require_role("analyst"))):
     try:
         return ai_case_mod.case_step(req.dict())
     except ValueError as e:
@@ -1811,7 +1817,7 @@ def ai_case_step(req: AiCaseStepRequest):
 
 
 @app.post("/api/ai/case/run-next")
-def ai_case_run_next(req: AiCaseRunNextRequest):
+def ai_case_run_next(req: AiCaseRunNextRequest, _user: dict = Depends(require_role("analyst"))):
     try:
         return ai_case_mod.run_case_next_source(req.dict())
     except ValueError as e:
@@ -1822,7 +1828,7 @@ def ai_case_run_next(req: AiCaseRunNextRequest):
 
 
 @app.post("/api/ai/case/run-auto")
-def ai_case_run_auto(req: AiCaseAutoRunRequest):
+def ai_case_run_auto(req: AiCaseAutoRunRequest, _user: dict = Depends(require_role("analyst"))):
     try:
         return ai_case_mod.run_case_auto(req.dict())
     except ValueError as e:
@@ -1833,7 +1839,7 @@ def ai_case_run_auto(req: AiCaseAutoRunRequest):
 
 
 @app.get("/api/ai/case/{case_id}/related")
-def ai_case_related(case_id: str, limit: int = 10):
+def ai_case_related(case_id: str, limit: int = 10, _user: dict = Depends(require_role("viewer"))):
     try:
         return ai_case_mod.related_cases(case_id, limit=limit)
     except ValueError as e:
@@ -1844,7 +1850,7 @@ def ai_case_related(case_id: str, limit: int = 10):
 
 
 @app.get("/api/ai/case/{case_id}/report")
-def ai_case_report(case_id: str):
+def ai_case_report(case_id: str, _user: dict = Depends(require_role("viewer"))):
     try:
         return ai_case_mod.draft_case_report(case_id)
     except ValueError as e:
@@ -1855,7 +1861,7 @@ def ai_case_report(case_id: str):
 
 
 @app.post("/api/ai/agent/start")
-def ai_agent_start(req: AiAgentStartRequest):
+def ai_agent_start(req: AiAgentStartRequest, _user: dict = Depends(require_role("analyst"))):
     try:
         return ai_mod.start_agent(req.dict())
     except ai_mod.AIUnavailable as e:
@@ -1872,7 +1878,7 @@ def ai_agent_start(req: AiAgentStartRequest):
 
 
 @app.post("/api/ai/agent/next")
-def ai_agent_next(req: AiAgentNextRequest):
+def ai_agent_next(req: AiAgentNextRequest, _user: dict = Depends(require_role("analyst"))):
     try:
         return ai_mod.agent_next(req.dict())
     except TimeoutError as e:
@@ -1887,7 +1893,7 @@ def ai_agent_next(req: AiAgentNextRequest):
 
 
 @app.post("/api/ai/agent/stop")
-def ai_agent_stop(req: AiAgentStopRequest):
+def ai_agent_stop(req: AiAgentStopRequest, _user: dict = Depends(require_role("analyst"))):
     try:
         return ai_mod.stop_agent(req.agent_run_id, req.reason)
     except ValueError as e:
@@ -1898,7 +1904,7 @@ def ai_agent_stop(req: AiAgentStopRequest):
 
 
 @app.get("/api/ai/agent/{agent_run_id}")
-def ai_agent_status(agent_run_id: str):
+def ai_agent_status(agent_run_id: str, _user: dict = Depends(require_role("viewer"))):
     run = ai_mod.AGENT_RUNS.get(agent_run_id)
     if not run:
         raise HTTPException(status_code=404, detail="Unknown agent run.")
@@ -1906,7 +1912,7 @@ def ai_agent_status(agent_run_id: str):
 
 
 @app.post("/api/ai/correlation/compare")
-def ai_correlation_compare(req: AiCorrelationRequest):
+def ai_correlation_compare(req: AiCorrelationRequest, _user: dict = Depends(require_role("analyst"))):
     try:
         return ai_mod.compare_correlation(req.dict())
     except ValueError as e:
@@ -1917,7 +1923,7 @@ def ai_correlation_compare(req: AiCorrelationRequest):
 
 
 @app.post("/api/ai/correlation/mark")
-def ai_correlation_mark(req: AiCorrelationMarkRequest):
+def ai_correlation_mark(req: AiCorrelationMarkRequest, _user: dict = Depends(require_role("analyst"))):
     try:
         return ai_mod.mark_correlation_evidence(req.dict())
     except ValueError as e:
@@ -1928,7 +1934,7 @@ def ai_correlation_mark(req: AiCorrelationMarkRequest):
 
 
 @app.post("/api/ai/attribution/assess")
-def ai_attribution_assess(req: AiAttributionRequest):
+def ai_attribution_assess(req: AiAttributionRequest, _user: dict = Depends(require_role("analyst"))):
     try:
         return ai_mod.assess_attribution(req.dict())
     except ValueError as e:
@@ -1939,7 +1945,7 @@ def ai_attribution_assess(req: AiAttributionRequest):
 
 
 @app.post("/api/ai/yara/explain")
-def ai_yara_explain(req: AiYaraRequest):
+def ai_yara_explain(req: AiYaraRequest, _user: dict = Depends(require_role("analyst"))):
     try:
         return ai_mod.yara_explain(req.dict())
     except ValueError as e:
@@ -1950,7 +1956,7 @@ def ai_yara_explain(req: AiYaraRequest):
 
 
 @app.post("/api/ai/yara/analyze-error")
-def ai_yara_analyze_error(req: AiYaraRequest):
+def ai_yara_analyze_error(req: AiYaraRequest, _user: dict = Depends(require_role("analyst"))):
     try:
         return ai_mod.yara_analyze_error(req.dict())
     except ValueError as e:
@@ -1961,7 +1967,7 @@ def ai_yara_analyze_error(req: AiYaraRequest):
 
 
 @app.post("/api/ai/yara/suggest-fix")
-def ai_yara_suggest_fix(req: AiYaraRequest):
+def ai_yara_suggest_fix(req: AiYaraRequest, _user: dict = Depends(require_role("analyst"))):
     try:
         return ai_mod.yara_suggest_fix(req.dict())
     except ValueError as e:
@@ -1972,7 +1978,7 @@ def ai_yara_suggest_fix(req: AiYaraRequest):
 
 
 @app.post("/api/ai/yara/auto-fix")
-def ai_yara_auto_fix(req: AiYaraRequest):
+def ai_yara_auto_fix(req: AiYaraRequest, _user: dict = Depends(require_role("analyst"))):
     try:
         return ai_mod.yara_auto_fix(req.dict())
     except ValueError as e:
@@ -1983,7 +1989,7 @@ def ai_yara_auto_fix(req: AiYaraRequest):
 
 
 @app.post("/api/ai/yara/analyze-test")
-def ai_yara_analyze_test(req: AiYaraRequest):
+def ai_yara_analyze_test(req: AiYaraRequest, _user: dict = Depends(require_role("analyst"))):
     try:
         return ai_mod.yara_analyze_test(req.dict())
     except ValueError as e:
@@ -3871,7 +3877,7 @@ def yara_workbench_test_path(req: YaraTestPathRequest):
 
 
 @app.get("/api/yara/browse-path")
-def yara_browse_path(path: str = ""):
+def yara_browse_path(path: str = "", _user: dict = Depends(require_role("viewer"))):
     # Read-only server filesystem browser for picking test targets.
     # Returns names only (never file contents); local-only deployment.
     import string as _string
@@ -5066,7 +5072,7 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
 
 
 @app.get("/api/similarity/browse-path")
-def similarity_browse_path(path: str = ""):
+def similarity_browse_path(path: str = "", _user: dict = Depends(require_role("viewer"))):
     import string as _string
     raw = (path or "").strip().strip('"').strip("'")
     if not raw:
@@ -5209,15 +5215,15 @@ def api_osv_query(req: OSVQueryRequest):
 
 
 @app.post("/api/ai/case/{case_id}/assess")
-def ai_case_assess_post(case_id: str):
+def ai_case_assess_post(case_id: str, _user: dict = Depends(require_role("analyst"))):
     try:
         return ai_case_mod.generate_case_assessment_db(case_id)
     except Exception as e:
         logger.exception("MANTIS AI case assess failed")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Thao tác thất bại, vui lòng thử lại.")
 
 @app.get("/api/ai/case/{case_id}/export")
-def ai_case_export(case_id: str):
+def ai_case_export(case_id: str, _user: dict = Depends(require_role("viewer"))):
     from fastapi.responses import PlainTextResponse
     try:
         data = ai_case_mod.export_case_markdown(case_id)
@@ -5229,7 +5235,7 @@ def ai_case_export(case_id: str):
         raise HTTPException(status_code=500, detail="MANTIS AI case export failed.")
 
 @app.get("/api/ai/case/{case_id}/export-json")
-def ai_case_export_json(case_id: str):
+def ai_case_export_json(case_id: str, _user: dict = Depends(require_role("viewer"))):
     from fastapi.responses import JSONResponse
     try:
         case = ai_case_mod.get_case(case_id)
@@ -5255,16 +5261,16 @@ class AiCaseAeadRequest(BaseModel):
 
 
 @app.post("/api/ai/case/aead-run")
-def ai_case_aead_run(req: AiCaseAeadRequest):
+def ai_case_aead_run(req: AiCaseAeadRequest, _user: dict = Depends(require_role("analyst"))):
     try:
         return ai_case_mod.run_case_aead(req.dict())
     except Exception as e:
         logger.exception("MANTIS AI AEAD run failed")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Thao tác thất bại, vui lòng thử lại.")
 
 
 @app.get("/api/ai/case/{case_id}/report-html")
-def ai_case_report_html(case_id: str):
+def ai_case_report_html(case_id: str, _user: dict = Depends(require_role("viewer"))):
     from fastapi.responses import HTMLResponse
     try:
         data = ai_case_mod.generate_case_html_report(case_id)
@@ -5273,10 +5279,10 @@ def ai_case_report_html(case_id: str):
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
         logger.exception("MANTIS AI case HTML report generation failed")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Thao tác thất bại, vui lòng thử lại.")
 
 @app.get("/api/ai/reports")
-def ai_reports_list():
+def ai_reports_list(_user: dict = Depends(require_role("viewer"))):
     try:
         return {"reports": ai_case_mod.list_saved_reports()}
     except Exception as e:
@@ -5285,7 +5291,7 @@ def ai_reports_list():
 
 
 @app.get("/api/ai/reports/{filename}")
-def ai_report_get_file(filename: str):
+def ai_report_get_file(filename: str, _user: dict = Depends(require_role("viewer"))):
     from fastapi.responses import HTMLResponse
     reports_dir = os.path.join(ai_case_mod.DATA_DIR, "reports")
     safe_name = os.path.basename(filename)
@@ -5309,7 +5315,7 @@ def ai_report_get_file(filename: str):
 
 
 @app.delete("/api/ai/reports/{filename}")
-def ai_report_delete_file(filename: str):
+def ai_report_delete_file(filename: str, _user: dict = Depends(require_role("admin"))):
     reports_dir = os.path.join(ai_case_mod.DATA_DIR, "reports")
     safe_name = os.path.basename(filename)
     fpath = os.path.join(reports_dir, safe_name)
@@ -5326,7 +5332,7 @@ def ai_report_delete_file(filename: str):
 
 
 @app.get("/api/binary-lab/select-ghidra")
-def binary_lab_select_ghidra(initial: str = "", mode: str = "folder"):
+def binary_lab_select_ghidra(initial: str = "", mode: str = "folder", _user: dict = Depends(require_role("viewer"))):
     if os.name != "nt":
         raise HTTPException(status_code=501, detail="Native selection is only available on Windows.")
     start = (initial or "").strip().strip('"').strip("'")
@@ -5389,7 +5395,7 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
 
 
 @app.get("/api/binary-lab/select-ida")
-def binary_lab_select_ida(initial: str = ""):
+def binary_lab_select_ida(initial: str = "", _user: dict = Depends(require_role("viewer"))):
     if os.name != "nt":
         raise HTTPException(status_code=501, detail="Native file selection is only available on Windows.")
     start = (initial or "").strip().strip('"').strip("'")
@@ -5437,7 +5443,7 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
 
 
 @app.get("/api/binary-lab/select-goresym")
-def binary_lab_select_goresym(initial: str = ""):
+def binary_lab_select_goresym(initial: str = "", _user: dict = Depends(require_role("viewer"))):
     if os.name != "nt":
         raise HTTPException(status_code=501, detail="Native file selection is only available on Windows.")
     start = (initial or "").strip().strip('"').strip("'")
@@ -5485,7 +5491,7 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
 
 
 @app.get("/api/binary-lab/select-ilspycmd")
-def binary_lab_select_ilspycmd(initial: str = ""):
+def binary_lab_select_ilspycmd(initial: str = "", _user: dict = Depends(require_role("viewer"))):
     if os.name != "nt":
         raise HTTPException(status_code=501, detail="Native file selection is only available on Windows.")
     start = (initial or "").strip().strip('"').strip("'")
@@ -5534,7 +5540,7 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
 
 
 @app.get("/api/binary-lab/select-folder")
-def binary_lab_select_folder(initial: str = ""):
+def binary_lab_select_folder(initial: str = "", _user: dict = Depends(require_role("viewer"))):
     if os.name != "nt":
         raise HTTPException(status_code=501, detail="Native folder selection is only available on Windows.")
     start = (initial or "").strip().strip('"').strip("'")
@@ -5578,17 +5584,17 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
 
 
 @app.get("/api/binary-lab/status")
-def binary_lab_status():
+def binary_lab_status(_user: dict = Depends(require_role("viewer"))):
     return binary_lab_mod.engine_status()
 
 
 @app.get("/api/binary-lab/settings")
-def binary_lab_settings():
+def binary_lab_settings(_user: dict = Depends(require_role("viewer"))):
     return binary_lab_mod.get_settings(mask=True)
 
 
 @app.post("/api/binary-lab/settings")
-def binary_lab_settings_save(req: dict):
+def binary_lab_settings_save(req: dict, _user: dict = Depends(require_role("analyst"))):
     try:
         return binary_lab_mod.save_settings(req or {})
     except ValueError as exc:
@@ -5596,7 +5602,7 @@ def binary_lab_settings_save(req: dict):
 
 
 @app.post("/api/binary-lab/test-provider")
-def binary_lab_test_provider(req: dict = None):
+def binary_lab_test_provider(req: dict = None, _user: dict = Depends(require_role("analyst"))):
     try:
         return binary_lab_mod.test_provider_connection(req or {})
     except Exception as exc:
@@ -5604,12 +5610,12 @@ def binary_lab_test_provider(req: dict = None):
 
 
 @app.get("/api/binary-lab/jobs")
-def binary_lab_jobs(limit: int = 50):
+def binary_lab_jobs(limit: int = 50, _user: dict = Depends(require_role("viewer"))):
     return binary_lab_mod.list_jobs(limit=limit)
 
 
 @app.get("/api/binary-lab/jobs/{job_id}")
-def binary_lab_job(job_id: str):
+def binary_lab_job(job_id: str, _user: dict = Depends(require_role("viewer"))):
     try:
         return binary_lab_mod.get_job(job_id)
     except ValueError as exc:
@@ -5617,7 +5623,7 @@ def binary_lab_job(job_id: str):
 
 
 @app.get("/api/binary-lab/jobs/{job_id}/catalogs")
-def binary_lab_job_catalogs(job_id: str, sample_index: int = 0):
+def binary_lab_job_catalogs(job_id: str, sample_index: int = 0, _user: dict = Depends(require_role("viewer"))):
     try:
         return binary_lab_mod.get_job_catalogs(job_id, sample_index=sample_index)
     except ValueError as exc:
@@ -5625,7 +5631,7 @@ def binary_lab_job_catalogs(job_id: str, sample_index: int = 0):
 
 
 @app.get("/api/binary-lab/jobs/{job_id}/ida-log")
-def binary_lab_job_ida_log(job_id: str, sample_index: int = 0):
+def binary_lab_job_ida_log(job_id: str, sample_index: int = 0, _user: dict = Depends(require_role("viewer"))):
     try:
         return binary_lab_mod.get_job_ida_log(job_id, sample_index=sample_index)
     except ValueError as exc:
@@ -5633,7 +5639,7 @@ def binary_lab_job_ida_log(job_id: str, sample_index: int = 0):
 
 
 @app.post("/api/binary-lab/jobs/path")
-def binary_lab_start_path(payload: dict):
+def binary_lab_start_path(payload: dict, _user: dict = Depends(require_role("analyst"))):
     from pathlib import Path
     path = str(payload.get("path") or "").strip()
     if not path:
@@ -5656,7 +5662,7 @@ def binary_lab_start_path(payload: dict):
 
 
 @app.post("/api/binary-lab/jobs/upload")
-def binary_lab_start_upload(files: List[UploadFile] = File(...), config: str = Form(None)):
+def binary_lab_start_upload(files: List[UploadFile] = File(...), config: str = Form(None), _user: dict = Depends(require_role("analyst"))):
     if not files:
         raise HTTPException(status_code=400, detail="No files uploaded")
     try:
@@ -5670,14 +5676,14 @@ def binary_lab_start_upload(files: List[UploadFile] = File(...), config: str = F
 
 
 @app.post("/api/binary-lab/jobs/{job_id}/cancel")
-def binary_lab_cancel_job(job_id: str):
+def binary_lab_cancel_job(job_id: str, _user: dict = Depends(require_role("admin"))):
     if not binary_lab_mod.cancel_job(job_id):
         raise HTTPException(status_code=404, detail="Job not running or already stopped.")
     return {"cancelled": True}
 
 
 @app.post("/api/binary-lab/jobs/{job_id}/resume")
-def binary_lab_resume_job(job_id: str):
+def binary_lab_resume_job(job_id: str, _user: dict = Depends(require_role("analyst"))):
     try:
         return binary_lab_mod.resume_job(job_id)
     except ValueError as exc:
@@ -5685,7 +5691,7 @@ def binary_lab_resume_job(job_id: str):
 
 
 @app.delete("/api/binary-lab/jobs/{job_id}")
-def binary_lab_delete_job(job_id: str):
+def binary_lab_delete_job(job_id: str, _user: dict = Depends(require_role("admin"))):
     try:
         binary_lab_mod.delete_job(job_id)
         return {"deleted": True}
@@ -5694,7 +5700,7 @@ def binary_lab_delete_job(job_id: str):
 
 
 @app.get("/api/binary-lab/jobs/{job_id}/artifacts")
-def binary_lab_job_artifacts(job_id: str):
+def binary_lab_job_artifacts(job_id: str, _user: dict = Depends(require_role("analyst"))):
     try:
         return binary_lab_mod.list_artifacts(job_id)
     except ValueError as exc:
@@ -5702,7 +5708,7 @@ def binary_lab_job_artifacts(job_id: str):
 
 
 @app.get("/api/binary-lab/jobs/{job_id}/artifacts/{artifact_path:path}")
-def binary_lab_job_artifact(job_id: str, artifact_path: str, download: bool = False):
+def binary_lab_job_artifact(job_id: str, artifact_path: str, download: bool = False, _user: dict = Depends(require_role("analyst"))):
     try:
         abs_path = binary_lab_mod.artifact_path(job_id, artifact_path)
     except ValueError as exc:
@@ -5732,7 +5738,7 @@ def binary_lab_job_artifact(job_id: str, artifact_path: str, download: bool = Fa
 
 
 @app.get("/api/binary-lab/jobs/{job_id}/download")
-def binary_lab_download_job(job_id: str):
+def binary_lab_download_job(job_id: str, _user: dict = Depends(require_role("analyst"))):
     from fastapi.responses import Response
     try:
         archive = binary_lab_mod.zip_output(job_id)
@@ -5746,7 +5752,7 @@ def binary_lab_download_job(job_id: str):
 
 
 @app.post("/api/binary-lab/jobs/{job_id}/case")
-def binary_lab_create_case(job_id: str, payload: dict = None):
+def binary_lab_create_case(job_id: str, payload: dict = None, _user: dict = Depends(require_role("analyst"))):
     try:
         sample_idx = int((payload or {}).get("sample_index", 0))
         return binary_lab_mod.create_case_from_job(job_id, sample_index=sample_idx)
