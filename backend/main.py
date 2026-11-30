@@ -664,14 +664,14 @@ class _SwAckReq(BaseModel):
     asset_id: Optional[int] = None
 
 @app.get("/api/software-watch/assets")
-def sw_get_assets(search: str = "", environment: str = ""):
+def sw_get_assets(search: str = "", environment: str = "", user: dict = Depends(require_role("viewer"))):
     try:
         return {"assets": sw_mod.get_assets(search=search, environment=environment)}
     except Exception as exc:
         raise HTTPException(500, str(exc))
 
 @app.post("/api/software-watch/assets")
-def sw_add_asset(req: _SwAssetReq):
+def sw_add_asset(req: _SwAssetReq, user: dict = Depends(require_role("analyst"))):
     try:
         return sw_mod.add_asset(
             req.system_name, req.environment, req.software_name,
@@ -681,7 +681,7 @@ def sw_add_asset(req: _SwAssetReq):
         raise HTTPException(500, str(exc))
 
 @app.put("/api/software-watch/assets/{asset_id}")
-def sw_update_asset(asset_id: int, req: _SwUpdateReq):
+def sw_update_asset(asset_id: int, req: _SwUpdateReq, user: dict = Depends(require_role("analyst"))):
     try:
         kwargs = {k: v for k, v in req.dict().items() if v is not None}
         return sw_mod.update_asset(asset_id, **kwargs)
@@ -689,14 +689,14 @@ def sw_update_asset(asset_id: int, req: _SwUpdateReq):
         raise HTTPException(500, str(exc))
 
 @app.delete("/api/software-watch/assets/{asset_id}")
-def sw_delete_asset(asset_id: int):
+def sw_delete_asset(asset_id: int, user: dict = Depends(require_role("admin"))):
     try:
         return sw_mod.delete_asset(asset_id)
     except Exception as exc:
         raise HTTPException(500, str(exc))
 
 @app.post("/api/software-watch/import")
-async def sw_import_csv(file: UploadFile = File(...), replace: bool = False):
+async def sw_import_csv(file: UploadFile = File(...), replace: bool = False, user: dict = Depends(require_role("analyst"))):
     MAX_CSV_BYTES = 5 * 1024 * 1024  # 5MB
     try:
         content = await file.read(MAX_CSV_BYTES + 1)
@@ -710,7 +710,7 @@ async def sw_import_csv(file: UploadFile = File(...), replace: bool = False):
         raise HTTPException(500, str(exc))
 
 @app.get("/api/software-watch/export")
-def sw_export_csv():
+def sw_export_csv(user: dict = Depends(require_role("viewer"))):
     try:
         csv_text = sw_mod.export_csv()
         from fastapi.responses import Response
@@ -725,7 +725,7 @@ def sw_export_csv():
 @app.get("/api/software-watch/alerts")
 def sw_get_alerts(asset_id: Optional[int] = None, status: str = "",
                   severity: str = "", cve_id: str = "",
-                  page: int = 1, per_page: int = 100):
+                  page: int = 1, per_page: int = 100, user: dict = Depends(require_role("viewer"))):
     try:
         return sw_mod.get_alerts(
             asset_id=asset_id, status=status, severity=severity,
@@ -735,7 +735,7 @@ def sw_get_alerts(asset_id: Optional[int] = None, status: str = "",
         raise HTTPException(500, str(exc))
 
 @app.get("/api/software-watch/alerts/{alert_id}")
-def sw_get_alert_detail(alert_id: int):
+def sw_get_alert_detail(alert_id: int, user: dict = Depends(require_role("viewer"))):
     try:
         result = sw_mod.get_alerts()
         # Tìm trong toàn bộ alerts không filter
@@ -759,7 +759,7 @@ def sw_get_alert_detail(alert_id: int):
 
 
 @app.post("/api/software-watch/alerts/ack")
-def sw_ack_alert(req: _SwAckReq):
+def sw_ack_alert(req: _SwAckReq, user: dict = Depends(require_role("analyst"))):
     try:
         if req.alert_id is not None:
             return sw_mod.ack_alert(req.alert_id)
@@ -768,7 +768,7 @@ def sw_ack_alert(req: _SwAckReq):
         raise HTTPException(500, str(exc))
 
 @app.delete("/api/software-watch/alerts/{alert_id}")
-def sw_delete_alert(alert_id: int):
+def sw_delete_alert(alert_id: int, user: dict = Depends(require_role("admin"))):
     try:
         return sw_mod.delete_alert(alert_id)
     except Exception as exc:
@@ -779,7 +779,7 @@ _sw_scan_locks_lock = __import__("threading").Lock()
 
 
 @app.post("/api/software-watch/scan")
-def sw_scan(asset_id: Optional[int] = None):
+def sw_scan(asset_id: Optional[int] = None, user: dict = Depends(require_role("analyst"))):
     import threading
     lock_key = asset_id if asset_id is not None else "all"
     with _sw_scan_locks_lock:
@@ -799,7 +799,7 @@ def sw_scan(asset_id: Optional[int] = None):
 
 @app.get("/api/software-watch/export-alerts")
 def sw_export_alerts(asset_id: Optional[int] = None, status: str = "", severity: str = "",
-                     environment: str = "", asset_ids: str = ""):
+                     environment: str = "", asset_ids: str = "", user: dict = Depends(require_role("viewer"))):
     try:
         csv_text = sw_mod.export_alerts_csv(asset_id=asset_id, status=status, severity=severity,
                                              environment=environment, asset_ids=asset_ids)
@@ -834,7 +834,7 @@ class _SwLibUpdateReq(BaseModel):
 
 
 @app.get("/api/software-watch/libraries")
-def sw_get_libraries(search: str = "", system_name: str = "", status: str = ""):
+def sw_get_libraries(search: str = "", system_name: str = "", status: str = "", user: dict = Depends(require_role("viewer"))):
     try:
         return {"libraries": sw_mod.get_libraries(search=search, system_name=system_name, status=status)}
     except Exception as exc:
@@ -842,7 +842,7 @@ def sw_get_libraries(search: str = "", system_name: str = "", status: str = ""):
 
 
 @app.post("/api/software-watch/libraries")
-def sw_add_library(req: _SwLibReq):
+def sw_add_library(req: _SwLibReq, user: dict = Depends(require_role("analyst"))):
     try:
         return sw_mod.add_library(
             req.system_name, req.library_name, req.stack,
@@ -853,7 +853,7 @@ def sw_add_library(req: _SwLibReq):
 
 
 @app.put("/api/software-watch/libraries/{lib_id}")
-def sw_update_library(lib_id: int, req: _SwLibUpdateReq):
+def sw_update_library(lib_id: int, req: _SwLibUpdateReq, user: dict = Depends(require_role("analyst"))):
     try:
         kwargs = {k: v for k, v in req.dict().items() if v is not None}
         return sw_mod.update_library(lib_id, **kwargs)
@@ -862,7 +862,7 @@ def sw_update_library(lib_id: int, req: _SwLibUpdateReq):
 
 
 @app.delete("/api/software-watch/libraries/{lib_id}")
-def sw_delete_library(lib_id: int):
+def sw_delete_library(lib_id: int, user: dict = Depends(require_role("admin"))):
     try:
         return sw_mod.delete_library(lib_id)
     except Exception as exc:
@@ -870,9 +870,12 @@ def sw_delete_library(lib_id: int):
 
 
 @app.post("/api/software-watch/libraries/import")
-async def sw_import_libraries_csv(file: UploadFile = File(...)):
+async def sw_import_libraries_csv(file: UploadFile = File(...), user: dict = Depends(require_role("analyst"))):
+    MAX_CSV_BYTES = 5 * 1024 * 1024  # 5MB
     try:
-        content = await file.read()
+        content = await file.read(MAX_CSV_BYTES + 1)
+        if len(content) > MAX_CSV_BYTES:
+            raise HTTPException(413, "File CSV quá lớn (tối đa 5MB)")
         text = content.decode("utf-8-sig", errors="replace")
         return sw_mod.import_libraries_csv(text)
     except Exception as exc:
@@ -880,7 +883,7 @@ async def sw_import_libraries_csv(file: UploadFile = File(...)):
 
 
 @app.get("/api/software-watch/libraries/export")
-def sw_export_libraries():
+def sw_export_libraries(user: dict = Depends(require_role("viewer"))):
     try:
         csv_text = sw_mod.export_libraries_csv()
         from fastapi.responses import Response
@@ -894,7 +897,7 @@ def sw_export_libraries():
 
 
 @app.get("/api/software-watch/summary")
-def sw_summary():
+def sw_summary(user: dict = Depends(require_role("viewer"))):
     try:
         return sw_mod.get_summary()
     except Exception as exc:
@@ -902,7 +905,7 @@ def sw_summary():
 
 
 @app.get("/api/software-watch/settings")
-def sw_get_settings():
+def sw_get_settings(user: dict = Depends(require_role("viewer"))):
     return {
         "webhook_url": sw_mod.get_setting("webhook_url", ""),
         "webhook_enabled": sw_mod.get_setting("webhook_enabled", "1") == "1",
@@ -910,7 +913,7 @@ def sw_get_settings():
 
 
 @app.post("/api/software-watch/settings")
-def sw_save_settings(payload: dict = Body(...)):
+def sw_save_settings(payload: dict = Body(...), user: dict = Depends(require_role("analyst"))):
     if "webhook_url" in payload:
         url = str(payload["webhook_url"])[:512]
         if url and not url.startswith(("http://", "https://")):
@@ -922,7 +925,7 @@ def sw_save_settings(payload: dict = Body(...)):
 
 
 @app.post("/api/software-watch/settings/test-webhook")
-def sw_test_webhook(payload: dict = Body(...)):
+def sw_test_webhook(payload: dict = Body(...), user: dict = Depends(require_role("analyst"))):
     import json as _json, urllib.request as _req, ssl as _ssl
     url = str(payload.get("url", ""))[:512]
     if not url.startswith(("http://", "https://")):
@@ -1236,12 +1239,12 @@ class TweetFeedRequest(BaseModel):
 
 
 @app.get("/api/ai/settings")
-def ai_settings_get():
+def ai_settings_get(user: dict = Depends(require_role("viewer"))):
     return ai_mod.get_settings(mask=True)
 
 
 @app.post("/api/ai/settings")
-def ai_settings_save(req: dict):
+def ai_settings_save(req: dict, user: dict = Depends(require_role("admin"))):
     try:
         return ai_mod.save_settings(req or {})
     except ValueError as e:
@@ -1252,7 +1255,7 @@ def ai_settings_save(req: dict):
 
 
 @app.post("/api/ai/test")
-def ai_test_connection(req: Optional[dict] = None):
+def ai_test_connection(req: Optional[dict] = None, user: dict = Depends(require_role("analyst"))):
     try:
         return ai_mod.test_connection(req or None)
     except ai_mod.AIUnavailable as e:

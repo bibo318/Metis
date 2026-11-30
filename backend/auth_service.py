@@ -257,8 +257,8 @@ def create_user(username: str, password: str, role: str = "analyst") -> Dict[str
     username = username.strip().lower()
     if not username or len(username) < 3:
         raise ValueError("Tên người dùng phải ít nhất 3 ký tự.")
-    if not password or len(password) < 6:
-        raise ValueError("Mật khẩu phải ít nhất 6 ký tự.")
+    if not password or len(password) < 8:
+        raise ValueError("Mật khẩu phải ít nhất 8 ký tự.")
     if role not in ROLES:
         role = "analyst"
 
