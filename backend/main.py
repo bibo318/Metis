@@ -1526,7 +1526,7 @@ def x_monitor_dashboard(req: XMonitorRequest, _user: dict = Depends(require_role
         return x_monitor_mod.dashboard(_x_monitor_payload(req))
     except Exception as e:
         logger.exception("X Monitor dashboard failed")
-        raise HTTPException(status_code=500, detail=f"X Monitor failed: {e}")
+        raise HTTPException(status_code=500, detail="X Monitor thất bại. Xem log backend để biết chi tiết.")
 
 
 @app.get("/api/x-monitor/accounts")
@@ -1535,18 +1535,18 @@ def x_monitor_accounts(_user: dict = Depends(require_role("viewer"))):
         return x_monitor_mod.list_accounts()
     except Exception as e:
         logger.exception("X Monitor accounts failed")
-        raise HTTPException(status_code=500, detail=f"X Monitor accounts failed: {e}")
+        raise HTTPException(status_code=500, detail="Tải tài khoản X Monitor thất bại. Xem log backend để biết chi tiết.")
 
 
 @app.post("/api/x-monitor/accounts")
 def x_monitor_add_account(req: XMonitorRequest, _user: dict = Depends(require_role("analyst"))):
     try:
-        return {"account": x_monitor_mod.add_account(req.dict())}
+        return {"account": x_monitor_mod.add_account(req.model_dump())}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception:
         logger.exception("X Monitor add account failed")
-        raise HTTPException(status_code=500, detail="X Monitor add account failed.")
+        raise HTTPException(status_code=500, detail="Thêm tài khoản X Monitor thất bại.")
 
 
 @app.post("/api/x-monitor/accounts/update")
@@ -1555,14 +1555,14 @@ def x_monitor_update_account(req: XMonitorRequest, _user: dict = Depends(require
     if not account_id:
         raise HTTPException(status_code=400, detail="Account id is required.")
     try:
-        return {"account": x_monitor_mod.update_account(account_id, req.dict())}
+        return {"account": x_monitor_mod.update_account(account_id, req.model_dump())}
     except KeyError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception:
         logger.exception("X Monitor update account failed")
-        raise HTTPException(status_code=500, detail="X Monitor update account failed.")
+        raise HTTPException(status_code=500, detail="Cập nhật tài khoản X Monitor thất bại.")
 
 
 @app.post("/api/x-monitor/accounts/delete")
@@ -1574,7 +1574,7 @@ def x_monitor_delete_account(req: XMonitorRequest, _user: dict = Depends(require
         return x_monitor_mod.delete_account(account_id, bool(req.delete_posts))
     except Exception:
         logger.exception("X Monitor delete account failed")
-        raise HTTPException(status_code=500, detail="X Monitor delete account failed.")
+        raise HTTPException(status_code=500, detail="Xóa tài khoản X Monitor thất bại.")
 
 
 @app.post("/api/x-monitor/refresh")
@@ -1592,7 +1592,7 @@ def x_monitor_refresh(req: XMonitorRequest, _user: dict = Depends(require_role("
         })
     except Exception as e:
         logger.exception("X Monitor refresh failed")
-        raise HTTPException(status_code=500, detail=f"X Monitor refresh failed: {e}")
+        raise HTTPException(status_code=500, detail="Làm mới X Monitor thất bại. Xem log backend để biết chi tiết.")
 
 
 SAMPLE_HASH_RE = re.compile(r"^(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$")
@@ -1603,14 +1603,14 @@ SAMPLE_TOTAL_BYTES_LIMIT = 1024 * 1024 * 1024
 def _require_sample_hash(file_hash: str) -> str:
     file_hash = (file_hash or "").strip()
     if not SAMPLE_HASH_RE.fullmatch(file_hash):
-        raise HTTPException(status_code=400, detail="Invalid sample hash format.")
+        raise HTTPException(status_code=400, detail="Định dạng hash không hợp lệ.")
     return file_hash.lower()
 
 
 def _require_vt_download_key(vt_key: str) -> str:
     api_key = (vt_key or "").strip() or os.environ.get("VT_API_KEY", "")
     if not api_key:
-        raise HTTPException(status_code=401, detail="VirusTotal API key is required to download samples.")
+        raise HTTPException(status_code=401, detail="Yêu cầu VirusTotal API key để tải mẫu.")
     return api_key
 
 
@@ -1619,27 +1619,27 @@ def _open_vt_sample(file_hash: str, api_key: str):
     try:
         resp = requests.get(vt_url, headers={"x-apikey": api_key}, stream=True, timeout=(10, 120))
     except requests.exceptions.Timeout:
-        raise HTTPException(status_code=504, detail="VirusTotal sample download timed out.")
+        raise HTTPException(status_code=504, detail="Tải mẫu VirusTotal bị timeout.")
     except requests.exceptions.RequestException:
         logger.exception("VT sample download request failed")
-        raise HTTPException(status_code=502, detail="VirusTotal sample download request failed.")
+        raise HTTPException(status_code=502, detail="Yêu cầu tải mẫu VirusTotal thất bại.")
 
     if resp.status_code == 200:
         return resp
 
     resp.close()
     if resp.status_code == 401:
-        raise HTTPException(status_code=401, detail="VirusTotal rejected the API key.")
+        raise HTTPException(status_code=401, detail="VirusTotal từ chối API key. Vui lòng kiểm tra lại.")
     if resp.status_code == 403:
         raise HTTPException(
             status_code=403,
-            detail="VirusTotal sample download requires a VT Premium / Intelligence API key with download privileges."
+            detail="Tải mẫu VirusTotal yêu cầu tài khoản VT Premium / Intelligence với quyền tải xuống."
         )
     if resp.status_code == 404:
         raise HTTPException(status_code=404, detail=f"Sample {file_hash} was not found on VirusTotal.")
     if resp.status_code == 429:
-        raise HTTPException(status_code=429, detail="VirusTotal sample download rate limit exceeded.")
-    raise HTTPException(status_code=502, detail=f"VirusTotal download failed (HTTP {resp.status_code}).")
+        raise HTTPException(status_code=429, detail="Vượt giới hạn tốc độ VirusTotal. Vui lòng thử lại sau.")
+    raise HTTPException(status_code=502, detail="Tải mẫu VirusTotal thất bại (HTTP {resp.status_code}).")
 
 
 def _vt_sample_stream(file_hash: str, vt_key: str):
@@ -1794,7 +1794,7 @@ def download_vt_samples_zip(req: VTSampleZipRequest, _u: dict = Depends(require_
 @app.post("/api/ai/chat")
 def ai_chat(req: AiChatRequest, _user: dict = Depends(require_role("analyst"))):
     try:
-        return ai_mod.chat(req.dict())
+        return ai_mod.chat(req.model_dump())
     except ai_mod.AIUnavailable as e:
         raise HTTPException(status_code=400, detail=str(e))
     except TimeoutError as e:
@@ -1803,18 +1803,18 @@ def ai_chat(req: AiChatRequest, _user: dict = Depends(require_role("analyst"))):
         raise HTTPException(status_code=502, detail=str(e))
     except Exception as e:
         logger.exception("MANTIS AI chat failed")
-        raise HTTPException(status_code=500, detail="MANTIS AI chat failed. Check backend logs for diagnostics.")
+        raise HTTPException(status_code=500, detail="Metis AI chat thất bại. Xem log backend để biết chi tiết.")
 
 
 @app.post("/api/ai/tool/execute")
 def ai_tool_execute(req: AiToolRequest, _user: dict = Depends(require_role("analyst"))):
     try:
-        return ai_mod.execute_tool(req.dict())
+        return ai_mod.execute_tool(req.model_dump())
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.exception("MANTIS AI tool execution failed")
-        raise HTTPException(status_code=500, detail="MANTIS AI tool execution failed. Check backend logs for diagnostics.")
+        raise HTTPException(status_code=500, detail="Metis AI tool execution thất bại. Xem log backend để biết chi tiết.")
 
 
 @app.get("/api/ai/audit")
@@ -1833,7 +1833,7 @@ def ai_case_list(limit: int = 30, _user: dict = Depends(require_role("viewer")))
         return ai_case_mod.list_cases(limit=limit)
     except Exception:
         logger.exception("MANTIS AI case list failed")
-        raise HTTPException(status_code=500, detail="MANTIS AI case list failed. Check backend logs for diagnostics.")
+        raise HTTPException(status_code=500, detail="Metis AI case list thất bại. Xem log backend để biết chi tiết.")
 
 
 @app.get("/api/ai/case/{case_id}")
@@ -1844,7 +1844,7 @@ def ai_case_get(case_id: str, _user: dict = Depends(require_role("viewer"))):
         raise HTTPException(status_code=404, detail=str(e))
     except Exception:
         logger.exception("MANTIS AI case get failed")
-        raise HTTPException(status_code=500, detail="MANTIS AI case get failed. Check backend logs for diagnostics.")
+        raise HTTPException(status_code=500, detail="Metis AI case get thất bại. Xem log backend để biết chi tiết.")
 
 
 @app.post("/api/ai/case/sync")
@@ -1855,40 +1855,40 @@ def ai_case_sync(req: AiCaseSyncRequest, _user: dict = Depends(require_role("ana
         raise HTTPException(status_code=400, detail=str(e))
     except Exception:
         logger.exception("MANTIS AI case sync failed")
-        raise HTTPException(status_code=500, detail="MANTIS AI case sync failed. Check backend logs for diagnostics.")
+        raise HTTPException(status_code=500, detail="Metis AI case sync thất bại. Xem log backend để biết chi tiết.")
 
 
 @app.post("/api/ai/case/step")
 def ai_case_step(req: AiCaseStepRequest, _user: dict = Depends(require_role("analyst"))):
     try:
-        return ai_case_mod.case_step(req.dict())
+        return ai_case_mod.case_step(req.model_dump())
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception:
         logger.exception("MANTIS AI case step failed")
-        raise HTTPException(status_code=500, detail="MANTIS AI case step failed. Check backend logs for diagnostics.")
+        raise HTTPException(status_code=500, detail="Metis AI case step thất bại. Xem log backend để biết chi tiết.")
 
 
 @app.post("/api/ai/case/run-next")
 def ai_case_run_next(req: AiCaseRunNextRequest, _user: dict = Depends(require_role("analyst"))):
     try:
-        return ai_case_mod.run_case_next_source(req.dict())
+        return ai_case_mod.run_case_next_source(req.model_dump())
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception:
         logger.exception("MANTIS AI case source execution failed")
-        raise HTTPException(status_code=500, detail="MANTIS AI case source execution failed. Check backend logs for diagnostics.")
+        raise HTTPException(status_code=500, detail="Metis AI case source execution thất bại. Xem log backend để biết chi tiết.")
 
 
 @app.post("/api/ai/case/run-auto")
 def ai_case_run_auto(req: AiCaseAutoRunRequest, _user: dict = Depends(require_role("analyst"))):
     try:
-        return ai_case_mod.run_case_auto(req.dict())
+        return ai_case_mod.run_case_auto(req.model_dump())
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception:
         logger.exception("MANTIS AI case auto-run failed")
-        raise HTTPException(status_code=500, detail="MANTIS AI case auto-run failed. Check backend logs for diagnostics.")
+        raise HTTPException(status_code=500, detail="Metis AI case auto-run thất bại. Xem log backend để biết chi tiết.")
 
 
 @app.get("/api/ai/case/{case_id}/related")
@@ -1899,7 +1899,7 @@ def ai_case_related(case_id: str, limit: int = 10, _user: dict = Depends(require
         raise HTTPException(status_code=404, detail=str(e))
     except Exception:
         logger.exception("MANTIS AI related case lookup failed")
-        raise HTTPException(status_code=500, detail="MANTIS AI related case lookup failed. Check backend logs for diagnostics.")
+        raise HTTPException(status_code=500, detail="Metis AI related case lookup thất bại. Xem log backend để biết chi tiết.")
 
 
 @app.get("/api/ai/case/{case_id}/report")
@@ -1910,13 +1910,13 @@ def ai_case_report(case_id: str, _user: dict = Depends(require_role("viewer"))):
         raise HTTPException(status_code=404, detail=str(e))
     except Exception:
         logger.exception("MANTIS AI case report failed")
-        raise HTTPException(status_code=500, detail="MANTIS AI case report failed. Check backend logs for diagnostics.")
+        raise HTTPException(status_code=500, detail="Metis AI case report thất bại. Xem log backend để biết chi tiết.")
 
 
 @app.post("/api/ai/agent/start")
 def ai_agent_start(req: AiAgentStartRequest, _user: dict = Depends(require_role("analyst"))):
     try:
-        return ai_mod.start_agent(req.dict())
+        return ai_mod.start_agent(req.model_dump())
     except ai_mod.AIUnavailable as e:
         raise HTTPException(status_code=400, detail=str(e))
     except TimeoutError as e:
@@ -1927,13 +1927,13 @@ def ai_agent_start(req: AiAgentStartRequest, _user: dict = Depends(require_role(
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.exception("MANTIS AI agent start failed")
-        raise HTTPException(status_code=500, detail="MANTIS AI agent start failed. Check backend logs for diagnostics.")
+        raise HTTPException(status_code=500, detail="Khởi động Metis AI agent thất bại. Xem log backend để biết chi tiết.")
 
 
 @app.post("/api/ai/agent/next")
 def ai_agent_next(req: AiAgentNextRequest, _user: dict = Depends(require_role("analyst"))):
     try:
-        return ai_mod.agent_next(req.dict())
+        return ai_mod.agent_next(req.model_dump())
     except TimeoutError as e:
         raise HTTPException(status_code=504, detail=str(e))
     except ai_mod.AIProviderError as e:
@@ -1942,7 +1942,7 @@ def ai_agent_next(req: AiAgentNextRequest, _user: dict = Depends(require_role("a
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.exception("MANTIS AI agent step failed")
-        raise HTTPException(status_code=500, detail="MANTIS AI agent step failed. Check backend logs for diagnostics.")
+        raise HTTPException(status_code=500, detail="Metis AI agent step thất bại. Xem log backend để biết chi tiết.")
 
 
 @app.post("/api/ai/agent/stop")
@@ -1953,7 +1953,7 @@ def ai_agent_stop(req: AiAgentStopRequest, _user: dict = Depends(require_role("a
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.exception("MANTIS AI agent stop failed")
-        raise HTTPException(status_code=500, detail="MANTIS AI agent stop failed. Check backend logs for diagnostics.")
+        raise HTTPException(status_code=500, detail="Dừng Metis AI agent thất bại. Xem log backend để biết chi tiết.")
 
 
 @app.get("/api/ai/agent/{agent_run_id}")
@@ -1967,93 +1967,93 @@ def ai_agent_status(agent_run_id: str, _user: dict = Depends(require_role("viewe
 @app.post("/api/ai/correlation/compare")
 def ai_correlation_compare(req: AiCorrelationRequest, _user: dict = Depends(require_role("analyst"))):
     try:
-        return ai_mod.compare_correlation(req.dict())
+        return ai_mod.compare_correlation(req.model_dump())
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.exception("MANTIS AI correlation compare failed")
-        raise HTTPException(status_code=500, detail="MANTIS AI correlation compare failed. Check backend logs for diagnostics.")
+        raise HTTPException(status_code=500, detail="Metis AI correlation compare thất bại. Xem log backend để biết chi tiết.")
 
 
 @app.post("/api/ai/correlation/mark")
 def ai_correlation_mark(req: AiCorrelationMarkRequest, _user: dict = Depends(require_role("analyst"))):
     try:
-        return ai_mod.mark_correlation_evidence(req.dict())
+        return ai_mod.mark_correlation_evidence(req.model_dump())
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.exception("MANTIS AI correlation mark failed")
-        raise HTTPException(status_code=500, detail="MANTIS AI correlation mark failed. Check backend logs for diagnostics.")
+        raise HTTPException(status_code=500, detail="Metis AI correlation mark thất bại. Xem log backend để biết chi tiết.")
 
 
 @app.post("/api/ai/attribution/assess")
 def ai_attribution_assess(req: AiAttributionRequest, _user: dict = Depends(require_role("analyst"))):
     try:
-        return ai_mod.assess_attribution(req.dict())
+        return ai_mod.assess_attribution(req.model_dump())
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.exception("MANTIS AI attribution assessment failed")
-        raise HTTPException(status_code=500, detail="MANTIS AI attribution assessment failed. Check backend logs for diagnostics.")
+        raise HTTPException(status_code=500, detail="Metis AI attribution assessment thất bại. Xem log backend để biết chi tiết.")
 
 
 @app.post("/api/ai/yara/explain")
 def ai_yara_explain(req: AiYaraRequest, _user: dict = Depends(require_role("analyst"))):
     try:
-        return ai_mod.yara_explain(req.dict())
+        return ai_mod.yara_explain(req.model_dump())
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.exception("MANTIS AI YARA explain failed")
-        raise HTTPException(status_code=500, detail="MANTIS AI YARA explain failed. Check backend logs for diagnostics.")
+        raise HTTPException(status_code=500, detail="Metis AI YARA explain thất bại. Xem log backend để biết chi tiết.")
 
 
 @app.post("/api/ai/yara/analyze-error")
 def ai_yara_analyze_error(req: AiYaraRequest, _user: dict = Depends(require_role("analyst"))):
     try:
-        return ai_mod.yara_analyze_error(req.dict())
+        return ai_mod.yara_analyze_error(req.model_dump())
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.exception("MANTIS AI YARA error analysis failed")
-        raise HTTPException(status_code=500, detail="MANTIS AI YARA error analysis failed. Check backend logs for diagnostics.")
+        raise HTTPException(status_code=500, detail="Metis AI YARA error analysis thất bại. Xem log backend để biết chi tiết.")
 
 
 @app.post("/api/ai/yara/suggest-fix")
 def ai_yara_suggest_fix(req: AiYaraRequest, _user: dict = Depends(require_role("analyst"))):
     try:
-        return ai_mod.yara_suggest_fix(req.dict())
+        return ai_mod.yara_suggest_fix(req.model_dump())
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.exception("MANTIS AI YARA suggest fix failed")
-        raise HTTPException(status_code=500, detail="MANTIS AI YARA suggest fix failed. Check backend logs for diagnostics.")
+        raise HTTPException(status_code=500, detail="Metis AI YARA suggest fix thất bại. Xem log backend để biết chi tiết.")
 
 
 @app.post("/api/ai/yara/auto-fix")
 def ai_yara_auto_fix(req: AiYaraRequest, _user: dict = Depends(require_role("analyst"))):
     try:
-        return ai_mod.yara_auto_fix(req.dict())
+        return ai_mod.yara_auto_fix(req.model_dump())
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.exception("MANTIS AI YARA auto-fix failed")
-        raise HTTPException(status_code=500, detail="MANTIS AI YARA auto-fix failed. Check backend logs for diagnostics.")
+        raise HTTPException(status_code=500, detail="Metis AI YARA auto-fix thất bại. Xem log backend để biết chi tiết.")
 
 
 @app.post("/api/ai/yara/analyze-test")
 def ai_yara_analyze_test(req: AiYaraRequest, _user: dict = Depends(require_role("analyst"))):
     try:
-        return ai_mod.yara_analyze_test(req.dict())
+        return ai_mod.yara_analyze_test(req.model_dump())
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.exception("MANTIS AI YARA test analysis failed")
-        raise HTTPException(status_code=500, detail="MANTIS AI YARA test analysis failed. Check backend logs for diagnostics.")
+        raise HTTPException(status_code=500, detail="Metis AI YARA test analysis thất bại. Xem log backend để biết chi tiết.")
 
 @app.post("/api/query/domain")
 def query_domain(req: IntelRequest, _user: Optional[dict] = Depends(_get_session_user)):
-    r = _merge_db_keys(req.dict(), _user)
+    r = _merge_db_keys(req.model_dump(), _user)
     domain = normalize_domain(r["indicator"])
     if not is_domain(domain):
         raise HTTPException(status_code=400, detail="Invalid domain format.")
@@ -2061,7 +2061,7 @@ def query_domain(req: IntelRequest, _user: Optional[dict] = Depends(_get_session
 
 @app.post("/api/query/ip")
 def query_ip(req: IntelRequest, _user: Optional[dict] = Depends(_get_session_user)):
-    r = _merge_db_keys(req.dict(), _user)
+    r = _merge_db_keys(req.model_dump(), _user)
     ip = normalize_ip(r["indicator"])
     if not is_ip(ip):
         raise HTTPException(status_code=400, detail="Invalid IP address format. Must be IPv4 or IPv6.")
@@ -2069,7 +2069,7 @@ def query_ip(req: IntelRequest, _user: Optional[dict] = Depends(_get_session_use
 
 @app.post("/api/query/url")
 def query_url(req: IntelRequest, _user: Optional[dict] = Depends(_get_session_user)):
-    r = _merge_db_keys(req.dict(), _user)
+    r = _merge_db_keys(req.model_dump(), _user)
     url = normalize_url(r["indicator"])
     if not is_url(url):
         raise HTTPException(status_code=400, detail="Invalid URL format. Include http:// or https:// and preserve the full URL.")
@@ -2077,7 +2077,7 @@ def query_url(req: IntelRequest, _user: Optional[dict] = Depends(_get_session_us
 
 @app.post("/api/query/infra")
 def query_infra(req: IntelRequest, _user: Optional[dict] = Depends(_get_session_user)):
-    r = _merge_db_keys(req.dict(), _user)
+    r = _merge_db_keys(req.model_dump(), _user)
     indicator = r["indicator"].strip()
     if not indicator:
         raise HTTPException(status_code=400, detail="Infra search query cannot be empty.")
@@ -2313,7 +2313,7 @@ def infra_hunts_run_due(req: InfraHuntRequest, _user: dict = Depends(require_rol
 
 @app.post("/api/query/hash")
 def query_hash(req: IntelRequest, _user: Optional[dict] = Depends(_get_session_user)):
-    r = _merge_db_keys(req.dict(), _user)
+    r = _merge_db_keys(req.model_dump(), _user)
     file_hash = r["indicator"].strip()
     if not is_hash(file_hash):
         raise HTTPException(status_code=400, detail="Invalid hash format. Must be MD5, SHA-1, SHA-256, SHA-512, or SHA3-384 hex.")
@@ -3691,7 +3691,7 @@ class KeywordRequest(BaseModel):
 
 @app.post("/api/query/keyword")
 def query_keyword(req: KeywordRequest, _user: Optional[dict] = Depends(_get_session_user)):
-    r = _merge_db_keys(req.dict(), _user)
+    r = _merge_db_keys(req.model_dump(), _user)
     kw = r["keyword"].strip()
     if not kw:
         raise HTTPException(status_code=400, detail="Keyword cannot be empty.")
@@ -5316,7 +5316,7 @@ class AiCaseAeadRequest(BaseModel):
 @app.post("/api/ai/case/aead-run")
 def ai_case_aead_run(req: AiCaseAeadRequest, _user: dict = Depends(require_role("analyst"))):
     try:
-        return ai_case_mod.run_case_aead(req.dict())
+        return ai_case_mod.run_case_aead(req.model_dump())
     except Exception as e:
         logger.exception("MANTIS AI AEAD run failed")
         raise HTTPException(status_code=500, detail="Thao tác thất bại, vui lòng thử lại.")
