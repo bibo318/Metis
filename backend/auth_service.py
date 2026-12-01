@@ -327,6 +327,30 @@ def delete_user(user_id: str) -> bool:
         return cur.rowcount > 0
 
 
+def update_user(user_id: str, role: str = None, new_password: str = None, is_active: bool = None) -> bool:
+    updates, params = [], []
+    if role is not None:
+        if role not in ROLES:
+            raise ValueError("Role không hợp lệ.")
+        updates.append("role = ?"); params.append(role)
+    if new_password is not None:
+        if len(new_password) < 8:
+            raise ValueError("Mật khẩu phải ít nhất 8 ký tự.")
+        salt = secrets.token_bytes(16)
+        pw_hash = _hash_password(new_password, salt)
+        updates.append("password_hash = ?"); params.append(pw_hash)
+        updates.append("salt = ?"); params.append(salt.hex())
+    if is_active is not None:
+        updates.append("is_active = ?"); params.append(1 if is_active else 0)
+    if not updates:
+        return True
+    params.append(user_id)
+    with get_db_connection() as conn:
+        cur = conn.execute(f"UPDATE users SET {', '.join(updates)} WHERE id = ?", params)
+        conn.commit()
+        return cur.rowcount > 0
+
+
 def get_user_by_id(user_id: str) -> Optional[Dict[str, Any]]:
     with get_db_connection() as conn:
         row = conn.execute(

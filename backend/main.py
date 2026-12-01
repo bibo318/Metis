@@ -648,6 +648,27 @@ def admin_delete_user(user_id: str, user: dict = Depends(require_role("admin")))
     return {"ok": True}
 
 
+class _UpdateUserReq(BaseModel):
+    role: Optional[str] = None
+    new_password: Optional[str] = None
+    is_active: Optional[bool] = None
+
+
+@app.patch("/api/admin/users/{user_id}")
+def admin_update_user(user_id: str, req: _UpdateUserReq, user: dict = Depends(require_role("admin"))):
+    if user_id == user["id"] and req.is_active is False:
+        raise HTTPException(400, "Không thể vô hiệu hóa tài khoản của chính mình.")
+    try:
+        ok = auth_mod.update_user(user_id, req.role, req.new_password, req.is_active)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if not ok:
+        raise HTTPException(404, "Không tìm thấy người dùng.")
+    if req.new_password:
+        auth_mod.revoke_user_sessions(user_id)
+    return {"ok": True}
+
+
 @app.post("/api/admin/users/{user_id}/revoke-sessions")
 def admin_revoke_sessions(user_id: str, user: dict = Depends(require_role("admin"))):
     auth_mod.revoke_user_sessions(user_id)
