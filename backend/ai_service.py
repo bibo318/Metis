@@ -3266,6 +3266,11 @@ def start_agent(payload: Dict[str, Any]) -> Dict[str, Any]:
         "stop_requested": False,
         "evidence_text": "",
     }
+    # Evict oldest entries khi vượt 200 để tránh memory leak
+    if len(AGENT_RUNS) >= 200:
+        oldest = sorted(AGENT_RUNS, key=lambda k: AGENT_RUNS[k].get("started_at", ""))[:50]
+        for k in oldest:
+            del AGENT_RUNS[k]
     AGENT_RUNS[run_id] = run
     _add_context_to_run(run, context, "root", 0)
     log_agent_audit(run_id, "agent", "", {}, 1, 0, "started")
@@ -3817,6 +3822,11 @@ def mark_correlation_evidence(payload: Dict[str, Any]) -> Dict[str, Any]:
         raise ValueError("correlation_id and evidence_id are required.")
     if mark not in {"relevant", "not_relevant", "false_positive", ""}:
         raise ValueError("Invalid evidence mark.")
+    # Evict oldest entries khi vượt 500 để tránh memory leak
+    if len(CORRELATION_OVERRIDES) >= 500:
+        oldest = list(CORRELATION_OVERRIDES.keys())[:100]
+        for k in oldest:
+            del CORRELATION_OVERRIDES[k]
     CORRELATION_OVERRIDES.setdefault(correlation_id, {})
     if mark:
         CORRELATION_OVERRIDES[correlation_id][evidence_id] = {"mark": mark, "note": note}

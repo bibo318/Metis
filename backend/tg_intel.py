@@ -1006,11 +1006,17 @@ def start_bot(bot_id: str) -> dict:
         if bot_id in _jobs:
             return {"error": "Collection already running for this bot",
                     "bot": _public_bot(bot)}
+        # Evict jobs đã chạy quá 1h để tránh memory leak
+        _now = time.time()
+        stale = [k for k, v in _jobs.items() if _now - v.get("started_at", 0) > 3600]
+        for k in stale:
+            del _jobs[k]
         stop_ev = threading.Event()
         th = threading.Thread(target=_collection_loop, args=(bot_id, stop_ev),
                               name=f"mantis-tg-{bot_id[:8]}", daemon=True)
         _jobs[bot_id] = {"stop": stop_ev, "thread": th,
-                         "investigation_id": bot["investigation_id"]}
+                         "investigation_id": bot["investigation_id"],
+                         "started_at": _now}
         th.start()
     conn = connect()
     try:

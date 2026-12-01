@@ -64,7 +64,7 @@ import logging
 import threading
 import ipaddress
 from concurrent.futures import ThreadPoolExecutor
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, validator
 import os
 import re
 import shutil
@@ -567,10 +567,19 @@ class _ChangePasswordReq(BaseModel):
     new_password: str
 
 
+_VALID_ROLES = {"viewer", "analyst", "admin"}
+
+
 class _CreateUserReq(BaseModel):
     username: str
     password: str
     role: str = "analyst"
+
+    @validator("role")
+    def role_must_be_valid(cls, v: str) -> str:
+        if v not in _VALID_ROLES:
+            raise ValueError(f"Role phải là một trong: {', '.join(sorted(_VALID_ROLES))}")
+        return v
 
 
 @app.post("/api/auth/login")
@@ -684,6 +693,12 @@ class _SwAssetReq(BaseModel):
     version: str = ""
     cve_search_term: str = ""
     notes: str = ""
+
+    @validator("software_name")
+    def name_not_empty(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("Tên phần mềm không được để trống")
+        return v.strip()
 
 class _SwUpdateReq(BaseModel):
     system_name: Optional[str] = None
@@ -1442,7 +1457,7 @@ def todays_intelligence_ai_report(req: TodaysIntelRequest, _user: dict = Depends
 
 
 @app.post("/api/tweetfeed/ioc")
-def tweetfeed_ioc(req: TweetFeedRequest):
+def tweetfeed_ioc(req: TweetFeedRequest, _u: dict = Depends(require_role("viewer"))):
     try:
         return tweetfeed_mod.ioc_lookup(req.value)
     except Exception as e:
@@ -1451,7 +1466,7 @@ def tweetfeed_ioc(req: TweetFeedRequest):
 
 
 @app.post("/api/tweetfeed/feed")
-def tweetfeed_feed(req: TweetFeedRequest):
+def tweetfeed_feed(req: TweetFeedRequest, _u: dict = Depends(require_role("viewer"))):
     try:
         return tweetfeed_mod.feed(
             range_mode=req.range,
@@ -1466,27 +1481,27 @@ def tweetfeed_feed(req: TweetFeedRequest):
 
 
 @app.get("/api/tweetfeed/status")
-def tweetfeed_status():
+def tweetfeed_status(_u: dict = Depends(require_role("viewer"))):
     return tweetfeed_mod.status()
 
 
 @app.get("/api/tweetfeed/counts")
-def tweetfeed_counts():
+def tweetfeed_counts(_u: dict = Depends(require_role("viewer"))):
     return tweetfeed_mod.counts()
 
 
 @app.get("/api/tweetfeed/trends")
-def tweetfeed_trends():
+def tweetfeed_trends(_u: dict = Depends(require_role("viewer"))):
     return tweetfeed_mod.trends()
 
 
 @app.get("/api/tweetfeed/contributors")
-def tweetfeed_contributors(range: str = "today", limit: int = 8):
+def tweetfeed_contributors(range: str = "today", limit: int = 8, _u: dict = Depends(require_role("viewer"))):
     return tweetfeed_mod.contributors(range_mode=range, limit=max(1, min(int(limit or 8), 50)))
 
 
 @app.get("/api/tweetfeed/campaigns")
-def tweetfeed_campaigns(limit: int = 12):
+def tweetfeed_campaigns(limit: int = 12, _u: dict = Depends(require_role("viewer"))):
     return tweetfeed_mod.campaigns(limit=max(1, min(int(limit or 12), 100)))
 
 
