@@ -713,7 +713,7 @@ def sw_add_asset(req: _SwAssetReq, user: dict = Depends(require_role("analyst"))
 @app.put("/api/software-watch/assets/{asset_id}")
 def sw_update_asset(asset_id: int, req: _SwUpdateReq, user: dict = Depends(require_role("analyst"))):
     try:
-        kwargs = {k: v for k, v in req.dict().items() if v is not None}
+        kwargs = {k: v for k, v in req.model_dump().items() if v is not None}
         return sw_mod.update_asset(asset_id, **kwargs)
     except Exception as exc:
         raise HTTPException(500, "Lỗi xử lý yêu cầu, vui lòng thử lại.")
@@ -836,6 +836,10 @@ def sw_scan(asset_id: Optional[int] = None, user: dict = Depends(require_role("a
         raise HTTPException(500, "Lỗi xử lý yêu cầu, vui lòng thử lại.")
     finally:
         lock.release()
+        # Dọn lock khi không còn dùng để tránh memory leak
+        with _sw_scan_locks_lock:
+            if lock_key in _sw_scan_locks and not _sw_scan_locks[lock_key].locked():
+                del _sw_scan_locks[lock_key]
 
 @app.get("/api/software-watch/export-alerts")
 def sw_export_alerts(asset_id: Optional[int] = None, status: str = "", severity: str = "",
@@ -895,7 +899,7 @@ def sw_add_library(req: _SwLibReq, user: dict = Depends(require_role("analyst"))
 @app.put("/api/software-watch/libraries/{lib_id}")
 def sw_update_library(lib_id: int, req: _SwLibUpdateReq, user: dict = Depends(require_role("analyst"))):
     try:
-        kwargs = {k: v for k, v in req.dict().items() if v is not None}
+        kwargs = {k: v for k, v in req.model_dump().items() if v is not None}
         return sw_mod.update_library(lib_id, **kwargs)
     except Exception as exc:
         raise HTTPException(500, "Lỗi xử lý yêu cầu, vui lòng thử lại.")

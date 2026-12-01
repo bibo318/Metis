@@ -11,6 +11,7 @@ import sqlite3
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -794,11 +795,12 @@ def _fetch_osv_version_info(cve_id: str) -> Dict:
                             introduced_versions.append(intro)
 
         if fixed_versions:
-            result["fixed_version"] = fixed_versions[-1]
+            best_fixed = max(fixed_versions, key=_version_tuple)
+            result["fixed_version"] = best_fixed
             if introduced_versions:
-                result["affected_versions"] = f">= {introduced_versions[0]}, < {fixed_versions[-1]}"
+                result["affected_versions"] = f">= {introduced_versions[0]}, < {best_fixed}"
             else:
-                result["affected_versions"] = f"< {fixed_versions[-1]}"
+                result["affected_versions"] = f"< {best_fixed}"
     except urllib.error.HTTPError as exc:
         if exc.code != 404:
             logger.debug(f"OSV.dev HTTP {exc.code} for {cve_up}")
@@ -914,6 +916,15 @@ def scan_asset(asset_id: int) -> Dict:
     latest_fix_versions: List[str] = []
 
     _epss_threshold = float(get_setting("webhook_epss_threshold", "0.5"))
+
+    # Fetch OSV song song cho tất cả CVE (tránh N+1 sequential HTTP calls)
+    cve_ids = [str(e.get("cve") or "").upper() for e in deduped if e.get("cve")]
+    if cve_ids:
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            osv_cache = dict(zip(cve_ids, ex.map(_fetch_osv_version_info, cve_ids)))
+    else:
+        osv_cache = {}
+
     conn = _connect()
     try:
         now = _now()
@@ -933,8 +944,8 @@ def scan_asset(asset_id: int) -> Dict:
             poc_count = len(e.get("_allLinks") or [])
             published = str(e.get("kev_date_added") or e.get("published") or "")
 
-            # Fetch OSV cho TẤT CẢ CVE (không gate theo asset_version)
-            osv = _fetch_osv_version_info(cve)
+            # Dùng kết quả OSV đã fetch song song ở trên
+            osv = osv_cache.get(cve) or _fetch_osv_version_info(cve)
             affected_versions = osv.get("affected_versions", "")
             fixed_version = osv.get("fixed_version", "")
 
@@ -1121,6 +1132,10 @@ def get_libraries(search: str = "", system_name: str = "",
     try:
         clauses = []
         params: list = []
+        if search:
+            clauses.append("(library_name LIKE ? OR system_name LIKE ? OR stack LIKE ? OR notes LIKE ?)")
+            like = f"%{search}%"
+            params += [like, like, like, like]
         if system_name:
             clauses.append("system_name=?")
             params.append(system_name)
@@ -1132,16 +1147,7 @@ def get_libraries(search: str = "", system_name: str = "",
             f"SELECT * FROM sw_libraries {where} ORDER BY system_name, library_name",
             params
         ).fetchall()
-        result = []
-        for r in rows:
-            d = dict(r)
-            if search:
-                s = search.lower()
-                if not any(s in str(d.get(f) or "").lower()
-                           for f in ["library_name", "system_name", "stack", "notes"]):
-                    continue
-            result.append(d)
-        return result
+        return [dict(r) for r in rows]
     finally:
         conn.close()
 
@@ -1318,23 +1324,23 @@ def export_libraries_csv() -> str:
 
 
 def get_summary() -> Dict:
-    """Thống kê tổng quan."""
+    """Thống kê tổng quan (1 aggregation query thay vì 4 COUNT queries)."""
     init_db()
     conn = _connect()
     try:
-        total_assets = conn.execute("SELECT COUNT(*) FROM sw_assets WHERE enabled=1").fetchone()[0]
-        new_alerts = conn.execute("SELECT COUNT(*) FROM sw_alerts WHERE status='new'").fetchone()[0]
-        kev_alerts = conn.execute(
-            "SELECT COUNT(*) FROM sw_alerts WHERE status='new' AND is_kev=1"
-        ).fetchone()[0]
-        critical = conn.execute(
-            "SELECT COUNT(*) FROM sw_alerts WHERE status='new' AND severity IN ('CRITICAL','HIGH')"
-        ).fetchone()[0]
+        row = conn.execute("""
+            SELECT
+                (SELECT COUNT(*) FROM sw_assets WHERE enabled=1) AS total_assets,
+                SUM(CASE WHEN status='new' THEN 1 ELSE 0 END) AS new_alerts,
+                SUM(CASE WHEN status='new' AND is_kev=1 THEN 1 ELSE 0 END) AS kev_alerts,
+                SUM(CASE WHEN status='new' AND severity IN ('CRITICAL','HIGH') THEN 1 ELSE 0 END) AS critical_alerts
+            FROM sw_alerts
+        """).fetchone()
         return {
-            "total_assets": total_assets,
-            "new_alerts": new_alerts,
-            "kev_alerts": kev_alerts,
-            "critical_alerts": critical,
+            "total_assets": row["total_assets"] or 0,
+            "new_alerts": row["new_alerts"] or 0,
+            "kev_alerts": row["kev_alerts"] or 0,
+            "critical_alerts": row["critical_alerts"] or 0,
         }
     finally:
         conn.close()
