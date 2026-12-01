@@ -1,27 +1,22 @@
 #!/bin/bash
 
-# MANTIS Linux Startup Script
+# Metis Linux Startup Script
 
-echo "Starting MANTIS on Linux..."
+echo "Đang khởi động Metis..."
 
 # Check if Python 3 is installed
 if ! command -v python3 &> /dev/null; then
-    echo "Error: python3 is not installed. Please install Python 3."
+    echo "Lỗi: python3 chưa được cài đặt."
     exit 1
 fi
 
-# Check if pip is installed
-if ! command -v pip3 &> /dev/null; then
-    echo "Warning: pip3 is not installed. You may need it to install dependencies."
-fi
-
 # Setup and run backend
-echo "Setting up backend..."
+echo "Chuẩn bị backend..."
 cd backend || exit
 
-# Create virtual environment if it doesn't exist (Optional but recommended)
+# Create virtual environment if it doesn't exist
 if [ ! -d "venv" ]; then
-    echo "Creating virtual environment..."
+    echo "Tạo môi trường ảo..."
     python3 -m venv venv
 fi
 
@@ -29,30 +24,27 @@ fi
 source venv/bin/activate
 
 # Install dependencies
-echo "Installing backend dependencies..."
+echo "Cài đặt thư viện..."
 pip install -r ../requirements.txt
 
-# Start backend in the background. Default to localhost; set
-# MANTIS_HOST=0.0.0.0 only behind a trusted reverse proxy/auth layer.
-echo "Starting backend server (FastAPI)..."
-MANTIS_HOST="${MANTIS_HOST:-127.0.0.1}"
-MANTIS_PORT="${MANTIS_PORT:-8000}"
-uvicorn main:app --host "$MANTIS_HOST" --port "$MANTIS_PORT" &
+# Determine host and port
+# METIS_* takes priority, then MANTIS_* (backward compat), then defaults
+HOST="${METIS_HOST:-${MANTIS_HOST:-127.0.0.1}}"
+PORT="${METIS_PORT:-${MANTIS_PORT:-8000}}"
+
+# Start backend (FastAPI serves both API and frontend static files)
+# Set METIS_HOST=0.0.0.0 to allow LAN access (behind a trusted network only)
+echo "Khởi động Metis (FastAPI)..."
+uvicorn main:app --host "$HOST" --port "$PORT" &
 BACKEND_PID=$!
 
-# Wait a moment for backend to initialize
-sleep 2
+# Trap SIGINT (Ctrl+C) to gracefully stop server
+trap "echo 'Dừng Metis...'; kill $BACKEND_PID; exit 0" SIGINT SIGTERM
 
-# Navigate to frontend and start it
-echo "Starting frontend server..."
-cd ../frontend || exit
-echo "MANTIS Frontend available at: http://localhost:8080"
-python3 -m http.server 8080 &
-FRONTEND_PID=$!
+echo ""
+echo "✓ Metis đang chạy tại: http://${HOST}:${PORT}"
+echo "  Nhấn Ctrl+C để dừng."
+echo ""
 
-# Trap SIGINT (Ctrl+C) to gracefully stop both servers
-trap "echo 'Stopping MANTIS...'; kill $BACKEND_PID; kill $FRONTEND_PID; exit 0" SIGINT SIGTERM
-
-# Keep the script running to hold the trap
-echo "MANTIS is running. Press Ctrl+C to stop."
-wait $FRONTEND_PID $BACKEND_PID
+# Keep script running
+wait $BACKEND_PID
