@@ -41,7 +41,7 @@ def sync_case_from_context(context: Dict[str, Any], note: str = "") -> Dict[str,
             """,
             (case_id, root_type, root_value, f"{root_type}: {root_value}", now, now),
         )
-        _record_timeline(db, case_id, "acquire", "Case evidence synced", note or "Updated case from current MANTIS context.", "mantis_ui", "complete", {"root_type": root_type, "root_value": root_value})
+        _record_timeline(db, case_id, "acquire", "Case evidence synced", note or "Updated case from current Metis context.", "mantis_ui", "complete", {"root_type": root_type, "root_value": root_value})
         _store_source_snapshots(db, case_id, context)
         _store_observations(db, case_id, context)
         _store_candidate_pivots(db, case_id, context)
@@ -53,7 +53,7 @@ def get_case(case_id: str) -> Dict[str, Any]:
     with _connect() as db:
         row = db.execute("SELECT * FROM cases WHERE case_id=?", (case_id,)).fetchone()
         if not row:
-            raise ValueError("Unknown MANTIS AI case.")
+            raise ValueError("Unknown Metis AI case.")
         case = {
             "case_id": row["case_id"],
             "root": {"type": row["root_type"], "value": row["root_value"]},
@@ -250,7 +250,7 @@ def draft_case_report(case_id: str) -> Dict[str, Any]:
     ai_assessment = (case.get("ai_assessment") or [{}])[0]
     
     lines = [
-        f"# MANTIS Intelligence Report",
+        f"# Metis Intelligence Report",
         f"**Target:** `{root.get('type', 'artifact')}: {root.get('value', '')}`",
         f"**Date:** {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}",
         "",
@@ -264,7 +264,7 @@ def draft_case_report(case_id: str) -> Dict[str, Any]:
     
     if facts:
         for item in facts[:15]:
-            lines.append(f"- **{item.get('obs_type', 'artifact').upper()}**: `{item.get('value')}` observed via {item.get('source') or 'MANTIS context'}.")
+            lines.append(f"- **{item.get('obs_type', 'artifact').upper()}**: `{item.get('value')}` observed via {item.get('source') or 'Metis context'}.")
     else:
         lines.append("- *No normalized technical observations recorded.*")
         
@@ -311,7 +311,7 @@ def export_case_markdown(case_id: str) -> Dict[str, Any]:
     case = report["case"]
     root = case.get("root") or {}
     lines = [
-        f"# MANTIS Intelligence Report",
+        f"# Metis Intelligence Report",
         "",
         f"- **Case:** `{case.get('case_id')}`",
         f"- **Root:** `{root.get('type')}` `{root.get('value')}`",
@@ -401,9 +401,9 @@ def _workspace_json(value: Any) -> str:
 
 def _workspace_agents_md(case: Dict[str, Any]) -> str:
     root = case.get("root") or {}
-    return f"""# MANTIS Case Workspace
+    return f"""# Metis Case Workspace
 
-This is an offline, evidence-first export of MANTIS case `{case.get('case_id')}` for `{root.get('type')}: {root.get('value')}`.
+This is an offline, evidence-first export of Metis case `{case.get('case_id')}` for `{root.get('type')}: {root.get('value')}`.
 
 ## Start Here
 
@@ -426,7 +426,7 @@ This is an offline, evidence-first export of MANTIS case `{case.get('case_id')}`
 
 - `case.json` - complete normalized case snapshot.
 - `catalog/` - focused machine-readable evidence and workflow records.
-- `report.md` - MANTIS-generated report draft.
+- `report.md` - Metis-generated report draft.
 - `skills/` - portable investigation workflows for coding agents.
 """
 
@@ -461,8 +461,8 @@ Read `AGENTS.md` before analysis. The workspace is intentionally offline and con
 
 def _workspace_investigation_skill() -> str:
     return """---
-name: mantis-case-investigation
-description: Investigate an exported MANTIS case using normalized offline evidence.
+name: metis-case-investigation
+description: Investigate an exported Metis case using normalized offline evidence.
 ---
 
 # MANTIS Case Investigation
@@ -481,8 +481,8 @@ Do not perform active network access or treat provider claims as independently v
 
 def _workspace_evidence_skill() -> str:
     return """---
-name: mantis-evidence-review
-description: Audit MANTIS evidence quality, provenance, contradictions, and uncertainty.
+name: metis-evidence-review
+description: Audit Metis evidence quality, provenance, contradictions, and uncertainty.
 ---
 
 # MANTIS Evidence Review
@@ -500,8 +500,8 @@ Output a table with finding, evidence IDs, sources, counter-evidence, and confid
 
 def _workspace_pivot_skill() -> str:
     return """---
-name: mantis-pivot-planning
-description: Propose safe next pivots from an exported MANTIS case without executing them.
+name: metis-pivot-planning
+description: Propose safe next pivots from an exported Metis case without executing them.
 ---
 
 # MANTIS Pivot Planning
@@ -519,7 +519,7 @@ Never claim a proposed lookup returned results.
 def _workspace_attribution_skill() -> str:
     return """---
 name: mantis-threat-attribution
-description: Assess actor or campaign attribution from an exported MANTIS case using evidence categories, alternatives, and explicit confidence.
+description: Assess actor or campaign attribution from an exported Metis case using evidence categories, alternatives, and explicit confidence.
 ---
 
 # MANTIS Threat Attribution
@@ -1142,7 +1142,7 @@ def _store_observations(db: sqlite3.Connection, case_id: str, context: Dict[str,
             artifact["type"],
             artifact["value"],
             artifact.get("source", ""),
-            f"{artifact['type']} observed in {artifact.get('source') or 'MANTIS context'}.",
+            f"{artifact['type']} observed in {artifact.get('source') or 'Metis context'}.",
             "observed",
             artifact,
             now,

@@ -2109,7 +2109,7 @@ def _infra_hunt_keys(req: IntelRequest) -> dict:
 
 
 @app.post("/api/infra-hunts/run")
-def infra_hunt_run(req: InfraHuntRequest):
+def infra_hunt_run(req: InfraHuntRequest, _user: dict = Depends(require_role("analyst"))):
     try:
         res = infra_hunt_mod.run_hunt(
             req.indicator,
@@ -2132,7 +2132,7 @@ def infra_hunt_run(req: InfraHuntRequest):
 
 
 @app.post("/api/infra-hunts/preview")
-def infra_hunt_preview(req: InfraHuntRequest):
+def infra_hunt_preview(req: InfraHuntRequest, _user: dict = Depends(require_role("analyst"))):
     try:
         res = infra_hunt_mod.preview_hunt(
             req.indicator,
@@ -2155,17 +2155,17 @@ def infra_hunt_preview(req: InfraHuntRequest):
 
 
 @app.get("/api/infra-hunts/playbooks")
-def infra_hunt_playbooks(q: str = "", engine: str = "", family: str = "", category: str = "", limit: int = 150, offset: int = 0):
+def infra_hunt_playbooks(q: str = "", engine: str = "", family: str = "", category: str = "", limit: int = 150, offset: int = 0, _user: dict = Depends(require_role("viewer"))):
     try:
         import c2_hunting_catalog
         return c2_hunting_catalog.query_playbooks(q=q, engine=engine, family=family, category=category, limit=limit, offset=offset)
     except Exception as exc:
         logger.exception("Failed to query C2 playbooks")
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise HTTPException(status_code=500, detail="Lỗi xử lý yêu cầu, vui lòng thử lại.")
 
 
 @app.get("/api/infra-hunts/etugen-templates")
-def infra_hunt_etugen_templates():
+def infra_hunt_etugen_templates(_user: dict = Depends(require_role("viewer"))):
     try:
         import os, json
         rules_path = os.path.join(os.path.dirname(__file__), "data", "c2_hunting_rules", "etugen_rules.json")
@@ -2183,55 +2183,55 @@ def infra_hunt_etugen_templates():
         }
     except Exception as exc:
         logger.exception("Failed to load Etugen templates")
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise HTTPException(status_code=500, detail="Lỗi xử lý yêu cầu, vui lòng thử lại.")
 
 
 @app.get("/api/infra-hunts/providers")
-def infra_hunt_providers():
+def infra_hunt_providers(_user: dict = Depends(require_role("viewer"))):
     return infra_hunt_mod.provider_readiness(server_only=True)
 
 
 @app.get("/api/infra-hunts")
-def infra_hunts_list():
+def infra_hunts_list(_user: dict = Depends(require_role("viewer"))):
     return {"hunts": infra_hunt_mod.list_hunts()}
 
 
 @app.get("/api/infra-hunts/signatures")
-def infra_hunt_signatures():
+def infra_hunt_signatures(_user: dict = Depends(require_role("viewer"))):
     return {"signatures": infra_hunt_mod.list_signature_packs()}
 
 
 @app.post("/api/infra-hunts/signatures")
-def infra_hunt_signature_create(req: InfraSignatureRequest):
+def infra_hunt_signature_create(req: InfraSignatureRequest, _user: dict = Depends(require_role("analyst"))):
     try:
-        return {"signature": infra_hunt_mod.save_signature_pack(req.dict())}
+        return {"signature": infra_hunt_mod.save_signature_pack(req.model_dump())}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.put("/api/infra-hunts/signatures/{pack_id}")
-def infra_hunt_signature_update(pack_id: int, req: InfraSignatureRequest):
+def infra_hunt_signature_update(pack_id: int, req: InfraSignatureRequest, _user: dict = Depends(require_role("analyst"))):
     try:
-        return {"signature": infra_hunt_mod.save_signature_pack(req.dict(), pack_id=pack_id)}
+        return {"signature": infra_hunt_mod.save_signature_pack(req.model_dump(), pack_id=pack_id)}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.delete("/api/infra-hunts/signatures/{pack_id}")
-def infra_hunt_signature_delete(pack_id: int):
+def infra_hunt_signature_delete(pack_id: int, _user: dict = Depends(require_role("admin"))):
     return infra_hunt_mod.delete_signature_pack(pack_id)
 
 
 @app.post("/api/infra-hunts")
-def infra_hunt_create(req: InfraHuntMutationRequest):
+def infra_hunt_create(req: InfraHuntMutationRequest, _user: dict = Depends(require_role("analyst"))):
     try:
-        return {"hunt": infra_hunt_mod.save_hunt(req.dict())}
+        return {"hunt": infra_hunt_mod.save_hunt(req.model_dump())}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.get("/api/infra-hunts/{hunt_id}")
-def infra_hunt_get(hunt_id: int):
+def infra_hunt_get(hunt_id: int, _user: dict = Depends(require_role("viewer"))):
     hunt = infra_hunt_mod.get_hunt(hunt_id)
     if not hunt:
         raise HTTPException(status_code=404, detail="Infrastructure hunt not found")
@@ -2239,21 +2239,21 @@ def infra_hunt_get(hunt_id: int):
 
 
 @app.put("/api/infra-hunts/{hunt_id}")
-def infra_hunt_update(hunt_id: int, req: InfraHuntMutationRequest):
+def infra_hunt_update(hunt_id: int, req: InfraHuntMutationRequest, _user: dict = Depends(require_role("analyst"))):
     try:
-        hunt = infra_hunt_mod.save_hunt(req.dict(), hunt_id=hunt_id)
+        hunt = infra_hunt_mod.save_hunt(req.model_dump(), hunt_id=hunt_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {"hunt": hunt}
 
 
 @app.delete("/api/infra-hunts/{hunt_id}")
-def infra_hunt_delete(hunt_id: int):
+def infra_hunt_delete(hunt_id: int, _user: dict = Depends(require_role("admin"))):
     return infra_hunt_mod.delete_hunt(hunt_id)
 
 
 @app.post("/api/infra-hunts/{hunt_id}/run")
-def infra_saved_hunt_run(hunt_id: int, req: InfraHuntRequest):
+def infra_saved_hunt_run(hunt_id: int, req: InfraHuntRequest, _user: dict = Depends(require_role("analyst"))):
     hunt = infra_hunt_mod.get_hunt(hunt_id)
     if not hunt:
         raise HTTPException(status_code=404, detail="Infrastructure hunt not found")
@@ -2272,7 +2272,7 @@ def infra_saved_hunt_run(hunt_id: int, req: InfraHuntRequest):
 
 
 @app.get("/api/infra-hunts/runs/{run_id}")
-def infra_hunt_run_get(run_id: int):
+def infra_hunt_run_get(run_id: int, _user: dict = Depends(require_role("viewer"))):
     run = infra_hunt_mod.get_run(run_id)
     if not run:
         raise HTTPException(status_code=404, detail="Infrastructure hunt run not found")
@@ -2280,7 +2280,7 @@ def infra_hunt_run_get(run_id: int):
 
 
 @app.post("/api/infra-hunts/run-due")
-def infra_hunts_run_due(req: InfraHuntRequest):
+def infra_hunts_run_due(req: InfraHuntRequest, _user: dict = Depends(require_role("analyst"))):
     return infra_hunt_mod.run_due_hunts(keys=_infra_hunt_keys(req))
 
 @app.post("/api/query/hash")
@@ -5631,7 +5631,8 @@ def binary_lab_test_provider(req: dict = None, _user: dict = Depends(require_rol
     try:
         return binary_lab_mod.test_provider_connection(req or {})
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
+        logger.exception("Binary lab provider test failed")
+        raise HTTPException(status_code=500, detail="Lỗi xử lý yêu cầu, vui lòng thử lại.")
 
 
 @app.get("/api/binary-lab/jobs")

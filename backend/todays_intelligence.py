@@ -58,7 +58,7 @@ MALWARE_HINT_RE = re.compile(
 IP_RE = re.compile(r"\b(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}\b")
 CVE_RE = re.compile(r"\bCVE-\d{4}-\d{4,7}\b", re.IGNORECASE)
 
-HTTP_HEADERS = {"User-Agent": "MANTIS-Todays-Intelligence/1.0"}
+HTTP_HEADERS = {"User-Agent": "Metis-Todays-Intelligence/1.0"}
 
 COUNTRY_FOCUS_TERMS = {
     "my": ["malaysia", "malaysian"],
@@ -1764,7 +1764,7 @@ def ai_brief(snapshot: Dict[str, Any]) -> Dict[str, Any]:
     settings = ai_service._settings_raw()
     if not (settings.get("api_key") and settings.get("endpoint") and settings.get("model")):
         ai_service.log_audit(settings.get("model"), "todays_intelligence", "todays_intel_brief", None, False, "missing_config", "")
-        raise ai_service.AIUnavailable("MANTIS AI is missing endpoint, model, or API key configuration.")
+        raise ai_service.AIUnavailable("Metis AI: thiếu endpoint, model hoặc API key.")
     compact = {
         "date": snapshot.get("date"),
         "stats": snapshot.get("stats"),
@@ -1784,8 +1784,8 @@ def ai_brief(snapshot: Dict[str, Any]) -> Dict[str, Any]:
         {
             "role": "system",
             "content": (
-                "You are MANTIS AI creating a daily cyber threat intelligence brief for an analyst. "
-                "Use only the supplied MANTIS data. Do not invent facts. Return JSON only with keys: "
+                "You are Metis AI, trợ lý phân tích tình báo mạng. Tạo một bản tóm tắt tình báo an ninh mạng hàng ngày cho nhà phân tích. "
+                "Use only the supplied Metis data. Do not invent facts. Return JSON only with keys: "
                 "executive_summary, priority_items, watchlist, recommended_actions, caveats. "
                 "priority_items, watchlist, recommended_actions, and caveats must be arrays of concise strings. "
                 "Treat source_coverage as the authoritative inventory of Today's Intelligence sources, and do "
@@ -1793,7 +1793,7 @@ def ai_brief(snapshot: Dict[str, Any]) -> Dict[str, Any]:
                 "malware infrastructure, vendor advisories, Microsoft/NVD, CERT advisories, or reputation leads."
             ),
         },
-        {"role": "user", "content": "Today's MANTIS intelligence snapshot:\n" + json.dumps(compact, ensure_ascii=True, sort_keys=True)},
+        {"role": "user", "content": "Today's Metis intelligence snapshot:\n" + json.dumps(compact, ensure_ascii=True, sort_keys=True)},
     ]
     started = time.monotonic()
     content = ai_service.AIProvider(settings).generate(messages)
@@ -1827,7 +1827,7 @@ def ai_report(snapshot: Dict[str, Any]) -> Dict[str, Any]:
     settings = ai_service._settings_raw()
     if not (settings.get("api_key") and settings.get("endpoint") and settings.get("model")):
         ai_service.log_audit(settings.get("model"), "todays_intelligence", "todays_intel_report", None, False, "missing_config", "")
-        raise ai_service.AIUnavailable("MANTIS AI is missing endpoint, model, or API key configuration.")
+        raise ai_service.AIUnavailable("Metis AI: thiếu endpoint, model hoặc API key.")
 
     compact = {
         "date": snapshot.get("date"),
@@ -1864,7 +1864,7 @@ def ai_report(snapshot: Dict[str, Any]) -> Dict[str, Any]:
             "content": (
                 "You are a senior cyber threat intelligence analyst writing for SOC, vulnerability management, "
                 "and security leadership. Use a clear threat intelligence tone: assess significance, operational "
-                "impact, confidence, and recommended next steps. Use only the supplied MANTIS data. Do not invent "
+                "impact, confidence, and recommended next steps. Use only the supplied Metis data. Do not invent "
                 "actors, targeting, exploitation, victims, impacts, or timelines. If data is thin, say so as a "
                 "collection gap. Avoid raw-data recitation; explain why the data matters. Return JSON only with "
                 "these keys: title, scope, executive_assessment, key_judgments, threat_landscape, "
@@ -1872,14 +1872,14 @@ def ai_report(snapshot: Dict[str, Any]) -> Dict[str, Any]:
                 "regional_or_sector_relevance, priority_developments, recommended_actions, collection_gaps, "
                 "confidence. Paragraph fields must be strings, not arrays. Array fields must contain concise "
                 "analytic strings, not objects. Confidence should be Low, Medium, or High with a short reason. "
-                "Use source_coverage to account for every populated MANTIS source category; when a source has "
+                "Use source_coverage to account for every populated Metis source category; when a source has "
                 "useful signal, incorporate it into the assessment or explicitly place it in collection_gaps."
             ),
         },
         {
             "role": "user",
             "content": (
-                "Create a current intelligence report from this MANTIS Today's Intelligence snapshot. "
+                "Create a current intelligence report from this Metis Today's Intelligence snapshot. "
                 "Interpret the signal in the selected time range and filters, then prioritize what an analyst "
                 "should care about next.\n"
                 + json.dumps(compact, ensure_ascii=True, sort_keys=True)
