@@ -9247,7 +9247,7 @@ const KEY_STORE = {
 
 
 
-                <td><button type="button" class="btn-secondary ransom-watch-delete" data-watch-id="${escapeHtml(e.id || '')}"><i class="fa-solid fa-trash-can"></i></button></td>
+                <td>${window.authHasRole && window.authHasRole('analyst') ? `<button type="button" class="btn-secondary ransom-watch-delete" data-watch-id="${escapeHtml(e.id || '')}"><i class="fa-solid fa-trash-can"></i></button>` : ''}</td>
 
 
 
@@ -13854,15 +13854,15 @@ const KEY_STORE = {
 
 
 
-                <button type="button" class="btn-secondary" data-xmon-edit-account="${escapeHtml(a.id)}">Sửa</button>
+                ${window.authHasRole && window.authHasRole('analyst') ? `<button type="button" class="btn-secondary" data-xmon-edit-account="${escapeHtml(a.id)}">Sửa</button>` : ''}
 
 
 
-                <button type="button" class="btn-secondary" data-xmon-toggle-account="${escapeHtml(a.id)}">${a.enabled ? 'Pause' : 'Resume'}</button>
+                ${window.authHasRole && window.authHasRole('analyst') ? `<button type="button" class="btn-secondary" data-xmon-toggle-account="${escapeHtml(a.id)}">${a.enabled ? 'Pause' : 'Resume'}</button>` : ''}
 
 
 
-                <button type="button" class="btn-secondary danger" data-xmon-delete-account="${escapeHtml(a.id)}">Xóa</button>
+                ${window.authHasRole && window.authHasRole('analyst') ? `<button type="button" class="btn-secondary danger" data-xmon-delete-account="${escapeHtml(a.id)}">Xóa</button>` : ''}
 
 
 
@@ -13978,7 +13978,7 @@ const KEY_STORE = {
 
 
 
-                    <button type="button" class="btn-primary xmon-add-user" data-xmon-add-user><i class="fa-solid fa-user-plus"></i> Thêm người dùng</button>
+                    ${window.authHasRole && window.authHasRole('analyst') ? `<button type="button" class="btn-primary xmon-add-user" data-xmon-add-user><i class="fa-solid fa-user-plus"></i> Thêm người dùng</button>` : ''}
 
 
 
@@ -14018,7 +14018,7 @@ const KEY_STORE = {
 
 
 
-                    <button type="button" class="btn-primary xmon-save-account" data-xmon-save-account><i class="fa-solid fa-floppy-disk"></i> Lưu tài khoản</button>
+                    ${window.authHasRole && window.authHasRole('analyst') ? `<button type="button" class="btn-primary xmon-save-account" data-xmon-save-account><i class="fa-solid fa-floppy-disk"></i> Lưu tài khoản</button>` : ''}
 
 
 
@@ -14070,15 +14070,15 @@ const KEY_STORE = {
 
 
 
-                            <button type="button" class="btn-secondary" data-xmon-edit-account="${escapeHtml(a.id)}">Sửa</button>
+                            ${window.authHasRole && window.authHasRole('analyst') ? `<button type="button" class="btn-secondary" data-xmon-edit-account="${escapeHtml(a.id)}">Sửa</button>` : ''}
 
 
 
-                            <button type="button" class="btn-secondary" data-xmon-toggle-account="${escapeHtml(a.id)}">${a.enabled ? 'Pause' : 'Resume'}</button>
+                            ${window.authHasRole && window.authHasRole('analyst') ? `<button type="button" class="btn-secondary" data-xmon-toggle-account="${escapeHtml(a.id)}">${a.enabled ? 'Pause' : 'Resume'}</button>` : ''}
 
 
 
-                            <button type="button" class="btn-secondary danger" data-xmon-delete-account="${escapeHtml(a.id)}">Xóa</button>
+                            ${window.authHasRole && window.authHasRole('analyst') ? `<button type="button" class="btn-secondary danger" data-xmon-delete-account="${escapeHtml(a.id)}">Xóa</button>` : ''}
 
 
 
@@ -66460,7 +66460,7 @@ if (data.misp) {
 
 
 
-                            <button class="cti-cat-delete-btn btn-secondary" data-cat="${esc(cat)}" style="padding: 4px 10px; font-size: 0.78rem; color: var(--danger);"><i class="fa-solid fa-trash"></i> Xóa</button>
+                            ${window.authHasRole && window.authHasRole('admin') ? `<button class="cti-cat-delete-btn btn-secondary" data-cat="${esc(cat)}" style="padding: 4px 10px; font-size: 0.78rem; color: var(--danger);"><i class="fa-solid fa-trash"></i> Xóa</button>` : ''}
 
 
 
@@ -66868,7 +66868,7 @@ if (data.misp) {
 
 
 
-                            <button class="cti-delete-source btn-secondary" data-source-id="${esc(s.id)}" data-source-name="${esc(s.name)}" style="padding: 5px 12px; font-size: 0.78rem; color: var(--danger);"><i class="fa-solid fa-trash"></i> Xóa</button>
+                            ${window.authHasRole && window.authHasRole('admin') ? `<button class="cti-delete-source btn-secondary" data-source-id="${esc(s.id)}" data-source-name="${esc(s.name)}" style="padding: 5px 12px; font-size: 0.78rem; color: var(--danger);"><i class="fa-solid fa-trash"></i> Xóa</button>` : ''}
 
 
 
@@ -69344,7 +69344,7 @@ if (data.misp) {
 
 
 
-                        <button class="btn-secondary tg-del-chan-btn" data-id="${esc(c.id)}" style="padding:4px 10px; font-size:0.75rem; color:var(--danger); border-color:rgba(239,68,68,0.3);"><i class="fa-solid fa-trash"></i> Xóa</button>
+                        ${window.authHasRole && window.authHasRole('analyst') ? `<button class="btn-secondary tg-del-chan-btn" data-id="${esc(c.id)}" style="padding:4px 10px; font-size:0.75rem; color:var(--danger); border-color:rgba(239,68,68,0.3);"><i class="fa-solid fa-trash"></i> Xóa</button>` : ''}
 
 
 
@@ -70508,7 +70508,7 @@ if (data.misp) {
 
 
 
-                    <button class="btn-secondary tg-del-target-btn" data-id="${esc(t.id)}" style="padding:4px 10px; font-size:0.75rem; color:var(--danger); border-color:rgba(239,68,68,0.3);"><i class="fa-solid fa-trash"></i> Xóa</button>
+                    ${window.authHasRole && window.authHasRole('analyst') ? `<button class="btn-secondary tg-del-target-btn" data-id="${esc(t.id)}" style="padding:4px 10px; font-size:0.75rem; color:var(--danger); border-color:rgba(239,68,68,0.3);"><i class="fa-solid fa-trash"></i> Xóa</button>` : ''}
 
 
 
@@ -71162,7 +71162,7 @@ if (data.misp) {
 
 
 
-                    <button class="btn-secondary tg-icon-btn tg-danger-action" data-tg-bot-action="delete" data-bot-id="${esc(b.id)}" title="Xóa bot này và toàn bộ dữ liệu đã thu thập"><i class="fa-solid fa-trash"></i> Xóa</button>
+                    ${window.authHasRole && window.authHasRole('admin') ? `<button class="btn-secondary tg-icon-btn tg-danger-action" data-tg-bot-action="delete" data-bot-id="${esc(b.id)}" title="Xóa bot này và toàn bộ dữ liệu đã thu thập"><i class="fa-solid fa-trash"></i> Xóa</button>` : ''}
 
 
 
@@ -75482,7 +75482,7 @@ if (data.misp) {
 
 
 
-                            <button class="btn-secondary hist-del-ai-report" data-fname="${item.filename}" title="Xóa báo cáo" style="font-size: 0.82rem; padding: 7px 12px; border-radius: 6px; color: var(--danger); cursor: pointer;"><i class="fa-solid fa-trash"></i></button>
+                            ${window.authHasRole && window.authHasRole('analyst') ? `<button class="btn-secondary hist-del-ai-report" data-fname="${item.filename}" title="Xóa báo cáo" style="font-size: 0.82rem; padding: 7px 12px; border-radius: 6px; color: var(--danger); cursor: pointer;"><i class="fa-solid fa-trash"></i></button>` : ''}
 
 
 
@@ -82346,7 +82346,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
                     Gửi thông báo khi phát hiện CVE mới <strong>CRITICAL</strong> hoặc <strong>HIGH</strong> với KEV hoặc EPSS ≥ ngưỡng
                 </div>
                 <div style="display:flex;gap:8px;">
-                    <button class="sw-btn sw-btn-primary" id="sw-webhook-save"><i class="fa-solid fa-floppy-disk"></i> Lưu cài đặt</button>
+                    ${swCanRole('analyst') ? `<button class="sw-btn sw-btn-primary" id="sw-webhook-save"><i class="fa-solid fa-floppy-disk"></i> Lưu cài đặt</button>` : ''}
                     <button class="sw-btn" id="sw-webhook-test"><i class="fa-solid fa-flask"></i> Gửi thử</button>
                 </div>
                 <div id="sw-settings-msg" style="margin-top:10px;font-size:0.82rem;"></div>
