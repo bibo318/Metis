@@ -123,6 +123,7 @@ def init_db():
             "ALTER TABLE sw_alerts ADD COLUMN sources_json TEXT DEFAULT '[]'",
             "ALTER TABLE sw_alerts ADD COLUMN kev_due_date TEXT DEFAULT ''",
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_sw_lib_unique ON sw_libraries(system_name, library_name)",
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_sw_assets_unique ON sw_assets(system_name, software_name, vendor)",
         ]:
             try:
                 conn.execute(col_def)
@@ -371,6 +372,8 @@ def import_csv(csv_text: str, replace: bool = False, full_reset: bool = False) -
             conn.execute("DELETE FROM sw_assets")
 
         added = skipped = 0
+        errors = []
+        seen_keys: set = set()
         now = _now()
         for row in reader:
             mapped: Dict[str, str] = {}
@@ -382,9 +385,19 @@ def import_csv(csv_text: str, replace: bool = False, full_reset: bool = False) -
                 skipped += 1
                 continue
 
-            # Bỏ qua dòng trùng (cùng software_name + vendor + version)
             vendor = mapped.get("vendor", "")
             version = mapped.get("version", "")
+            system_name = mapped.get("system_name", "")
+
+            # Detect in-batch duplicates (cùng system_name + software_name + vendor)
+            key = (system_name, sw, vendor)
+            if key in seen_keys:
+                errors.append(f"Trùng lặp trong file: {sw} ({vendor}) / {system_name}")
+                skipped += 1
+                continue
+            seen_keys.add(key)
+
+            # Bỏ qua dòng trùng với DB
             existing = conn.execute(
                 "SELECT id FROM sw_assets WHERE software_name=? AND vendor=? AND version=?",
                 (sw, vendor, version)
@@ -397,14 +410,17 @@ def import_csv(csv_text: str, replace: bool = False, full_reset: bool = False) -
                 "INSERT INTO sw_assets (system_name, environment, software_name, vendor, version, "
                 "latest_version, cve_search_term, notes, created_at, updated_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (mapped.get("system_name", ""), mapped.get("environment", ""),
+                (system_name, mapped.get("environment", ""),
                  sw, vendor, version, mapped.get("latest_version", ""),
                  mapped.get("cve_search_term", ""), mapped.get("notes", ""), now, now)
             )
             added += 1
 
         conn.commit()
-        return {"ok": True, "added": added, "skipped": skipped}
+        result: Dict = {"ok": True, "added": added, "skipped": skipped}
+        if errors:
+            result["errors"] = errors
+        return result
     except Exception as exc:
         logger.error(f"CSV import error: {exc}")
         return {"ok": False, "reason": str(exc)}

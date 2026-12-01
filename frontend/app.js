@@ -82135,7 +82135,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
     // ── API Calls ─────────────────────────────────────────────────────────
 
     function swCanRole(r) {
-        return window.authHasRole ? window.authHasRole(r) : true;
+        return window.authHasRole ? window.authHasRole(r) : false;
     }
 
     async function swFetchSummary() {
@@ -82681,7 +82681,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
                     }
                     return sources.map(s => {
                         const cls = typeMap[s.name] || 'sw-src-nvd';
-                        const short = shortMap[s.name] || s.name.substring(0, 3).toUpperCase();
+                        const short = shortMap[s.name] || escapeHtml(s.name.substring(0, 3).toUpperCase());
                         const safeUrl = (s.url && /^https?:\/\//.test(s.url)) ? s.url : '#';
                         return `<a href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener" class="sw-src-badge ${cls}" title="${escapeHtml(s.name)}">${short}</a>`;
                     }).join('');

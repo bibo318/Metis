@@ -698,7 +698,7 @@ def sw_get_assets(search: str = "", environment: str = "", user: dict = Depends(
     try:
         return {"assets": sw_mod.get_assets(search=search, environment=environment)}
     except Exception as exc:
-        raise HTTPException(500, str(exc))
+        raise HTTPException(500, "Lỗi xử lý yêu cầu, vui lòng thử lại.")
 
 @app.post("/api/software-watch/assets")
 def sw_add_asset(req: _SwAssetReq, user: dict = Depends(require_role("analyst"))):
@@ -708,7 +708,7 @@ def sw_add_asset(req: _SwAssetReq, user: dict = Depends(require_role("analyst"))
             req.vendor, req.version, req.notes, req.cve_search_term
         )
     except Exception as exc:
-        raise HTTPException(500, str(exc))
+        raise HTTPException(500, "Lỗi xử lý yêu cầu, vui lòng thử lại.")
 
 @app.put("/api/software-watch/assets/{asset_id}")
 def sw_update_asset(asset_id: int, req: _SwUpdateReq, user: dict = Depends(require_role("analyst"))):
@@ -716,14 +716,14 @@ def sw_update_asset(asset_id: int, req: _SwUpdateReq, user: dict = Depends(requi
         kwargs = {k: v for k, v in req.dict().items() if v is not None}
         return sw_mod.update_asset(asset_id, **kwargs)
     except Exception as exc:
-        raise HTTPException(500, str(exc))
+        raise HTTPException(500, "Lỗi xử lý yêu cầu, vui lòng thử lại.")
 
 @app.delete("/api/software-watch/assets/{asset_id}")
 def sw_delete_asset(asset_id: int, user: dict = Depends(require_role("admin"))):
     try:
         return sw_mod.delete_asset(asset_id)
     except Exception as exc:
-        raise HTTPException(500, str(exc))
+        raise HTTPException(500, "Lỗi xử lý yêu cầu, vui lòng thử lại.")
 
 @app.post("/api/software-watch/import")
 async def sw_import_csv(file: UploadFile = File(...), replace: bool = False, full_reset: bool = False, user: dict = Depends(require_role("analyst"))):
@@ -739,7 +739,7 @@ async def sw_import_csv(file: UploadFile = File(...), replace: bool = False, ful
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(500, str(exc))
+        raise HTTPException(500, "Lỗi xử lý yêu cầu, vui lòng thử lại.")
 
 @app.post("/api/software-watch/import/preview")
 async def sw_preview_import_csv(file: UploadFile = File(...), user: dict = Depends(require_role("analyst"))):
@@ -755,7 +755,7 @@ async def sw_preview_import_csv(file: UploadFile = File(...), user: dict = Depen
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(500, str(exc))
+        raise HTTPException(500, "Lỗi xử lý yêu cầu, vui lòng thử lại.")
 
 @app.get("/api/software-watch/export")
 def sw_export_csv(user: dict = Depends(require_role("viewer"))):
@@ -768,7 +768,7 @@ def sw_export_csv(user: dict = Depends(require_role("viewer"))):
             headers={"Content-Disposition": "attachment; filename=software_watch.csv"}
         )
     except Exception as exc:
-        raise HTTPException(500, str(exc))
+        raise HTTPException(500, "Lỗi xử lý yêu cầu, vui lòng thử lại.")
 
 @app.get("/api/software-watch/alerts")
 def sw_get_alerts(asset_id: Optional[int] = None, status: str = "",
@@ -783,7 +783,7 @@ def sw_get_alerts(asset_id: Optional[int] = None, status: str = "",
             page=page, per_page=per_page
         )
     except Exception as exc:
-        raise HTTPException(500, str(exc))
+        raise HTTPException(500, "Lỗi xử lý yêu cầu, vui lòng thử lại.")
 
 @app.get("/api/software-watch/alerts/{alert_id}")
 def sw_get_alert_detail(alert_id: int, user: dict = Depends(require_role("viewer"))):
@@ -795,7 +795,7 @@ def sw_get_alert_detail(alert_id: int, user: dict = Depends(require_role("viewer
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(500, str(exc))
+        raise HTTPException(500, "Lỗi xử lý yêu cầu, vui lòng thử lại.")
 
 
 @app.post("/api/software-watch/alerts/ack")
@@ -805,14 +805,14 @@ def sw_ack_alert(req: _SwAckReq, user: dict = Depends(require_role("analyst"))):
             return sw_mod.ack_alert(req.alert_id)
         return sw_mod.ack_all_alerts(asset_id=req.asset_id)
     except Exception as exc:
-        raise HTTPException(500, str(exc))
+        raise HTTPException(500, "Lỗi xử lý yêu cầu, vui lòng thử lại.")
 
 @app.delete("/api/software-watch/alerts/{alert_id}")
 def sw_delete_alert(alert_id: int, user: dict = Depends(require_role("admin"))):
     try:
         return sw_mod.delete_alert(alert_id)
     except Exception as exc:
-        raise HTTPException(500, str(exc))
+        raise HTTPException(500, "Lỗi xử lý yêu cầu, vui lòng thử lại.")
 
 _sw_scan_locks: dict = {}
 _sw_scan_locks_lock = __import__("threading").Lock()
@@ -833,7 +833,7 @@ def sw_scan(asset_id: Optional[int] = None, user: dict = Depends(require_role("a
             return sw_mod.scan_asset(asset_id)
         return sw_mod.scan_all()
     except Exception as exc:
-        raise HTTPException(500, str(exc))
+        raise HTTPException(500, "Lỗi xử lý yêu cầu, vui lòng thử lại.")
     finally:
         lock.release()
 
@@ -850,7 +850,7 @@ def sw_export_alerts(asset_id: Optional[int] = None, status: str = "", severity:
             headers={"Content-Disposition": "attachment; filename=cve_alerts.csv"}
         )
     except Exception as exc:
-        raise HTTPException(500, str(exc))
+        raise HTTPException(500, "Lỗi xử lý yêu cầu, vui lòng thử lại.")
 
 
 class _SwLibReq(BaseModel):
@@ -878,7 +878,7 @@ def sw_get_libraries(search: str = "", system_name: str = "", status: str = "", 
     try:
         return {"libraries": sw_mod.get_libraries(search=search, system_name=system_name, status=status)}
     except Exception as exc:
-        raise HTTPException(500, str(exc))
+        raise HTTPException(500, "Lỗi xử lý yêu cầu, vui lòng thử lại.")
 
 
 @app.post("/api/software-watch/libraries")
@@ -889,7 +889,7 @@ def sw_add_library(req: _SwLibReq, user: dict = Depends(require_role("analyst"))
             req.min_version, req.current_version, req.status, req.notes
         )
     except Exception as exc:
-        raise HTTPException(500, str(exc))
+        raise HTTPException(500, "Lỗi xử lý yêu cầu, vui lòng thử lại.")
 
 
 @app.put("/api/software-watch/libraries/{lib_id}")
@@ -898,7 +898,7 @@ def sw_update_library(lib_id: int, req: _SwLibUpdateReq, user: dict = Depends(re
         kwargs = {k: v for k, v in req.dict().items() if v is not None}
         return sw_mod.update_library(lib_id, **kwargs)
     except Exception as exc:
-        raise HTTPException(500, str(exc))
+        raise HTTPException(500, "Lỗi xử lý yêu cầu, vui lòng thử lại.")
 
 
 @app.delete("/api/software-watch/libraries/{lib_id}")
@@ -906,7 +906,7 @@ def sw_delete_library(lib_id: int, user: dict = Depends(require_role("admin"))):
     try:
         return sw_mod.delete_library(lib_id)
     except Exception as exc:
-        raise HTTPException(500, str(exc))
+        raise HTTPException(500, "Lỗi xử lý yêu cầu, vui lòng thử lại.")
 
 
 @app.post("/api/software-watch/libraries/import")
@@ -923,7 +923,7 @@ async def sw_import_libraries_csv(file: UploadFile = File(...), user: dict = Dep
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(500, str(exc))
+        raise HTTPException(500, "Lỗi xử lý yêu cầu, vui lòng thử lại.")
 
 
 @app.get("/api/software-watch/libraries/export")
@@ -937,7 +937,7 @@ def sw_export_libraries(user: dict = Depends(require_role("viewer"))):
             headers={"Content-Disposition": "attachment; filename=libraries.csv"}
         )
     except Exception as exc:
-        raise HTTPException(500, str(exc))
+        raise HTTPException(500, "Lỗi xử lý yêu cầu, vui lòng thử lại.")
 
 
 @app.get("/api/software-watch/summary")
@@ -945,7 +945,7 @@ def sw_summary(user: dict = Depends(require_role("viewer"))):
     try:
         return sw_mod.get_summary()
     except Exception as exc:
-        raise HTTPException(500, str(exc))
+        raise HTTPException(500, "Lỗi xử lý yêu cầu, vui lòng thử lại.")
 
 
 @app.get("/api/software-watch/settings")
