@@ -10079,6 +10079,8 @@ const KEY_STORE = {
 
 
 
+            const _cacheKeys = Object.keys(ransomState.loaded);
+            if (_cacheKeys.length >= 50) delete ransomState.loaded[_cacheKeys[0]];
             ransomState.loaded[cacheKey] = { html, sources: data.sources || [] };
 
 
@@ -17135,7 +17137,7 @@ const KEY_STORE = {
 
 
 
-                .then(resp => resp.json())
+                .then(resp => { if (!resp.ok) throw new Error("HTTP " + resp.status); return resp.json(); })
 
 
 
@@ -17271,7 +17273,7 @@ const KEY_STORE = {
 
 
 
-                .then(resp => resp.json())
+                .then(resp => { if (!resp.ok) throw new Error("HTTP " + resp.status); return resp.json(); })
 
 
 
@@ -17403,7 +17405,7 @@ const KEY_STORE = {
 
 
 
-                .then(resp => resp.json())
+                .then(resp => { if (!resp.ok) throw new Error("HTTP " + resp.status); return resp.json(); })
 
 
 
@@ -17503,7 +17505,7 @@ const KEY_STORE = {
 
 
 
-                .then(resp => resp.json())
+                .then(resp => { if (!resp.ok) throw new Error("HTTP " + resp.status); return resp.json(); })
 
 
 
@@ -17659,7 +17661,7 @@ const KEY_STORE = {
 
 
 
-                .then(resp => resp.json())
+                .then(resp => { if (!resp.ok) throw new Error("HTTP " + resp.status); return resp.json(); })
 
 
 
@@ -17807,7 +17809,7 @@ const KEY_STORE = {
 
 
 
-                .then(resp => resp.json())
+                .then(resp => { if (!resp.ok) throw new Error("HTTP " + resp.status); return resp.json(); })
 
 
 
@@ -17943,7 +17945,7 @@ const KEY_STORE = {
 
 
 
-                .then(resp => resp.json())
+                .then(resp => { if (!resp.ok) throw new Error("HTTP " + resp.status); return resp.json(); })
 
 
 
@@ -18151,7 +18153,7 @@ const KEY_STORE = {
 
 
 
-                .then(resp => resp.json())
+                .then(resp => { if (!resp.ok) throw new Error("HTTP " + resp.status); return resp.json(); })
 
 
 
@@ -18367,7 +18369,7 @@ const KEY_STORE = {
 
 
 
-                .then(resp => resp.json())
+                .then(resp => { if (!resp.ok) throw new Error("HTTP " + resp.status); return resp.json(); })
 
 
 
@@ -18535,7 +18537,7 @@ const KEY_STORE = {
 
 
 
-                .then(resp => resp.json())
+                .then(resp => { if (!resp.ok) throw new Error("HTTP " + resp.status); return resp.json(); })
 
 
 
@@ -18687,7 +18689,7 @@ const KEY_STORE = {
 
 
 
-                .then(resp => resp.json())
+                .then(resp => { if (!resp.ok) throw new Error("HTTP " + resp.status); return resp.json(); })
 
 
 
@@ -18855,7 +18857,7 @@ const KEY_STORE = {
 
 
 
-                .then(resp => resp.json())
+                .then(resp => { if (!resp.ok) throw new Error("HTTP " + resp.status); return resp.json(); })
 
 
 
@@ -19223,7 +19225,7 @@ const KEY_STORE = {
 
 
 
-                .then(resp => resp.json())
+                .then(resp => { if (!resp.ok) throw new Error("HTTP " + resp.status); return resp.json(); })
 
 
 
@@ -19451,7 +19453,7 @@ const KEY_STORE = {
 
 
 
-                .then(resp => resp.json())
+                .then(resp => { if (!resp.ok) throw new Error("HTTP " + resp.status); return resp.json(); })
 
 
 
@@ -19727,7 +19729,7 @@ const KEY_STORE = {
 
 
 
-                .then(resp => resp.json())
+                .then(resp => { if (!resp.ok) throw new Error("HTTP " + resp.status); return resp.json(); })
 
 
 
@@ -19915,7 +19917,7 @@ const KEY_STORE = {
 
 
 
-                .then(resp => resp.json())
+                .then(resp => { if (!resp.ok) throw new Error("HTTP " + resp.status); return resp.json(); })
 
 
 
@@ -20071,7 +20073,7 @@ const KEY_STORE = {
 
 
 
-                .then(resp => resp.json())
+                .then(resp => { if (!resp.ok) throw new Error("HTTP " + resp.status); return resp.json(); })
 
 
 
@@ -20223,7 +20225,7 @@ const KEY_STORE = {
 
 
 
-                .then(resp => resp.json())
+                .then(resp => { if (!resp.ok) throw new Error("HTTP " + resp.status); return resp.json(); })
 
 
 
@@ -20456,7 +20458,7 @@ const KEY_STORE = {
 
 
 
-                .then(resp => resp.json())
+                .then(resp => { if (!resp.ok) throw new Error("HTTP " + resp.status); return resp.json(); })
 
 
 
@@ -20636,7 +20638,7 @@ const KEY_STORE = {
 
 
 
-                .then(resp => resp.json())
+                .then(resp => { if (!resp.ok) throw new Error("HTTP " + resp.status); return resp.json(); })
 
 
 
@@ -20836,7 +20838,7 @@ const KEY_STORE = {
 
 
 
-                .then(resp => resp.json())
+                .then(resp => { if (!resp.ok) throw new Error("HTTP " + resp.status); return resp.json(); })
 
 
 
@@ -21028,7 +21030,7 @@ const KEY_STORE = {
 
 
 
-                .then(resp => resp.json())
+                .then(resp => { if (!resp.ok) throw new Error("HTTP " + resp.status); return resp.json(); })
 
 
 
@@ -21264,7 +21266,7 @@ const KEY_STORE = {
 
 
 
-                .then(resp => resp.json())
+                .then(resp => { if (!resp.ok) throw new Error("HTTP " + resp.status); return resp.json(); })
 
 
 
@@ -21508,7 +21510,7 @@ const KEY_STORE = {
 
 
 
-                .then(resp => resp.json())
+                .then(resp => { if (!resp.ok) throw new Error("HTTP " + resp.status); return resp.json(); })
 
 
 
@@ -21668,7 +21670,7 @@ const KEY_STORE = {
 
 
 
-                .then(resp => resp.json())
+                .then(resp => { if (!resp.ok) throw new Error("HTTP " + resp.status); return resp.json(); })
 
 
 
@@ -21816,7 +21818,7 @@ const KEY_STORE = {
 
 
 
-                .then(resp => resp.json())
+                .then(resp => { if (!resp.ok) throw new Error("HTTP " + resp.status); return resp.json(); })
 
 
 
@@ -53136,7 +53138,7 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-            .then(resp => resp.json())
+            .then(resp => { if (!resp.ok) throw new Error("HTTP " + resp.status); return resp.json(); })
 
 
 
@@ -83659,8 +83661,8 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
     // Expose globally
     window.swWatchOpen = swWatchOpen;
 
-    // Poll badge mỗi 5 phút khi trang đang mở
-    setInterval(swFetchSummary, 5 * 60 * 1000);
+    // Poll badge mỗi 5 phút khi trang đang mở (không gọi khi tab ẩn)
+    setInterval(() => { if (document.visibilityState !== 'hidden') swFetchSummary(); }, 5 * 60 * 1000);
     swFetchSummary();
 
 }());

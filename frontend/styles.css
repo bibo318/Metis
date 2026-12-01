@@ -18,6 +18,15 @@
     --scrollbar-thumb-hover: rgba(255, 204, 0, 0.72);
     --font-mono: 'JetBrains Mono', monospace;
     --font-ui: 'Inter', 'Outfit', sans-serif;
+    --text-dim: rgba(148, 163, 184, 0.6);
+    --accent-yellow: #FFCC00;
+    --border-highlight: rgba(255, 204, 0, 0.3);
+    --bg-card-alt: rgba(25, 32, 46, 0.8);
+    --cyan: #22d3ee;
+    --bg-body: #0A0E17;
+    --fg: #f8fafc;
+    --bg-dark: rgba(5, 8, 15, 0.95);
+    --bg-input: rgba(10, 14, 23, 0.95);
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
