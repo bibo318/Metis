@@ -435,6 +435,7 @@ def import_csv(csv_text: str, replace: bool = False, full_reset: bool = False) -
         "tên tra cứu cve": "cve_search_term",
         "tên cvê": "cve_search_term",
         "ghi chú": "notes",
+        "kích hoạt": "enabled",
     }
     en_map = {
         "system name": "system_name",
@@ -447,6 +448,7 @@ def import_csv(csv_text: str, replace: bool = False, full_reset: bool = False) -
         "cve search term": "cve_search_term",
         "search term": "cve_search_term",
         "notes": "notes",
+        "enabled": "enabled",
     }
     for h in headers:
         norm = h.lower().strip()
@@ -501,13 +503,15 @@ def import_csv(csv_text: str, replace: bool = False, full_reset: bool = False) -
                 skipped += 1
                 continue
 
+            raw_enabled = str(mapped.get("enabled", "1")).strip()
+            enabled_val = 1 if raw_enabled not in ("0", "false", "no", "không") else 0
             conn.execute(
                 "INSERT INTO sw_assets (system_name, environment, software_name, vendor, version, "
-                "latest_version, cve_search_term, notes, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "latest_version, cve_search_term, notes, enabled, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (system_name, mapped.get("environment", ""),
                  sw, vendor, version, mapped.get("latest_version", ""),
-                 mapped.get("cve_search_term", ""), mapped.get("notes", ""), now, now)
+                 mapped.get("cve_search_term", ""), mapped.get("notes", ""), enabled_val, now, now)
             )
             added += 1
 
