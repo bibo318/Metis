@@ -2552,7 +2552,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Threat Feeds Manager Logic
 
-
+    const _feedCatalogTTL = 5 * 60 * 1000;
+    let _feedCatalogCachedAt = 0;
+    let _feedCatalogData = null;
 
     async function loadFeedCatalog(forceSync = false) {
 
@@ -2563,6 +2565,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
         if (!tbody) return;
+
+        if (!forceSync && _feedCatalogCachedAt > 0 && Date.now() - _feedCatalogCachedAt < _feedCatalogTTL && _feedCatalogData) {
+            renderFeedTable(_feedCatalogData);
+            return;
+        }
 
 
 
@@ -2656,6 +2663,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
 
+            _feedCatalogData = sources;
+            _feedCatalogCachedAt = Date.now();
             renderFeedTable(sources);
 
 
@@ -2834,73 +2843,28 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
 
-        tbody.querySelectorAll('.feed-toggle-checkbox').forEach(cb => {
-
-
-
-            cb.addEventListener('change', async () => {
-
-
-
+        if (!tbody.dataset.delegated) {
+            tbody.dataset.delegated = '1';
+            tbody.addEventListener('change', async e => {
+                const cb = e.target.closest('.feed-toggle-checkbox');
+                if (!cb) return;
                 const fid = cb.dataset.feedId;
-
-
-
                 const state = cb.checked;
-
-
-
                 try {
-
-
-
                     const res = await fetch(`${API_BASE}/api/feeds/toggle`, {
-
-
-
                         method: 'POST',
-
-
-
                         headers: { 'Content-Type': 'application/json' },
-
-
-
                         body: JSON.stringify({ id: fid, enabled: state })
-
-
-
                     });
                     const data = await res.json().catch(() => ({}));
                     if (!res.ok || data.ok === false) throw new Error(data.detail || data.reason || `HTTP ${res.status}`);
-
-
-
                 } catch (err) {
-
-
-
                     console.error('Không thể thay đổi trạng thái feed:', err);
-
-
-
                     cb.checked = !state;
-
-
-
                     showNotification('Cập nhật trạng thái nguồn tin thất bại');
-
-
-
                 }
-
-
-
             });
-
-
-
-        });
+        }
 
 
 
@@ -73581,7 +73545,7 @@ if (data.misp) {
 
 
 
-                if (subtab && subtab.style.display !== 'none' && !tgIsSyncingAll) {
+                if (subtab && subtab.style.display !== 'none' && !tgIsSyncingAll && document.visibilityState !== 'hidden') {
 
 
 
@@ -80349,7 +80313,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
             console.error('renderHomeDashboard error:', e);
         }
         if (!window._homeDashRefreshTimer) {
-            window._homeDashRefreshTimer = setInterval(renderHomeDashboard, 5 * 60 * 1000);
+            window._homeDashRefreshTimer = setInterval(() => { if (document.visibilityState !== 'hidden') renderHomeDashboard(); }, 5 * 60 * 1000);
         }
         if (!window._homeDashRefreshBound) {
             window._homeDashRefreshBound = true;

@@ -23,9 +23,15 @@ fi
 # Activate virtual environment
 source venv/bin/activate
 
-# Install dependencies
-echo "Cài đặt thư viện..."
-pip install -r ../requirements.txt
+# Install dependencies (skip nếu requirements.txt không thay đổi)
+REQ_HASH=$(md5sum ../requirements.txt 2>/dev/null | cut -d' ' -f1)
+HASH_FILE=".req_installed_hash"
+if [ ! -f "$HASH_FILE" ] || [ "$(cat "$HASH_FILE" 2>/dev/null)" != "$REQ_HASH" ]; then
+    echo "Cài đặt thư viện..."
+    pip install -r ../requirements.txt && echo "$REQ_HASH" > "$HASH_FILE"
+else
+    echo "Thư viện đã cài đặt (không thay đổi), bỏ qua pip install."
+fi
 
 # Determine host and port
 # METIS_* takes priority, then MANTIS_* (backward compat), then defaults
