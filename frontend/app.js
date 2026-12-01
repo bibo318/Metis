@@ -82094,6 +82094,8 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
         severityFilter: '',     // '' | 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW'
         alertSortBy: 'epss',    // 'epss' | 'severity' | 'published' | 'cve_id'
         alertSortDir: 'desc',   // 'asc' | 'desc'
+        assetSortKey: '',       // '' | 'software_name' | 'vendor' | 'version' | 'environment' | 'risk_score' | 'new_alerts'
+        assetSortDir: 'asc',    // 'asc' | 'desc'
         kevFilter: false,       // filter chỉ hiển thị KEV alerts
         selectedAsset: null,
         groupBySystem: false,
@@ -82128,7 +82130,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
     }
 
     function swFmt(d) {
-        if (!d) return '—';
+        if (!d || isNaN(new Date(d).getTime())) return '—';
         return d.substring(0, 10);
     }
 
@@ -82266,6 +82268,11 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
     </div>
   </div>
 
+  ${(sum.kev_deadline_count || 0) > 0 ? `
+  <div style="background:rgba(220,38,38,0.12);border:1px solid #dc2626;border-radius:8px;padding:10px 16px;margin-bottom:12px;display:flex;align-items:center;gap:10px;cursor:pointer;" id="sw-kev-deadline-banner">
+    <i class="fa-solid fa-clock" style="color:#dc2626;font-size:1.1rem;"></i>
+    <span style="color:#fca5a5;font-size:0.88rem;font-weight:600;">⚠ ${escapeHtml(String(sum.kev_deadline_count))} cảnh báo KEV đến deadline trong vòng 7 ngày — Nhấn để xem</span>
+  </div>` : ''}
   <div class="sw-tabs">
     <button class="sw-tab-btn ${swState.tab === 'assets' ? 'active' : ''}" data-sw-tab="assets">
       <i class="fa-solid fa-list"></i> Danh sách phần mềm
@@ -82304,6 +82311,16 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
         document.getElementById('sw-btn-import')?.addEventListener('click', swShowImport);
         document.getElementById('sw-btn-export')?.addEventListener('click', swDoExport);
         document.getElementById('sw-btn-add')?.addEventListener('click', () => swShowAddModal());
+        document.getElementById('sw-kev-deadline-banner')?.addEventListener('click', () => {
+            swState.tab = 'alerts';
+            swState.kevFilter = true;
+            swState.selectedAsset = null;
+            swState.alertPage = 1;
+            document.querySelectorAll('.sw-tab-btn').forEach(b => {
+                b.classList.toggle('active', b.dataset.swTab === 'alerts');
+            });
+            swLoadAndRender();
+        });
 
         swRenderTabContent();
     }
@@ -82311,6 +82328,10 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
     function swRenderTabContent() {
         const el = document.getElementById('sw-tab-content');
         if (!el) return;
+        if (swState.loading) {
+            el.innerHTML = '<div style="padding:24px;text-align:center;color:var(--text-muted);"><i class="fa-solid fa-circle-notch fa-spin" style="font-size:1.4rem;margin-bottom:8px;display:block;"></i>Đang tải...</div>';
+            return;
+        }
         if (swState.tab === 'assets') {
             swRenderAssets(el);
         } else if (swState.tab === 'libraries') {
@@ -82382,8 +82403,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
     }
 
     function swGetEnvList() {
-        const envs = [...new Set(swState.assets.map(a => a.environment).filter(Boolean))].sort();
-        return envs.length ? envs : ['Production (PRD)', 'Staging', 'Development'];
+        return [...new Set(swState.assets.map(a => a.environment).filter(Boolean))].sort();
     }
 
     function swRenderAssets(el) {
@@ -82419,9 +82439,28 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
 </div>`;
         } else {
             let rows = '';
+            function swAssetSortTh(col, label) {
+                const active = swState.assetSortKey === col;
+                const icon = active ? (swState.assetSortDir === 'asc' ? '↑' : '↓') : '';
+                return `<th class="sw-sort-th${active ? ' sw-sort-active' : ''}" data-asset-col="${escapeHtml(col)}" style="cursor:pointer;user-select:none;">${escapeHtml(label)} <span style="opacity:${active?1:0.3};font-size:0.8em;">${icon || '↕'}</span></th>`;
+            }
+            const sortedAssets = swState.assetSortKey ? [...swState.assets].sort((a, b) => {
+                let va, vb;
+                const k = swState.assetSortKey;
+                if (k === 'risk_score') {
+                    va = parseFloat(a.risk_score || 0); vb = parseFloat(b.risk_score || 0);
+                } else if (k === 'new_alerts') {
+                    va = parseInt(a.new_alerts || 0); vb = parseInt(b.new_alerts || 0);
+                } else {
+                    va = (a[k] || '').toString().toLowerCase(); vb = (b[k] || '').toString().toLowerCase();
+                }
+                if (va < vb) return swState.assetSortDir === 'asc' ? -1 : 1;
+                if (va > vb) return swState.assetSortDir === 'asc' ? 1 : -1;
+                return 0;
+            }) : swState.assets;
             if (swState.groupBySystem) {
                 const groups = {};
-                for (const a of swState.assets) {
+                for (const a of sortedAssets) {
                     const g = a.system_name || '(Chưa phân loại)';
                     if (!groups[g]) groups[g] = [];
                     groups[g].push(a);
@@ -82433,7 +82472,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
                     }
                 }
             } else {
-                for (const a of swState.assets) {
+                for (const a of sortedAssets) {
                     rows += swAssetRow(a);
                 }
             }
@@ -82452,7 +82491,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
 <div style="overflow-x:auto;">
 <table class="sw-asset-table">
   <thead><tr>
-    <th>Phần mềm</th><th>Hãng</th><th>Phiên bản</th><th>Hệ thống</th><th>Môi trường</th><th>Rủi ro</th><th>Cảnh báo</th><th>Hành động</th>
+    ${swAssetSortTh('software_name','Phần mềm')}${swAssetSortTh('vendor','Hãng')}${swAssetSortTh('version','Phiên bản')}<th>Hệ thống</th>${swAssetSortTh('environment','Môi trường')}${swAssetSortTh('risk_score','Rủi ro')}${swAssetSortTh('new_alerts','Cảnh báo')}<th>Hành động</th>
   </tr></thead>
   <tbody>${rows}</tbody>
 </table>
@@ -82493,6 +82532,18 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
                     b.classList.toggle('active', b.dataset.swTab === 'alerts');
                 });
                 swLoadAndRender();
+            });
+        });
+        el.querySelectorAll('th[data-asset-col]').forEach(th => {
+            th.addEventListener('click', () => {
+                const col = th.dataset.assetCol;
+                if (swState.assetSortKey === col) {
+                    swState.assetSortDir = swState.assetSortDir === 'asc' ? 'desc' : 'asc';
+                } else {
+                    swState.assetSortKey = col;
+                    swState.assetSortDir = (col === 'risk_score' || col === 'new_alerts') ? 'desc' : 'asc';
+                }
+                swRenderTabContent();
             });
         });
     }
@@ -82699,6 +82750,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
   <td style="max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(al.title || '—')}${al.is_kev ? '<span class="sw-kev-tag">KEV</span>' : ''}</td>
   <td><span class="sw-sev-badge ${swSevClass(al.severity)}">${escapeHtml(swSevLabel(al.severity))}</span></td>
   <td>${al.epss ? escapeHtml((parseFloat(al.epss)*100).toFixed(1)) + '%' : '—'}</td>
+  <td>${al.poc_count > 0 ? `<span style="color:#f87171;font-weight:700;" title="${al.poc_count} PoC">${al.poc_count}</span>` : '—'}</td>
   <td>${escapeHtml(al.software_name || '—')}${al.asset_version ? `<br><span style="color:var(--text-muted);font-size:0.72rem;" title="Phiên bản hiện tại">v${escapeHtml(al.asset_version)}</span>` : ''}</td>
   <td>${escapeHtml(al.environment || '—')}</td>
   <td>${al.fixed_version ? `<span class="sw-fix-badge" title="Phiên bản đã vá">→ ${escapeHtml(al.fixed_version)}</span>` : '—'}</td>
@@ -82715,7 +82767,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
 <div style="overflow-x:auto;">
 <table class="sw-asset-table">
   <thead><tr>
-    ${swSortTh('cve_id','CVE')}${swSortTh('title','Tiêu đề')}${swSortTh('severity','Mức độ')}${swSortTh('epss','EPSS')}${swSortTh('software_name','Phần mềm')}${swSortTh('environment','Môi trường')}<th title="Phiên bản đã vá">Fix v.</th><th title="Deadline KEV">KEV Due</th><th>Nguồn</th>${swSortTh('published','Ngày')}<th>Hành động</th>
+    ${swSortTh('cve_id','CVE')}${swSortTh('title','Tiêu đề')}${swSortTh('severity','Mức độ')}${swSortTh('epss','EPSS')}${swSortTh('poc_count','PoC')}${swSortTh('software_name','Phần mềm')}${swSortTh('environment','Môi trường')}<th title="Phiên bản đã vá">Fix v.</th><th title="Deadline KEV">KEV Due</th><th>Nguồn</th>${swSortTh('published','Ngày')}<th>Hành động</th>
   </tr></thead>
   <tbody>${rows}</tbody>
 </table>
@@ -82867,6 +82919,8 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
     // ── Actions ───────────────────────────────────────────────────────────
 
     async function swLoadAndRender() {
+        swState.loading = true;
+        swRender();
         try {
             if (swState.tab === 'assets') await swFetchAssets();
             else if (swState.tab === 'libraries') await swFetchLibraries();
@@ -82875,6 +82929,8 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
         } catch (e) {
             console.error('sw load error', e);
             swShowToast('Tải dữ liệu thất bại. Vui lòng thử lại.', 'error');
+        } finally {
+            swState.loading = false;
         }
         swRender();
     }
@@ -82890,10 +82946,10 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
                 swShowToast(d.reason, 'warning');
                 return;
             }
-            try { localStorage.setItem('sw_last_scan', new Date().toISOString()); } catch (_) {}
             const msg = `Đã quét ${d.scanned || 0} phần mềm. Tìm thấy ${d.new_alerts || 0} cảnh báo mới.`;
             swShowToast(msg, d.new_alerts > 0 ? 'warning' : 'ok');
             await swLoadAndRender();
+            try { localStorage.setItem('sw_last_scan', new Date().toISOString()); } catch (_) {}
         } catch (e) {
             swShowToast('Lỗi quét CVE: ' + e.message, 'error');
         } finally {
@@ -83469,11 +83525,13 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
 
     function swShowToast(msg, type) {
         const colors = { ok: '#16a34a', warning: '#ea580c', error: '#dc2626' };
+        const existing = document.querySelectorAll('.sw-toast').length;
         const t = document.createElement('div');
-        t.style.cssText = `position:fixed;bottom:24px;right:24px;z-index:9999;background:${colors[type]||'#374151'};color:#fff;padding:10px 18px;border-radius:8px;font-size:0.85rem;max-width:360px;box-shadow:0 4px 12px rgba(0,0,0,0.3);`;
+        t.className = 'sw-toast';
+        t.style.cssText = `position:fixed;bottom:${24 + existing * 56}px;right:24px;z-index:9999;background:${colors[type]||'#374151'};color:#fff;padding:10px 18px;border-radius:8px;font-size:0.85rem;max-width:360px;box-shadow:0 4px 12px rgba(0,0,0,0.3);`;
         t.textContent = msg;
         document.body.appendChild(t);
-        setTimeout(() => t.remove(), 4000);
+        setTimeout(() => { t.remove(); }, 4000);
     }
 
     // ── Entry point ───────────────────────────────────────────────────────

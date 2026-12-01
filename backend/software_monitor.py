@@ -8,6 +8,7 @@ import os
 import re
 import socket
 import sqlite3
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -133,6 +134,30 @@ def init_db():
                 pass
     finally:
         conn.close()
+    _start_auto_scan_once()
+
+
+_auto_scan_started = False
+_auto_scan_lock = threading.Lock()
+
+
+def _auto_scan_loop():
+    """Background thread: tự quét lại tất cả assets mỗi 24 giờ."""
+    while True:
+        time.sleep(86400)  # 24 giờ
+        try:
+            scan_all()
+        except Exception:
+            pass
+
+
+def _start_auto_scan_once():
+    global _auto_scan_started
+    with _auto_scan_lock:
+        if not _auto_scan_started:
+            _auto_scan_started = True
+            t = threading.Thread(target=_auto_scan_loop, daemon=True)
+            t.start()
 
 
 # ── Settings & Webhook ────────────────────────────────────────────────────────
@@ -239,6 +264,47 @@ def notify_webhook(cve_id: str, software_name: str, environment: str, severity: 
                 logger.info("Webhook retry ok for %s: %s", cve_id, resp2.status)
         except Exception as exc2:
             logger.warning("Webhook retry failed: %s", exc2)
+
+
+def notify_kev_deadline_webhook(cve_id: str, software_name: str, environment: str,
+                                kev_due_date: str, days_left: int) -> None:
+    """Gửi webhook cảnh báo KEV deadline sắp đến (< 7 ngày)."""
+    url = get_setting("webhook_url", "")
+    enabled = get_setting("webhook_enabled", "1")
+    if not url or enabled != "1":
+        return
+    if not _validate_webhook_url(url):
+        return
+    urgency = "hôm nay" if days_left <= 0 else f"còn {days_left} ngày"
+    payload = {
+        "title": f"⚠ KEV Deadline: {cve_id}",
+        "message": (
+            f"CVE {cve_id} • {software_name} ({environment}) • KEV deadline {urgency} ({kev_due_date})"
+        ),
+        "cve": cve_id, "software": software_name, "environment": environment,
+        "kev_due_date": kev_due_date, "days_left": days_left,
+        "url": f"https://nvd.nist.gov/vuln/detail/{cve_id}",
+    }
+    headers = {"Content-Type": "application/json"}
+    if "ntfy.sh" in url:
+        headers["Title"] = f"KEV Deadline: {cve_id}"
+        headers["Priority"] = "urgent"
+    try:
+        import ssl
+        data = json.dumps(payload).encode()
+        req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+        ctx = None
+        try:
+            ctx = ssl.create_default_context()
+            cafile = "/root/.ccr/ca-bundle.crt"
+            if os.path.exists(cafile):
+                ctx.load_verify_locations(cafile)
+        except Exception:
+            ctx = None
+        with urllib.request.urlopen(req, timeout=5, context=ctx) as resp:
+            logger.info("KEV deadline webhook sent for %s: %s", cve_id, resp.status)
+    except Exception as exc:
+        logger.warning("KEV deadline webhook failed for %s: %s", cve_id, exc)
 
 
 # ── Assets ────────────────────────────────────────────────────────────────────
@@ -1012,6 +1078,27 @@ def scan_asset(asset_id: int) -> Dict:
                 (latest, _now(), asset_id)
             )
             conn.commit()
+
+        # FEAT-3: Thông báo webhook cho KEV deadline sắp đến (< 7 ngày)
+        try:
+            kev_deadline_rows = conn.execute(
+                """SELECT cve_id, kev_due_date,
+                   CAST(ROUND(julianday(kev_due_date) - julianday('now')) AS INTEGER) AS days_left
+                   FROM sw_alerts
+                   WHERE asset_id=? AND is_kev=1 AND status='new' AND kev_due_date!=''
+                   AND CAST(ROUND(julianday(kev_due_date) - julianday('now')) AS INTEGER) <= 7""",
+                (asset_id,)
+            ).fetchall()
+            for kr in kev_deadline_rows:
+                try:
+                    notify_kev_deadline_webhook(
+                        kr["cve_id"], sw_name, asset.get("environment", ""),
+                        kr["kev_due_date"], kr["days_left"]
+                    )
+                except Exception:
+                    pass
+        except Exception:
+            pass
     finally:
         conn.close()
 
@@ -1333,7 +1420,9 @@ def get_summary() -> Dict:
                 (SELECT COUNT(*) FROM sw_assets WHERE enabled=1) AS total_assets,
                 SUM(CASE WHEN status='new' THEN 1 ELSE 0 END) AS new_alerts,
                 SUM(CASE WHEN status='new' AND is_kev=1 THEN 1 ELSE 0 END) AS kev_alerts,
-                SUM(CASE WHEN status='new' AND severity IN ('CRITICAL','HIGH') THEN 1 ELSE 0 END) AS critical_alerts
+                SUM(CASE WHEN status='new' AND severity IN ('CRITICAL','HIGH') THEN 1 ELSE 0 END) AS critical_alerts,
+                SUM(CASE WHEN status='new' AND is_kev=1 AND kev_due_date!='' AND
+                    CAST((julianday(kev_due_date) - julianday('now')) AS INTEGER) <= 7 THEN 1 ELSE 0 END) AS kev_deadline_count
             FROM sw_alerts
         """).fetchone()
         return {
@@ -1341,6 +1430,7 @@ def get_summary() -> Dict:
             "new_alerts": row["new_alerts"] or 0,
             "kev_alerts": row["kev_alerts"] or 0,
             "critical_alerts": row["critical_alerts"] or 0,
+            "kev_deadline_count": row["kev_deadline_count"] or 0,
         }
     finally:
         conn.close()
