@@ -328,11 +328,65 @@
         ov.querySelector('#users-modal-close').addEventListener('click', () => ov.remove());
         ov.addEventListener('click', e => { if (e.target === ov) ov.remove(); });
 
+        async function editUser(userId, username, currentRole) {
+            const eOv = document.createElement('div');
+            eOv.className = 'auth-modal-overlay';
+            eOv.innerHTML = `
+<div class="auth-modal" style="max-width:380px;width:90vw;">
+  <div class="auth-modal-title">Sửa tài khoản: ${escHtml(username)}</div>
+  <div class="auth-form-group">
+    <label style="font-size:0.8rem;color:#94a3b8;">Vai trò</label>
+    <select class="auth-input" id="eu-role" style="cursor:pointer;">
+      <option value="viewer" ${currentRole==='viewer'?'selected':''}>Xem (viewer)</option>
+      <option value="analyst" ${currentRole==='analyst'?'selected':''}>Phân tích viên (analyst)</option>
+      <option value="admin" ${currentRole==='admin'?'selected':''}>Quản trị (admin)</option>
+    </select>
+  </div>
+  <div class="auth-form-group">
+    <label style="font-size:0.8rem;color:#94a3b8;">Đặt lại mật khẩu (để trống = không đổi)</label>
+    <input class="auth-input" id="eu-password" type="password" placeholder="Mật khẩu mới (≥ 8 ký tự)">
+  </div>
+  <div class="auth-error" id="eu-err"></div>
+  <div class="auth-modal-actions">
+    <button class="auth-btn-cancel" id="eu-cancel">Hủy</button>
+    <button class="auth-btn" id="eu-save" style="width:auto;margin:0;padding:9px 20px;">Lưu</button>
+  </div>
+</div>`;
+            document.body.appendChild(eOv);
+            eOv.querySelector('#eu-cancel').addEventListener('click', () => eOv.remove());
+            eOv.addEventListener('click', e => { if (e.target === eOv) eOv.remove(); });
+            const errDiv = eOv.querySelector('#eu-err');
+            eOv.querySelector('#eu-save').addEventListener('click', async () => {
+                const role = eOv.querySelector('#eu-role').value;
+                const newPw = eOv.querySelector('#eu-password').value;
+                errDiv.classList.remove('visible');
+                const saveBtn = eOv.querySelector('#eu-save');
+                saveBtn.disabled = true;
+                const payload = { role };
+                if (newPw) payload.new_password = newPw;
+                try {
+                    const r = await fetch('/api/admin/users/' + userId, {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + (getToken() || '') },
+                        body: JSON.stringify(payload)
+                    });
+                    const d = await r.json().catch(() => ({}));
+                    if (!r.ok) { errDiv.textContent = d.detail || 'Lỗi.'; errDiv.classList.add('visible'); saveBtn.disabled = false; return; }
+                    eOv.remove();
+                    await loadUsers();
+                } catch (e) {
+                    errDiv.textContent = 'Lỗi kết nối.'; errDiv.classList.add('visible'); saveBtn.disabled = false;
+                }
+            });
+        }
+
         async function loadUsers() {
             const wrap = ov.querySelector('#users-list-wrap');
             wrap.innerHTML = '<div style="color:#64748b;font-size:0.82rem;padding:8px 0;">Đang tải…</div>';
             try {
-                const resp = await fetch('/api/admin/users');
+                const resp = await fetch('/api/admin/users', {
+                    headers: { 'Authorization': 'Bearer ' + (getToken() || '') }
+                });
                 if (!resp.ok) { wrap.innerHTML = '<div style="color:#f87171;font-size:0.82rem;">Lỗi tải danh sách.</div>'; return; }
                 const data = await resp.json();
                 const me = window.authGetUser();
@@ -347,17 +401,23 @@
   </div>
   <div style="display:flex;align-items:center;gap:8px;">
     <span class="auth-role-badge auth-role-${u.role}">${escHtml(u.role)}</span>
-    ${u.id !== me?.id ? `<button class="auth-dropdown-item danger" data-uid="${u.id}" style="padding:3px 8px;border-radius:4px;font-size:0.76rem;" title="Xóa">🗑</button>` : '<span style="font-size:0.72rem;color:#64748b;">(bạn)</span>'}
+    ${u.id !== me?.id ? `<button class="auth-dropdown-item" data-edit-uid="${escHtml(u.id)}" data-edit-role="${escHtml(u.role)}" data-edit-name="${escHtml(u.username)}" style="padding:3px 8px;border-radius:4px;font-size:0.76rem;" title="Sửa">✏</button><button class="auth-dropdown-item danger" data-uid="${escHtml(u.id)}" style="padding:3px 8px;border-radius:4px;font-size:0.76rem;" title="Xóa">🗑</button>` : '<span style="font-size:0.72rem;color:#64748b;">(bạn)</span>'}
   </div>
 </div>`).join('');
                 wrap.querySelectorAll('button[data-uid]').forEach(btn => {
                     btn.addEventListener('click', async () => {
                         if (!confirm(`Xóa người dùng "${btn.closest('div').querySelector('.auth-user-avatar').nextElementSibling?.querySelector('div')?.textContent}"?`)) return;
                         btn.disabled = true;
-                        const resp2 = await fetch('/api/admin/users/' + btn.dataset.uid, { method: 'DELETE' });
+                        const resp2 = await fetch('/api/admin/users/' + btn.dataset.uid, {
+                            method: 'DELETE',
+                            headers: { 'Authorization': 'Bearer ' + (getToken() || '') }
+                        });
                         if (resp2.ok) await loadUsers();
                         else btn.disabled = false;
                     });
+                });
+                wrap.querySelectorAll('button[data-edit-uid]').forEach(btn => {
+                    btn.addEventListener('click', () => editUser(btn.dataset.editUid, btn.dataset.editName, btn.dataset.editRole));
                 });
             } catch (e) {
                 wrap.innerHTML = '<div style="color:#f87171;font-size:0.82rem;">Lỗi kết nối.</div>';
@@ -377,7 +437,8 @@
             btn.disabled = true;
             try {
                 const resp = await fetch('/api/admin/users', {
-                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + (getToken() || '') },
                     body: JSON.stringify({ username, password, role }),
                 });
                 const data = await resp.json();
