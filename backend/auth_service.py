@@ -206,8 +206,24 @@ def init_users_db(rotate_admin: bool = False) -> None:
         raise ValueError(f"METIS_ADMIN_PASSWORD quá ngắn (tối thiểu {MIN_ADMIN_PASSWORD_LEN} ký tự).")
 
     if not _is_server_mode():
+        border = "=" * 68
         if not admin_id:
             create_user(username=default_user, password=explicit_pw or secrets.token_urlsafe(16), role="admin")
+            if explicit_pw:
+                print(f"\n{border}")
+                print("  METIS: Tài khoản Admin đã tạo (từ METIS_ADMIN_PASSWORD)")
+                print(f"{border}")
+                print(f"  Tên đăng nhập: {default_user}")
+                print("  Mật khẩu: lấy từ METIS_ADMIN_PASSWORD")
+                print(f"{border}\n", flush=True)
+        elif explicit_pw:
+            set_user_password(admin_id, explicit_pw)
+            print(f"\n{border}")
+            print("  METIS: Mật khẩu Admin đã được cập nhật (từ METIS_ADMIN_PASSWORD)")
+            print(f"{border}")
+            print(f"  Tên đăng nhập: {admin_username}")
+            print("  Mật khẩu: lấy từ METIS_ADMIN_PASSWORD")
+            print(f"{border}\n", flush=True)
         return
 
     if admin_id and not rotate_admin:
