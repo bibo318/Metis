@@ -2419,7 +2419,7 @@ def vt_hunting_rulesets_list(limit: int = 40, cursor: Optional[str] = None, filt
     return vt_hunting_mod.list_rulesets(key, limit=limit, cursor=cursor, filter_str=filter)
 
 @app.post("/api/vt/hunting/rulesets")
-def vt_hunting_ruleset_create(req: VTLivehuntRulesetCreate, x_vt_key: Optional[str] = Header(None)):
+def vt_hunting_ruleset_create(req: VTLivehuntRulesetCreate, x_vt_key: Optional[str] = Header(None), _u: dict = Depends(require_role("analyst"))):
     key = x_vt_key or req.vt_key
     return vt_hunting_mod.create_ruleset(key, req.name, req.rules, enabled=req.enabled, notification_emails=req.notification_emails)
 
@@ -2429,12 +2429,12 @@ def vt_hunting_ruleset_get(ruleset_id: str, vt_key: str = "", x_vt_key: Optional
     return vt_hunting_mod.get_ruleset(key, ruleset_id)
 
 @app.patch("/api/vt/hunting/rulesets/{ruleset_id}")
-def vt_hunting_ruleset_update(ruleset_id: str, req: VTLivehuntRulesetUpdate, x_vt_key: Optional[str] = Header(None)):
+def vt_hunting_ruleset_update(ruleset_id: str, req: VTLivehuntRulesetUpdate, x_vt_key: Optional[str] = Header(None), _u: dict = Depends(require_role("analyst"))):
     key = x_vt_key or req.vt_key
     return vt_hunting_mod.update_ruleset(key, ruleset_id, name=req.name, rules=req.rules, enabled=req.enabled, notification_emails=req.notification_emails)
 
 @app.delete("/api/vt/hunting/rulesets/{ruleset_id}")
-def vt_hunting_ruleset_delete(ruleset_id: str, vt_key: str = "", x_vt_key: Optional[str] = Header(None)):
+def vt_hunting_ruleset_delete(ruleset_id: str, vt_key: str = "", x_vt_key: Optional[str] = Header(None), _u: dict = Depends(require_role("analyst"))):
     key = x_vt_key or vt_key
     return vt_hunting_mod.delete_ruleset(key, ruleset_id)
 
@@ -2444,12 +2444,12 @@ def vt_hunting_notifications_list(limit: int = 40, cursor: Optional[str] = None,
     return vt_hunting_mod.list_notifications(key, limit=limit, cursor=cursor, filter_str=filter)
 
 @app.delete("/api/vt/hunting/notifications/{notification_id}")
-def vt_hunting_notification_delete(notification_id: str, vt_key: str = "", x_vt_key: Optional[str] = Header(None)):
+def vt_hunting_notification_delete(notification_id: str, vt_key: str = "", x_vt_key: Optional[str] = Header(None), _u: dict = Depends(require_role("analyst"))):
     key = x_vt_key or vt_key
     return vt_hunting_mod.delete_notification(key, notification_id)
 
 @app.post("/api/vt/hunting/notifications/delete-batch")
-def vt_hunting_notifications_delete_batch(req: VTBatchDeleteRequest, x_vt_key: Optional[str] = Header(None)):
+def vt_hunting_notifications_delete_batch(req: VTBatchDeleteRequest, x_vt_key: Optional[str] = Header(None), _u: dict = Depends(require_role("analyst"))):
     key = x_vt_key or req.vt_key
     return vt_hunting_mod.delete_notifications_batch(key, req.ids)
 
@@ -2464,7 +2464,7 @@ def vt_retrohunt_jobs_list(limit: int = 20, vt_key: str = "", x_vt_key: Optional
     return vt_hunting_mod.list_retrohunt_jobs(key, limit=limit)
 
 @app.post("/api/vt/retrohunt/jobs")
-def vt_retrohunt_job_create(req: VTRetrohuntJobCreate, x_vt_key: Optional[str] = Header(None)):
+def vt_retrohunt_job_create(req: VTRetrohuntJobCreate, x_vt_key: Optional[str] = Header(None), _u: dict = Depends(require_role("analyst"))):
     key = x_vt_key or req.vt_key
     return vt_hunting_mod.create_retrohunt_job(key, req.rules, corpus=req.corpus, notification_emails=req.notification_emails)
 
@@ -2474,12 +2474,12 @@ def vt_retrohunt_job_get(job_id: str, vt_key: str = "", x_vt_key: Optional[str] 
     return vt_hunting_mod.get_retrohunt_job(key, job_id)
 
 @app.post("/api/vt/retrohunt/jobs/{job_id}/abort")
-def vt_retrohunt_job_abort(job_id: str, vt_key: str = "", x_vt_key: Optional[str] = Header(None)):
+def vt_retrohunt_job_abort(job_id: str, vt_key: str = "", x_vt_key: Optional[str] = Header(None), _u: dict = Depends(require_role("analyst"))):
     key = x_vt_key or vt_key
     return vt_hunting_mod.abort_retrohunt_job(key, job_id)
 
 @app.delete("/api/vt/retrohunt/jobs/{job_id}")
-def vt_retrohunt_job_delete(job_id: str, vt_key: str = "", x_vt_key: Optional[str] = Header(None)):
+def vt_retrohunt_job_delete(job_id: str, vt_key: str = "", x_vt_key: Optional[str] = Header(None), _u: dict = Depends(require_role("analyst"))):
     key = x_vt_key or vt_key
     return vt_hunting_mod.delete_retrohunt_job(key, job_id)
 
@@ -3356,14 +3356,14 @@ def ransomware_monitor_watchlist(req: RansomwareMonitorRequest):
     return ransomware_monitor_mod.watchlist_page(_monitor_payload(req))
 
 @app.post("/api/ransomware-monitor/watchlist/add")
-def ransomware_monitor_watchlist_add(req: RansomwareMonitorRequest):
+def ransomware_monitor_watchlist_add(req: RansomwareMonitorRequest, _u: dict = Depends(require_role("analyst"))):
     try:
         return {"entry": ransomware_monitor_mod.watchlist_add(req.watch_type or req.type, req.value, req.label, req.enabled)}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
 @app.post("/api/ransomware-monitor/watchlist/delete")
-def ransomware_monitor_watchlist_delete(req: RansomwareMonitorRequest):
+def ransomware_monitor_watchlist_delete(req: RansomwareMonitorRequest, _u: dict = Depends(require_role("analyst"))):
     return ransomware_monitor_mod.watchlist_delete(req.id)
 
 @app.post("/api/rwlive/group-victims")
@@ -3838,7 +3838,7 @@ def yara_rule(repo: str = "", name: str = "", namespace: str = ""):
 
 
 @app.post("/api/yara/scan")
-async def yara_scan(file: UploadFile = File(...), repos: str = Form("")):
+async def yara_scan(file: UploadFile = File(...), repos: str = Form(""), _u: dict = Depends(require_role("analyst"))):
     # Local-only: the upload is scanned in memory and never written to disk.
     data = bytearray()
     while True:
@@ -3866,7 +3866,7 @@ async def yara_scan(file: UploadFile = File(...), repos: str = Form("")):
 
 
 @app.post("/api/yara/validate")
-def yara_validate(req: YaraValidateRequest):
+def yara_validate(req: YaraValidateRequest, _u: dict = Depends(require_role("analyst"))):
     # Temporary isolated compilation; never touches repositories or cache.
     return yara_workbench_validate(req.source or "")
 
@@ -3877,7 +3877,7 @@ def yara_workbench_repos():
 
 
 @app.post("/api/yara/workbench/save")
-def yara_workbench_save_route(req: YaraSaveRequest):
+def yara_workbench_save_route(req: YaraSaveRequest, _u: dict = Depends(require_role("analyst"))):
     out = yara_workbench_save((req.repo or "").strip(), (req.filename or "").strip(),
                               req.source or "", bool(req.overwrite))
     if "error" in out:
@@ -3892,7 +3892,7 @@ def yara_corpus_dirs():
 
 
 @app.post("/api/yara/corpus/test")
-def yara_corpus_test_route(req: YaraCorpusRequest):
+def yara_corpus_test_route(req: YaraCorpusRequest, _u: dict = Depends(require_role("analyst"))):
     try:
         max_files = max(0, int(req.max_files or 0))
     except (TypeError, ValueError):
@@ -3910,7 +3910,7 @@ def yara_corpus_test_route(req: YaraCorpusRequest):
 
 
 @app.post("/api/yara/workbench/test-path")
-def yara_workbench_test_path(req: YaraTestPathRequest):
+def yara_workbench_test_path(req: YaraTestPathRequest, _u: dict = Depends(require_role("analyst"))):
     # Test the Workbench rule against a server-local file or folder.
     # Plain JSON (no multipart): files are read straight from the given path
     # and scanned in memory, never written anywhere or submitted externally.
@@ -3979,7 +3979,7 @@ def yara_browse_path(path: str = "", _user: dict = Depends(require_role("viewer"
 
 
 @app.post("/api/yara/workbench/test-upload")
-async def yara_workbench_test_upload(source: str = Form(""), files: List[UploadFile] = File(default=[])):
+async def yara_workbench_test_upload(source: str = Form(""), files: List[UploadFile] = File(default=[]), _u: dict = Depends(require_role("analyst"))):
     # Test the Workbench rule against analyst-uploaded samples. Everything
     # stays in memory; nothing is written to disk or submitted anywhere.
     uploads = []
@@ -4215,7 +4215,7 @@ def cti_categories_list():
 
 
 @app.post("/api/cti/categories")
-def cti_category_add(req: CtiCategoryAddRequest):
+def cti_category_add(req: CtiCategoryAddRequest, _u: dict = Depends(require_role("analyst"))):
     name = (req.name or "").strip()
     if not name:
         raise HTTPException(status_code=400, detail="Category name is required")
@@ -4224,7 +4224,7 @@ def cti_category_add(req: CtiCategoryAddRequest):
 
 
 @app.post("/api/cti/categories/rename")
-def cti_category_rename(req: CtiCategoryRenameRequest):
+def cti_category_rename(req: CtiCategoryRenameRequest, _u: dict = Depends(require_role("analyst"))):
     old_name = (req.old_name or "").strip()
     new_name = (req.new_name or "").strip()
     if not old_name or not new_name:
@@ -4234,7 +4234,7 @@ def cti_category_rename(req: CtiCategoryRenameRequest):
 
 
 @app.post("/api/cti/categories/delete")
-def cti_category_delete_post(req: CtiCategoryDeleteRequest):
+def cti_category_delete_post(req: CtiCategoryDeleteRequest, _u: dict = Depends(require_role("admin"))):
     cat = (req.name or "").strip()
     if not cat:
         raise HTTPException(status_code=400, detail="Category name is required")
@@ -4243,7 +4243,7 @@ def cti_category_delete_post(req: CtiCategoryDeleteRequest):
 
 
 @app.delete("/api/cti/categories/{category_name:path}")
-def cti_category_delete(category_name: str):
+def cti_category_delete(category_name: str, _u: dict = Depends(require_role("admin"))):
     cat = (category_name or "").strip()
     if not cat:
         raise HTTPException(status_code=400, detail="Category name is required")
@@ -4252,7 +4252,7 @@ def cti_category_delete(category_name: str):
 
 
 @app.post("/api/cti/sources")
-def cti_source_add(req: CtiSourceAddRequest):
+def cti_source_add(req: CtiSourceAddRequest, _u: dict = Depends(require_role("analyst"))):
     """Manually add a feed URL (operator-pinned, discovery="manual")."""
     url = cti_db_mod._validate_feed_url(req.feed_url)
     if not url:
@@ -4275,7 +4275,7 @@ def cti_source_add(req: CtiSourceAddRequest):
 
 
 @app.delete("/api/cti/sources/{source_id}")
-def cti_source_delete(source_id: str):
+def cti_source_delete(source_id: str, _u: dict = Depends(require_role("admin"))):
     sid = (source_id or "").strip()
     if not sid:
         raise HTTPException(status_code=400, detail="source id is required")
@@ -4285,7 +4285,7 @@ def cti_source_delete(source_id: str):
 
 
 @app.post("/api/cti/sources/{source_id}/edit")
-def cti_source_edit(source_id: str, req: CtiSourceEditRequest):
+def cti_source_edit(source_id: str, req: CtiSourceEditRequest, _u: dict = Depends(require_role("analyst"))):
     sid = (source_id or "").strip()
     if not sid:
         raise HTTPException(status_code=400, detail="source id is required")
@@ -4295,7 +4295,7 @@ def cti_source_edit(source_id: str, req: CtiSourceEditRequest):
 
 
 @app.post("/api/cti/sources/{source_id}/feed")
-def cti_source_set_feed(source_id: str, req: CtiSourceFeedRequest):
+def cti_source_set_feed(source_id: str, req: CtiSourceFeedRequest, _u: dict = Depends(require_role("analyst"))):
     """Replace a source's feed URL in place (articles stay linked)."""
     sid = (source_id or "").strip()
     if not sid:
@@ -4309,7 +4309,7 @@ def cti_source_set_feed(source_id: str, req: CtiSourceFeedRequest):
 
 
 @app.post("/api/cti/sources/{source_id}/toggle")
-def cti_source_toggle(source_id: str, req: CtiSourceToggleRequest):
+def cti_source_toggle(source_id: str, req: CtiSourceToggleRequest, _u: dict = Depends(require_role("analyst"))):
     sid = (source_id or "").strip()
     if not sid:
         raise HTTPException(status_code=400, detail="source id is required")
@@ -4322,7 +4322,7 @@ _cti_sync_running = False
 
 
 @app.post("/api/cti/sync")
-def cti_sync_now():
+def cti_sync_now(_u: dict = Depends(require_role("analyst"))):
     """Trigger an article sync in the background (registry first). Local DB
     only; never submits anything anywhere."""
     # global _cti_sync_running
@@ -4390,7 +4390,7 @@ def tg_auth_status():
 
 
 @app.post("/api/tg/auth/send_code")
-def tg_auth_send_code(req: TgAuthCodeRequest):
+def tg_auth_send_code(req: TgAuthCodeRequest, _u: dict = Depends(require_role("admin"))):
     out = tg_mod.auth_send_code(req.api_id, req.api_hash, req.phone)
     if out.get("error"):
         raise HTTPException(status_code=400, detail=out["error"])
@@ -4398,7 +4398,7 @@ def tg_auth_send_code(req: TgAuthCodeRequest):
 
 
 @app.post("/api/tg/auth/login")
-def tg_auth_login(req: TgAuthLoginRequest):
+def tg_auth_login(req: TgAuthLoginRequest, _u: dict = Depends(require_role("admin"))):
     out = tg_mod.auth_login(req.attempt_id, req.code, req.password)
     if out.get("error"):
         raise HTTPException(status_code=400, detail=out["error"])
@@ -4414,7 +4414,7 @@ def tg_auth_verify():
 
 
 @app.post("/api/tg/auth/logout")
-def tg_auth_logout():
+def tg_auth_logout(_u: dict = Depends(require_role("admin"))):
     return tg_mod.auth_logout()
 
 
@@ -4432,7 +4432,7 @@ def tg_bot_list():
 
 
 @app.post("/api/tg/bots")
-def tg_bot_add(req: TgBotAddRequest):
+def tg_bot_add(req: TgBotAddRequest, _u: dict = Depends(require_role("analyst"))):
     # Passive registration: shape-checked only, Telegram is NOT contacted.
     out = tg_mod.add_bot(req.token or "",
                          (req.chat_id or "").strip(),
@@ -4495,7 +4495,7 @@ def tg_bot_diagnose(bot_id: str):
 
 
 @app.post("/api/tg/bots/{bot_id}/start")
-def tg_bot_start(bot_id: str):
+def tg_bot_start(bot_id: str, _u: dict = Depends(require_role("analyst"))):
     # ACTIVE (explicit): begin Full/Live collection for one bot.
     out = tg_mod.start_bot((bot_id or "").strip())
     if "error" in out:
@@ -4504,17 +4504,17 @@ def tg_bot_start(bot_id: str):
 
 
 @app.post("/api/tg/bots/{bot_id}/stop")
-def tg_bot_stop(bot_id: str):
+def tg_bot_stop(bot_id: str, _u: dict = Depends(require_role("analyst"))):
     return tg_mod.stop_bot((bot_id or "").strip(), paused=False)
 
 
 @app.post("/api/tg/bots/{bot_id}/pause")
-def tg_bot_pause(bot_id: str):
+def tg_bot_pause(bot_id: str, _u: dict = Depends(require_role("analyst"))):
     return tg_mod.stop_bot((bot_id or "").strip(), paused=True)
 
 
 @app.delete("/api/tg/bots/{bot_id}")
-def tg_bot_delete(bot_id: str):
+def tg_bot_delete(bot_id: str, _u: dict = Depends(require_role("admin"))):
     return tg_mod.delete_bot((bot_id or "").strip())
 
 
@@ -4538,7 +4538,7 @@ def tg_messages(bot_id: str = "", text: str = "", msg_type: str = "",
 
 
 @app.post("/api/tg/discover")
-def tg_discover(req: TgDiscoverRequest):
+def tg_discover(req: TgDiscoverRequest, _u: dict = Depends(require_role("analyst"))):
     # PASSIVE: existing MANTIS provider clients + local CTI only.
     out = {"threatfox": {}, "urlscan": {}, "malwarebazaar": {},
            "cti_articles": {}, "stored": {}}
@@ -4569,7 +4569,7 @@ class TgSearchRequest(BaseModel):
 
 
 @app.post("/api/tg/discover/search")
-def tg_discover_search(req: TgSearchRequest):
+def tg_discover_search(req: TgSearchRequest, _u: dict = Depends(require_role("analyst"))):
     # PASSIVE per-source search (existing MANTIS clients). Results are
     # normalized AND stored locally like the full discovery run.
     source = (req.source or "").strip().lower()
@@ -4616,7 +4616,7 @@ def tg_artifacts(kind: str = "", source: str = "", limit: int = 100,
 
 
 @app.post("/api/tg/artifacts/{artifact_id}/validate")
-def tg_artifact_validate(artifact_id: int):
+def tg_artifact_validate(artifact_id: int, _u: dict = Depends(require_role("analyst"))):
     # ACTIVE, manual analyst action only.
     try:
         aid = int(artifact_id)
@@ -4633,7 +4633,7 @@ class TgDirectValidateRequest(BaseModel):
 
 
 @app.post("/api/tg/artifacts/validate-direct")
-def tg_artifact_validate_direct(req: TgDirectValidateRequest):
+def tg_artifact_validate_direct(req: TgDirectValidateRequest, _u: dict = Depends(require_role("analyst"))):
     # ACTIVE, manual analyst action: validate a pasted value without storing.
     out = tg_mod.bot_validate((req.value or "").strip())
     if not out.get("ok"):
@@ -4676,14 +4676,14 @@ def tg_monitor_channels_list():
     return tg_channel_monitor.list_monitored_channels()
 
 @app.post("/api/tg/monitor/channels")
-def tg_monitor_channel_add(req: TgAddChannelReq):
+def tg_monitor_channel_add(req: TgAddChannelReq, _u: dict = Depends(require_role("analyst"))):
     out = tg_channel_monitor.add_monitored_channel(req.username, req.category, req.auto_download)
     if "error" in out:
         raise HTTPException(status_code=400, detail=out["error"])
     return out
 
 @app.delete("/api/tg/monitor/channels/{channel_id}")
-def tg_monitor_channel_delete(channel_id: str):
+def tg_monitor_channel_delete(channel_id: str, _u: dict = Depends(require_role("analyst"))):
     out = tg_channel_monitor.delete_monitored_channel(channel_id)
     if "error" in out:
         raise HTTPException(status_code=404, detail=out["error"])
@@ -4702,14 +4702,14 @@ def tg_monitor_targets_list():
     return tg_channel_monitor.list_target_assets()
 
 @app.post("/api/tg/monitor/targets")
-def tg_monitor_target_add(req: TgAddTargetReq):
+def tg_monitor_target_add(req: TgAddTargetReq, _u: dict = Depends(require_role("analyst"))):
     out = tg_channel_monitor.add_target_asset(req.value, req.target_type, req.description)
     if "error" in out:
         raise HTTPException(status_code=400, detail=out["error"])
     return out
 
 @app.delete("/api/tg/monitor/targets/{target_id}")
-def tg_monitor_target_delete(target_id: int):
+def tg_monitor_target_delete(target_id: int, _u: dict = Depends(require_role("analyst"))):
     out = tg_channel_monitor.delete_target_asset(target_id)
     if "error" in out:
         raise HTTPException(status_code=404, detail=out["error"])
@@ -4847,7 +4847,7 @@ def similarity_entity(entity_id: int):
 
 
 @app.put("/api/similarity/entities/{entity_id}")
-def similarity_update_entity(entity_id: int, req: dict):
+def similarity_update_entity(entity_id: int, req: dict, _u: dict = Depends(require_role("analyst"))):
     try:
         out = similarity_mod.update_entity(
             int(entity_id),
@@ -4915,7 +4915,7 @@ def similarity_entity_api_patterns(entity_id: int):
 
 
 @app.post("/api/similarity/entities/{entity_id}/code/rebuild")
-def similarity_entity_code_rebuild(entity_id: int):
+def similarity_entity_code_rebuild(entity_id: int, _u: dict = Depends(require_role("analyst"))):
     try:
         out = similarity_mod.rebuild_entity_code(int(entity_id))
     except Exception as e:
@@ -4927,7 +4927,7 @@ def similarity_entity_code_rebuild(entity_id: int):
 
 
 @app.delete("/api/similarity/entities/{entity_id}")
-def similarity_delete_entity(entity_id: int):
+def similarity_delete_entity(entity_id: int, _u: dict = Depends(require_role("admin"))):
     try:
         ok = similarity_mod.delete_entity(int(entity_id))
     except Exception as e:
@@ -4944,6 +4944,7 @@ async def similarity_add_entity_samples(
     entity_id: int,
     progress_id: str = Form(""),
     files: List[UploadFile] = File(default=[]),
+    _u: dict = Depends(require_role("analyst")),
 ):
     if not files:
         raise HTTPException(status_code=400, detail="At least one sample file is required")
@@ -4994,6 +4995,7 @@ async def similarity_create_entity(
     description: str = Form(""),
     progress_id: str = Form(""),
     files: List[UploadFile] = File(default=[]),
+    _u: dict = Depends(require_role("analyst")),
 ):
     if not files:
         raise HTTPException(status_code=400, detail="At least one sample file is required")
@@ -5021,7 +5023,7 @@ async def similarity_create_entity(
 
 
 @app.post("/api/similarity/compare")
-async def similarity_compare(progress_id: str = Form(""), files: List[UploadFile] = File(default=[])):
+async def similarity_compare(progress_id: str = Form(""), files: List[UploadFile] = File(default=[]), _u: dict = Depends(require_role("analyst"))):
     if not files:
         raise HTTPException(status_code=400, detail="A sample file is required")
     progress_id = _similarity_progress_id(progress_id)
@@ -5063,7 +5065,7 @@ def similarity_settings_get():
 
 
 @app.post("/api/similarity/settings")
-def similarity_settings_save(req: dict):
+def similarity_settings_save(req: dict, _u: dict = Depends(require_role("admin"))):
     try:
         out = similarity_mod.save_settings(req or {})
         _similarity_clear_cache()
