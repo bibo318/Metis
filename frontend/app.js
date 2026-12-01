@@ -82107,7 +82107,14 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
         alertPage: 1,
         alertTotal: 0,
         alertPerPage: 100,
+        assetsCachedAt: 0,
+        alertsCachedAt: 0,
+        libCachedAt: 0,
+        summaryCachedAt: 0,
     };
+
+    const SW_TTL = { summary: 2 * 60 * 1000, data: 5 * 60 * 1000 };
+    function swCacheValid(ts, ttl) { return ts > 0 && (Date.now() - ts) < ttl; }
 
     // ── Helpers ──────────────────────────────────────────────────────────
 
@@ -82145,6 +82152,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
             const r = await fetch(`${SW_API}/summary`);
             if (!r.ok) return;
             swState.summary = await r.json();
+            swState.summaryCachedAt = Date.now();
             swUpdateBadge();
         } catch (_) {}
     }
@@ -82157,6 +82165,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
         if (!r.ok) throw new Error('Lỗi tải danh sách');
         const d = await r.json();
         swState.assets = d.assets || [];
+        swState.assetsCachedAt = Date.now();
     }
 
     async function swFetchAlerts() {
@@ -82173,6 +82182,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
         const d = await r.json();
         swState.alerts = d.alerts || [];
         swState.alertTotal = d.total || 0;
+        swState.alertsCachedAt = Date.now();
     }
 
     async function swFetchLibraries() {
@@ -82183,6 +82193,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
         if (!r.ok) throw new Error('Lỗi tải thư viện');
         const d = await r.json();
         swState.libraries = d.libraries || [];
+        swState.libCachedAt = Date.now();
     }
 
     // ── Badge in sidebar ──────────────────────────────────────────────────
@@ -83649,6 +83660,19 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
     async function swWatchOpen() {
         const pane = document.getElementById('software-watch-pane');
         if (!pane) return;
+
+        // Cache guard: nếu data và summary còn hạn, chỉ re-render, không fetch
+        const tabTs = swState.tab === 'assets' ? swState.assetsCachedAt
+            : swState.tab === 'libraries' ? swState.libCachedAt
+            : swState.alertsCachedAt;
+        const hasData = swState.tab === 'assets' ? swState.assets.length > 0
+            : swState.tab === 'libraries' ? swState.libraries.length > 0
+            : swState.alerts.length > 0;
+        if (hasData && swCacheValid(tabTs, SW_TTL.data) && swCacheValid(swState.summaryCachedAt, SW_TTL.summary)) {
+            swRender();
+            return;
+        }
+
         pane.innerHTML = '<div style="padding:40px;text-align:center;color:var(--text-secondary);"><i class="fa-solid fa-spinner fa-spin"></i> Đang tải...</div>';
         try {
             await Promise.all([swFetchSummary(), swFetchAssets()]);
