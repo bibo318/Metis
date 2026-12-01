@@ -696,7 +696,8 @@ class _SwAckReq(BaseModel):
 @app.get("/api/software-watch/assets")
 def sw_get_assets(search: str = "", environment: str = "", user: dict = Depends(require_role("viewer"))):
     try:
-        return {"assets": sw_mod.get_assets(search=search, environment=environment)}
+        data = {"assets": sw_mod.get_assets(search=search, environment=environment)}
+        return JSONResponse(content=data, headers={"Cache-Control": "private, max-age=30"})
     except Exception as exc:
         raise HTTPException(500, "Lỗi xử lý yêu cầu, vui lòng thử lại.")
 
@@ -777,11 +778,12 @@ def sw_get_alerts(asset_id: Optional[int] = None, status: str = "",
                   page: int = 1, per_page: int = 100, user: dict = Depends(require_role("viewer"))):
     try:
         kev_filter = (bool(is_kev) if is_kev is not None else None)
-        return sw_mod.get_alerts(
+        data = sw_mod.get_alerts(
             asset_id=asset_id, status=status, severity=severity,
             cve_id=cve_id, is_kev=kev_filter, search=search,
             page=page, per_page=per_page
         )
+        return JSONResponse(content=data, headers={"Cache-Control": "private, max-age=30"})
     except Exception as exc:
         raise HTTPException(500, "Lỗi xử lý yêu cầu, vui lòng thử lại.")
 
@@ -947,7 +949,8 @@ def sw_export_libraries(user: dict = Depends(require_role("viewer"))):
 @app.get("/api/software-watch/summary")
 def sw_summary(user: dict = Depends(require_role("viewer"))):
     try:
-        return sw_mod.get_summary()
+        data = sw_mod.get_summary()
+        return JSONResponse(content=data, headers={"Cache-Control": "private, max-age=60"})
     except Exception as exc:
         raise HTTPException(500, "Lỗi xử lý yêu cầu, vui lòng thử lại.")
 

@@ -71,6 +71,10 @@ CREATE TABLE IF NOT EXISTS sw_libraries (
 );
 CREATE INDEX IF NOT EXISTS idx_sw_libs_system ON sw_libraries(system_name);
 CREATE INDEX IF NOT EXISTS idx_sw_libs_status ON sw_libraries(status);
+CREATE INDEX IF NOT EXISTS idx_sw_assets_name   ON sw_assets(software_name);
+CREATE INDEX IF NOT EXISTS idx_sw_assets_system ON sw_assets(system_name);
+CREATE INDEX IF NOT EXISTS idx_sw_assets_vendor ON sw_assets(vendor);
+CREATE INDEX IF NOT EXISTS idx_sw_assets_env    ON sw_assets(environment);
 CREATE TABLE IF NOT EXISTS sw_settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL DEFAULT ''
@@ -139,6 +143,13 @@ def init_db():
 
 _auto_scan_started = False
 _auto_scan_lock = threading.Lock()
+
+_summary_cache: Dict = {"data": None, "ts": 0.0}
+_SUMMARY_TTL = 60  # giây
+
+
+def invalidate_summary_cache() -> None:
+    _summary_cache["ts"] = 0.0
 
 
 def _auto_scan_loop():
@@ -383,6 +394,7 @@ def delete_asset(asset_id: int) -> Dict:
         conn.execute("DELETE FROM sw_alerts WHERE asset_id=?", (asset_id,))
         cur = conn.execute("DELETE FROM sw_assets WHERE id=?", (asset_id,))
         conn.commit()
+        invalidate_summary_cache()
         return {"ok": cur.rowcount > 0}
     finally:
         conn.close()
@@ -707,6 +719,7 @@ def ack_all_alerts(asset_id: Optional[int] = None) -> Dict:
         else:
             cur = conn.execute("UPDATE sw_alerts SET status='acknowledged' WHERE status='new'")
         conn.commit()
+        invalidate_summary_cache()
         return {"ok": True, "updated": cur.rowcount}
     finally:
         conn.close()
@@ -718,6 +731,7 @@ def delete_alert(alert_id: int) -> Dict:
     try:
         cur = conn.execute("DELETE FROM sw_alerts WHERE id=?", (alert_id,))
         conn.commit()
+        invalidate_summary_cache()
         return {"ok": cur.rowcount > 0}
     finally:
         conn.close()
@@ -1123,6 +1137,7 @@ def scan_all() -> Dict:
         except Exception as exc:
             errors.append({"asset_id": a["id"], "error": str(exc)})
 
+    invalidate_summary_cache()
     return {
         "ok": True,
         "scanned": len(assets),
@@ -1213,7 +1228,7 @@ def export_alerts_csv(asset_id: Optional[int] = None, status: str = "",
 # ── Libraries ─────────────────────────────────────────────────────────────────
 
 def get_libraries(search: str = "", system_name: str = "",
-                  status: str = "") -> List[Dict]:
+                  status: str = "", page: int = 1, per_page: int = 200) -> List[Dict]:
     init_db()
     conn = _connect()
     try:
@@ -1230,8 +1245,9 @@ def get_libraries(search: str = "", system_name: str = "",
             clauses.append("status=?")
             params.append(status.upper())
         where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+        params += [per_page, (page - 1) * per_page]
         rows = conn.execute(
-            f"SELECT * FROM sw_libraries {where} ORDER BY system_name, library_name",
+            f"SELECT * FROM sw_libraries {where} ORDER BY system_name, library_name LIMIT ? OFFSET ?",
             params
         ).fetchall()
         return [dict(r) for r in rows]
@@ -1411,7 +1427,10 @@ def export_libraries_csv() -> str:
 
 
 def get_summary() -> Dict:
-    """Thống kê tổng quan (1 aggregation query thay vì 4 COUNT queries)."""
+    """Thống kê tổng quan với in-process cache 60 giây."""
+    now = time.time()
+    if _summary_cache["data"] and now - _summary_cache["ts"] < _SUMMARY_TTL:
+        return _summary_cache["data"]
     init_db()
     conn = _connect()
     try:
@@ -1425,12 +1444,15 @@ def get_summary() -> Dict:
                     CAST((julianday(kev_due_date) - julianday('now')) AS INTEGER) <= 7 THEN 1 ELSE 0 END) AS kev_deadline_count
             FROM sw_alerts
         """).fetchone()
-        return {
+        result = {
             "total_assets": row["total_assets"] or 0,
             "new_alerts": row["new_alerts"] or 0,
             "kev_alerts": row["kev_alerts"] or 0,
             "critical_alerts": row["critical_alerts"] or 0,
             "kev_deadline_count": row["kev_deadline_count"] or 0,
         }
+        _summary_cache["data"] = result
+        _summary_cache["ts"] = time.time()
+        return result
     finally:
         conn.close()
