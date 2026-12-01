@@ -67718,7 +67718,7 @@ if (data.misp) {
 
 
 
-            document.getElementById('cti-modal-content').innerHTML = typeof DOMPurify !== 'undefined' ? DOMPurify.sanitize(d.content_html || '') : (d.content_html || '');
+            document.getElementById('cti-modal-content').innerHTML = typeof DOMPurify !== 'undefined' ? DOMPurify.sanitize(d.content_html || '') : escapeHtml(d.content_html || '');
 
 
 

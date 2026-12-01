@@ -1764,7 +1764,7 @@ def _encrypted_sample_zip(raw_hashes: List[str], password: str, open_sample,
 
 
 @app.post("/api/vt/download/zip")
-def download_vt_samples_zip(req: VTSampleZipRequest):
+def download_vt_samples_zip(req: VTSampleZipRequest, _u: dict = Depends(require_role("analyst"))):
     api_key = _require_vt_download_key(req.vt_key)
     return _encrypted_sample_zip(
         req.hashes,
