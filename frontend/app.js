@@ -82220,9 +82220,9 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
       <p class="sw-header-desc">Nhập danh sách phần mềm, tự động quét CVE/KEV và cảnh báo khi có lỗ hổng mới.</p>
     </div>
     <div class="sw-header-actions">
-      <button id="sw-btn-scan-all" class="sw-btn sw-btn-scan" title="Quét toàn bộ CVE">
+      ${swCanRole('analyst') ? `<button id="sw-btn-scan-all" class="sw-btn sw-btn-scan" title="Quét toàn bộ CVE">
         <i class="fa-solid fa-magnifying-glass-chart"></i> Quét CVE
-      </button>
+      </button>` : ''}
       ${swCanRole('analyst') ? `<button id="sw-btn-import" class="sw-btn">
         <i class="fa-solid fa-file-import"></i> Nhập CSV
       </button>` : ''}
@@ -82326,6 +82326,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
         el.innerHTML = '<div style="padding:16px;color:var(--text-muted)">Đang tải cài đặt...</div>';
         try {
             const res = await fetch('/api/software-watch/settings');
+            if (!res.ok) throw new Error(res.status);
             const cfg = await res.json();
             el.innerHTML = `<div style="max-width:520px;padding:20px 0;">
                 <div style="font-size:1rem;font-weight:700;color:var(--accent);margin-bottom:16px;"><i class="fa-solid fa-bell"></i> Thông báo Webhook</div>
@@ -82488,10 +82489,10 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
             tr.addEventListener('click', () => {
                 swState.selectedAsset = parseInt(tr.dataset.swAssetId);
                 swState.tab = 'alerts';
-                swRenderTabContent();
                 document.querySelectorAll('.sw-tab-btn').forEach(b => {
                     b.classList.toggle('active', b.dataset.swTab === 'alerts');
                 });
+                swLoadAndRender();
             });
         });
     }
@@ -82619,7 +82620,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
   <button id="sw-export-alerts" class="sw-btn" title="Xuất báo cáo CVE ra CSV">
     <i class="fa-solid fa-file-csv"></i> Xuất báo cáo CVE
   </button>
-  ${swState.alerts.some(a => a.status === 'new') ? `<button id="sw-ack-all" class="sw-btn sw-btn-primary"><i class="fa-solid fa-check-double"></i> Đánh dấu đã xem</button>` : ''}
+  ${swState.alerts.some(a => a.status === 'new') && swCanRole('analyst') ? `<button id="sw-ack-all" class="sw-btn sw-btn-primary"><i class="fa-solid fa-check-double"></i> Đánh dấu đã xem</button>` : ''}
 </div>`;
 
         const sevOrder = { 'CRITICAL': 4, 'HIGH': 3, 'MEDIUM': 2, 'LOW': 1, '': 0 };
@@ -82883,6 +82884,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
         if (btn) btn.disabled = true;
         try {
             const r = await fetch(`${SW_API}/scan`, { method: 'POST' });
+            if (!r.ok) throw new Error('HTTP ' + r.status);
             const d = await r.json();
             if (d.ok === false && d.reason) {
                 swShowToast(d.reason, 'warning');
@@ -82904,6 +82906,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
         if (btn) btn.disabled = true;
         try {
             const r = await fetch(`${SW_API}/scan?asset_id=${assetId}`, { method: 'POST' });
+            if (!r.ok) throw new Error('HTTP ' + r.status);
             const d = await r.json();
             if (d.ok === false && d.reason) {
                 swShowToast(d.reason, 'warning');
@@ -82955,16 +82958,24 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
     }
 
     async function swAckAll() {
+        // Lưu snapshot để rollback khi lỗi
+        const snapshot = swState.alerts.map(a => ({...a}));
         // Optimistic update: cập nhật UI ngay
         swState.alerts.forEach(a => { if (a.status === 'new') a.status = 'acknowledged'; });
         swRenderTabContent();
         // Gọi API background
         try {
-            await fetch(`${SW_API}/alerts/ack`, {
+            const r = await fetch(`${SW_API}/alerts/ack`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ asset_id: swState.selectedAsset || null }),
             });
+            if (!r.ok) {
+                swState.alerts = snapshot;
+                swRenderTabContent();
+                swShowToast('Lỗi, thử lại.', 'error');
+                return;
+            }
             await swFetchSummary();
             swRenderTabContent();
         } catch (e) {
@@ -83049,6 +83060,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
     async function swDoExport() {
         try {
             const r = await fetch(`${SW_API}/export`);
+            if (!r.ok) { swShowToast('Lỗi xuất CSV.', 'error'); return; }
             const blob = await r.blob();
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
@@ -83226,6 +83238,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
             form.append('file', fileEl.files[0]);
             try {
                 const r = await fetch(`${SW_API}/libraries/import`, { method: 'POST', body: form });
+                if (!r.ok) { const d = await r.json().catch(()=>({})); swShowToast('Lỗi: ' + (d.detail || r.status), 'error'); return; }
                 const d = await r.json();
                 if (!d.ok) { swShowToast('Lỗi: ' + (d.reason || '?'), 'error'); return; }
                 swShowToast(`Đã nhập ${d.added} thư viện (bỏ qua ${d.skipped}).`, 'ok');
@@ -83294,7 +83307,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
                     });
                 }
                 const d = await r.json();
-                if (!d.ok && d.ok !== undefined) { swShowToast('Lỗi: ' + (d.reason || '?'), 'error'); return; }
+                if (!r.ok || d.ok === false) { swShowToast('Lỗi: ' + (d.detail || d.reason || '?'), 'error'); return; }
                 swShowToast(editId ? 'Đã cập nhật thư viện.' : 'Đã thêm thư viện.', 'ok');
                 overlay.remove();
                 await swFetchLibraries();
@@ -83373,6 +83386,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
             form.append('file', fileEl.files[0]);
             try {
                 const r = await fetch(`${SW_API}/import?replace=${replace}`, { method: 'POST', body: form });
+                if (!r.ok) { const d = await r.json().catch(()=>({})); swShowToast('Lỗi: ' + (d.detail || r.status), 'error'); return; }
                 const d = await r.json();
                 if (!d.ok) { swShowToast('Lỗi: ' + (d.reason || '?'), 'error'); return; }
                 swShowToast(`Đã nhập ${d.added} phần mềm (bỏ qua ${d.skipped}).`, 'ok');
@@ -83441,7 +83455,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
                     });
                 }
                 const d = await r.json();
-                if (!d.ok && d.ok !== undefined) { swShowToast('Lỗi: ' + (d.reason || '?'), 'error'); return; }
+                if (!r.ok || d.ok === false) { swShowToast('Lỗi: ' + (d.detail || d.reason || '?'), 'error'); return; }
                 swShowToast(editId ? 'Đã cập nhật.' : 'Đã thêm phần mềm.', 'ok');
                 overlay.remove();
                 await swLoadAndRender();
