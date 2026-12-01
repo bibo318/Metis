@@ -30,7 +30,7 @@ source venv/bin/activate
 
 # Install dependencies
 echo "Installing backend dependencies..."
-pip install -r requirements.txt
+pip install -r ../requirements.txt
 
 # Start backend in the background. Default to localhost; set
 # MANTIS_HOST=0.0.0.0 only behind a trusted reverse proxy/auth layer.

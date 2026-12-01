@@ -451,6 +451,42 @@ class FeedToggleRequest(BaseModel):
     id: str
     enabled: bool
 
+import software_monitor as sw_mod
+import auth_service as auth_mod
+import login_throttle as throttle_mod
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+
+_bearer = HTTPBearer(auto_error=False)
+
+ROLE_WEIGHTS = {"viewer": 1, "analyst": 2, "admin": 3}
+
+
+def _get_session_user(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer),
+    authorization: Optional[str] = Header(default=None),
+) -> Optional[dict]:
+    token = None
+    if credentials and credentials.credentials:
+        token = credentials.credentials
+    elif authorization and authorization.lower().startswith("bearer "):
+        token = authorization[7:].strip()
+    if not token:
+        return None
+    return auth_mod.verify_session_token(token)
+
+
+def require_role(min_role: str = "viewer"):
+    def _dep(user: Optional[dict] = Depends(_get_session_user)) -> dict:
+        if not auth_mod._is_server_mode():
+            return {"id": "workstation_user", "username": "local_analyst", "role": "admin"}
+        if not user:
+            raise HTTPException(status_code=401, detail="Chưa xác thực — vui lòng đăng nhập.")
+        if ROLE_WEIGHTS.get(user.get("role", "viewer"), 0) < ROLE_WEIGHTS.get(min_role, 1):
+            raise HTTPException(status_code=403, detail="Không đủ quyền hạn.")
+        return user
+    return _dep
+
+
 @app.get("/api/feeds/catalog")
 def feeds_catalog_list(_user: dict = Depends(require_role("viewer"))):
     import feed_manager
@@ -509,42 +545,6 @@ def feeds_status(_user: dict = Depends(require_role("viewer"))):
     return out
 
 # ── Software Watch API ────────────────────────────────────────────────────────
-
-import software_monitor as sw_mod
-import auth_service as auth_mod
-import login_throttle as throttle_mod
-from fastapi import Depends
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-
-_bearer = HTTPBearer(auto_error=False)
-
-ROLE_WEIGHTS = {"viewer": 1, "analyst": 2, "admin": 3}
-
-
-def _get_session_user(
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer),
-    authorization: Optional[str] = Header(default=None),
-) -> Optional[dict]:
-    token = None
-    if credentials and credentials.credentials:
-        token = credentials.credentials
-    elif authorization and authorization.lower().startswith("bearer "):
-        token = authorization[7:].strip()
-    if not token:
-        return None
-    return auth_mod.verify_session_token(token)
-
-
-def require_role(min_role: str = "viewer"):
-    def _dep(user: Optional[dict] = Depends(_get_session_user)) -> dict:
-        if not auth_mod._is_server_mode():
-            return {"id": "workstation_user", "username": "local_analyst", "role": "admin"}
-        if not user:
-            raise HTTPException(status_code=401, detail="Chưa xác thực — vui lòng đăng nhập.")
-        if ROLE_WEIGHTS.get(user.get("role", "viewer"), 0) < ROLE_WEIGHTS.get(min_role, 1):
-            raise HTTPException(status_code=403, detail="Không đủ quyền hạn.")
-        return user
-    return _dep
 
 
 class _LoginReq(BaseModel):
