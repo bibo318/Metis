@@ -2052,7 +2052,7 @@ def ai_yara_analyze_test(req: AiYaraRequest, _user: dict = Depends(require_role(
         raise HTTPException(status_code=500, detail="Metis AI YARA test analysis thất bại. Xem log backend để biết chi tiết.")
 
 @app.post("/api/query/domain")
-def query_domain(req: IntelRequest, _user: Optional[dict] = Depends(_get_session_user)):
+def query_domain(req: IntelRequest, _user: dict = Depends(require_role("viewer"))):
     r = _merge_db_keys(req.model_dump(), _user)
     domain = normalize_domain(r["indicator"])
     if not is_domain(domain):
@@ -2060,7 +2060,7 @@ def query_domain(req: IntelRequest, _user: Optional[dict] = Depends(_get_session
     return _intel_or_500("domain", do_domain_intel, domain, r["vt_key"], r["abusech_key"], r["otx_key"], tip_key=r["tip_key"], cb_key=r["cb_key"], rwlive_key=r["rwlive_key"], triage_key=r["triage_key"], ha_key=r["ha_key"], silentpush_key=r["silentpush_key"], driftnet_key=r["driftnet_key"], urlscan_key=r["urlscan_key"], shodan_key=r["shodan_key"], censys_key=r["censys_key"], etugen_key=r["etugen_key"], pulsedive_key=r["pulsedive_key"], fofa_key=r["fofa_key"], validin_key=r["validin_key"], netlas_key=r["netlas_key"], zoomeye_key=r["zoomeye_key"], twitter_key=r["twitter_key"], github_key=r["github_key"], dnsdumpster_key=r["dnsdumpster_key"], leakix_key=r["leakix_key"], phishstats_key=r["phishstats_key"], misp_url=r["misp_url"], misp_key=r["misp_key"], misp_verify_ssl=r["misp_verify_ssl"], sources=r["sources"])
 
 @app.post("/api/query/ip")
-def query_ip(req: IntelRequest, _user: Optional[dict] = Depends(_get_session_user)):
+def query_ip(req: IntelRequest, _user: dict = Depends(require_role("viewer"))):
     r = _merge_db_keys(req.model_dump(), _user)
     ip = normalize_ip(r["indicator"])
     if not is_ip(ip):
@@ -2068,7 +2068,7 @@ def query_ip(req: IntelRequest, _user: Optional[dict] = Depends(_get_session_use
     return _intel_or_500("ip", do_ip_intel, ip, r["vt_key"], r["abusech_key"], r["otx_key"], tip_key=r["tip_key"], cb_key=r["cb_key"], threatbook_key=r["threatbook_key"], triage_key=r["triage_key"], ha_key=r["ha_key"], silentpush_key=r["silentpush_key"], driftnet_key=r["driftnet_key"], urlscan_key=r["urlscan_key"], shodan_key=r["shodan_key"], censys_key=r["censys_key"], etugen_key=r["etugen_key"], pulsedive_key=r["pulsedive_key"], fofa_key=r["fofa_key"], validin_key=r["validin_key"], netlas_key=r["netlas_key"], zoomeye_key=r["zoomeye_key"], twitter_key=r["twitter_key"], github_key=r["github_key"], abuseipdb_key=r["abuseipdb_key"], greynoise_key=r["greynoise_key"], leakix_key=r["leakix_key"], phishstats_key=r["phishstats_key"], misp_url=r["misp_url"], misp_key=r["misp_key"], misp_verify_ssl=r["misp_verify_ssl"], sources=r["sources"])
 
 @app.post("/api/query/url")
-def query_url(req: IntelRequest, _user: Optional[dict] = Depends(_get_session_user)):
+def query_url(req: IntelRequest, _user: dict = Depends(require_role("viewer"))):
     r = _merge_db_keys(req.model_dump(), _user)
     url = normalize_url(r["indicator"])
     if not is_url(url):
@@ -2076,7 +2076,7 @@ def query_url(req: IntelRequest, _user: Optional[dict] = Depends(_get_session_us
     return _intel_or_500("url", do_url_intel, url, r["vt_key"], r["abusech_key"], r["otx_key"], tip_key=r["tip_key"], cb_key=r["cb_key"], triage_key=r["triage_key"], ha_key=r["ha_key"], silentpush_key=r["silentpush_key"], urlscan_key=r["urlscan_key"], pulsedive_key=r["pulsedive_key"], twitter_key=r["twitter_key"], github_key=r["github_key"], phishstats_key=r["phishstats_key"], misp_url=r["misp_url"], misp_key=r["misp_key"], misp_verify_ssl=r["misp_verify_ssl"], sources=r["sources"])
 
 @app.post("/api/query/infra")
-def query_infra(req: IntelRequest, _user: Optional[dict] = Depends(_get_session_user)):
+def query_infra(req: IntelRequest, _user: dict = Depends(require_role("viewer"))):
     r = _merge_db_keys(req.model_dump(), _user)
     indicator = r["indicator"].strip()
     if not indicator:
@@ -2312,7 +2312,7 @@ def infra_hunts_run_due(req: InfraHuntRequest, _user: dict = Depends(require_rol
     return infra_hunt_mod.run_due_hunts(keys=_infra_hunt_keys(req))
 
 @app.post("/api/query/hash")
-def query_hash(req: IntelRequest, _user: Optional[dict] = Depends(_get_session_user)):
+def query_hash(req: IntelRequest, _user: dict = Depends(require_role("viewer"))):
     r = _merge_db_keys(req.model_dump(), _user)
     file_hash = r["indicator"].strip()
     if not is_hash(file_hash):
@@ -2409,12 +2409,12 @@ class VTBatchDeleteRequest(BaseModel):
     vt_key: str = ""
 
 @app.get("/api/vt/hunting/status")
-def vt_hunting_status(vt_key: str = "", x_vt_key: Optional[str] = Header(None)):
+def vt_hunting_status(vt_key: str = "", x_vt_key: Optional[str] = Header(None), _u: dict = Depends(require_role("viewer"))):
     key = x_vt_key or vt_key
     return vt_hunting_mod.get_hunting_status(key)
 
 @app.get("/api/vt/hunting/rulesets")
-def vt_hunting_rulesets_list(limit: int = 40, cursor: Optional[str] = None, filter: Optional[str] = None, vt_key: str = "", x_vt_key: Optional[str] = Header(None)):
+def vt_hunting_rulesets_list(limit: int = 40, cursor: Optional[str] = None, filter: Optional[str] = None, vt_key: str = "", x_vt_key: Optional[str] = Header(None), _u: dict = Depends(require_role("viewer"))):
     key = x_vt_key or vt_key
     return vt_hunting_mod.list_rulesets(key, limit=limit, cursor=cursor, filter_str=filter)
 
@@ -2424,7 +2424,7 @@ def vt_hunting_ruleset_create(req: VTLivehuntRulesetCreate, x_vt_key: Optional[s
     return vt_hunting_mod.create_ruleset(key, req.name, req.rules, enabled=req.enabled, notification_emails=req.notification_emails)
 
 @app.get("/api/vt/hunting/rulesets/{ruleset_id}")
-def vt_hunting_ruleset_get(ruleset_id: str, vt_key: str = "", x_vt_key: Optional[str] = Header(None)):
+def vt_hunting_ruleset_get(ruleset_id: str, vt_key: str = "", x_vt_key: Optional[str] = Header(None), _u: dict = Depends(require_role("viewer"))):
     key = x_vt_key or vt_key
     return vt_hunting_mod.get_ruleset(key, ruleset_id)
 
@@ -2439,7 +2439,7 @@ def vt_hunting_ruleset_delete(ruleset_id: str, vt_key: str = "", x_vt_key: Optio
     return vt_hunting_mod.delete_ruleset(key, ruleset_id)
 
 @app.get("/api/vt/hunting/notifications")
-def vt_hunting_notifications_list(limit: int = 40, cursor: Optional[str] = None, filter: Optional[str] = None, vt_key: str = "", x_vt_key: Optional[str] = Header(None)):
+def vt_hunting_notifications_list(limit: int = 40, cursor: Optional[str] = None, filter: Optional[str] = None, vt_key: str = "", x_vt_key: Optional[str] = Header(None), _u: dict = Depends(require_role("viewer"))):
     key = x_vt_key or vt_key
     return vt_hunting_mod.list_notifications(key, limit=limit, cursor=cursor, filter_str=filter)
 
@@ -2454,12 +2454,12 @@ def vt_hunting_notifications_delete_batch(req: VTBatchDeleteRequest, x_vt_key: O
     return vt_hunting_mod.delete_notifications_batch(key, req.ids)
 
 @app.get("/api/vt/hunting/notifications/{notification_id}/files")
-def vt_hunting_notification_files(notification_id: str, vt_key: str = "", x_vt_key: Optional[str] = Header(None)):
+def vt_hunting_notification_files(notification_id: str, vt_key: str = "", x_vt_key: Optional[str] = Header(None), _u: dict = Depends(require_role("viewer"))):
     key = x_vt_key or vt_key
     return vt_hunting_mod.get_notification_files(key, notification_id)
 
 @app.get("/api/vt/retrohunt/jobs")
-def vt_retrohunt_jobs_list(limit: int = 20, vt_key: str = "", x_vt_key: Optional[str] = Header(None)):
+def vt_retrohunt_jobs_list(limit: int = 20, vt_key: str = "", x_vt_key: Optional[str] = Header(None), _u: dict = Depends(require_role("viewer"))):
     key = x_vt_key or vt_key
     return vt_hunting_mod.list_retrohunt_jobs(key, limit=limit)
 
@@ -2469,7 +2469,7 @@ def vt_retrohunt_job_create(req: VTRetrohuntJobCreate, x_vt_key: Optional[str] =
     return vt_hunting_mod.create_retrohunt_job(key, req.rules, corpus=req.corpus, notification_emails=req.notification_emails)
 
 @app.get("/api/vt/retrohunt/jobs/{job_id}")
-def vt_retrohunt_job_get(job_id: str, vt_key: str = "", x_vt_key: Optional[str] = Header(None)):
+def vt_retrohunt_job_get(job_id: str, vt_key: str = "", x_vt_key: Optional[str] = Header(None), _u: dict = Depends(require_role("viewer"))):
     key = x_vt_key or vt_key
     return vt_hunting_mod.get_retrohunt_job(key, job_id)
 
@@ -2484,7 +2484,7 @@ def vt_retrohunt_job_delete(job_id: str, vt_key: str = "", x_vt_key: Optional[st
     return vt_hunting_mod.delete_retrohunt_job(key, job_id)
 
 @app.get("/api/vt/retrohunt/jobs/{job_id}/matches")
-def vt_retrohunt_job_matches(job_id: str, limit: int = 40, cursor: Optional[str] = None, vt_key: str = "", x_vt_key: Optional[str] = Header(None)):
+def vt_retrohunt_job_matches(job_id: str, limit: int = 40, cursor: Optional[str] = None, vt_key: str = "", x_vt_key: Optional[str] = Header(None), _u: dict = Depends(require_role("viewer"))):
     key = x_vt_key or vt_key
     return vt_hunting_mod.get_retrohunt_matches(key, job_id, limit=limit, cursor=cursor)
 
@@ -3690,7 +3690,7 @@ class KeywordRequest(BaseModel):
     github_repos: list = Field(default_factory=list)
 
 @app.post("/api/query/keyword")
-def query_keyword(req: KeywordRequest, _user: Optional[dict] = Depends(_get_session_user)):
+def query_keyword(req: KeywordRequest, _user: dict = Depends(require_role("viewer"))):
     r = _merge_db_keys(req.model_dump(), _user)
     kw = r["keyword"].strip()
     if not kw:
@@ -3796,13 +3796,13 @@ class YaraTestPathRequest(BaseModel):
 
 
 @app.get("/api/yara/status")
-def yara_status(scope: str = ""):
+def yara_status(scope: str = "", _u: dict = Depends(require_role("viewer"))):
     explorer_only = (scope or "").strip().lower() == "explorer"
     return {**yara_engine_status(explorer_only=explorer_only), "limits": yara_scan_limits()}
 
 
 @app.get("/api/yara/repos")
-def yara_repos(scope: str = ""):
+def yara_repos(scope: str = "", _u: dict = Depends(require_role("viewer"))):
     repos = yara_discover_explorer_repos() if (scope or "").strip().lower() == "explorer" else yara_discover_repos()
     return {"repos": [{"id": r["id"], "label": r["label"]}
                       for r in repos]}
@@ -3810,7 +3810,8 @@ def yara_repos(scope: str = ""):
 
 @app.get("/api/yara/rules/search")
 def yara_rules_search(q: str = "", repo: str = "", repos: str = "", limit: int = 100,
-                      offset: int = 0, status: str = "all", regex: bool = False):
+                      offset: int = 0, status: str = "all", regex: bool = False,
+                      _u: dict = Depends(require_role("viewer"))):
     try:
         limit = max(1, min(int(limit or 100), 500))
     except (TypeError, ValueError):
@@ -3826,7 +3827,7 @@ def yara_rules_search(q: str = "", repo: str = "", repos: str = "", limit: int =
 
 
 @app.get("/api/yara/rule")
-def yara_rule(repo: str = "", name: str = "", namespace: str = ""):
+def yara_rule(repo: str = "", name: str = "", namespace: str = "", _u: dict = Depends(require_role("viewer"))):
     repo = (repo or "").strip()
     name = (name or "").strip()
     if not repo or not name:
@@ -3872,7 +3873,7 @@ def yara_validate(req: YaraValidateRequest, _u: dict = Depends(require_role("ana
 
 
 @app.get("/api/yara/workbench/repos")
-def yara_workbench_repos():
+def yara_workbench_repos(_u: dict = Depends(require_role("viewer"))):
     return {"repos": yara_writable_repos()}
 
 
@@ -3886,7 +3887,7 @@ def yara_workbench_save_route(req: YaraSaveRequest, _u: dict = Depends(require_r
 
 
 @app.get("/api/yara/corpus/dirs")
-def yara_corpus_dirs():
+def yara_corpus_dirs(_u: dict = Depends(require_role("viewer"))):
     # Only directory ids/labels are exposed, never absolute paths.
     return {"dirs": [{"id": d["id"], "label": d["label"]} for d in yara_corpus_roots()]}
 
@@ -4094,7 +4095,8 @@ def _cti_call_or_rebuild(label: str, fn):
 
 @app.get("/api/cti/articles")
 def cti_articles(source: str = "", hours: int = 0, limit: int = 50,
-                 offset: int = 0, category: str = ""):
+                 offset: int = 0, category: str = "",
+                 _u: dict = Depends(require_role("viewer"))):
     try:
         limit = max(1, min(int(limit or 50), 200))
     except (TypeError, ValueError):
@@ -4116,7 +4118,7 @@ def cti_articles(source: str = "", hours: int = 0, limit: int = 50,
 
 
 @app.get("/api/cti/search")
-def cti_articles_search(q: str = "", limit: int = 50, category: str = ""):
+def cti_articles_search(q: str = "", limit: int = 50, category: str = "", _u: dict = Depends(require_role("viewer"))):
     try:
         limit = max(1, min(int(limit or 50), 200))
     except (TypeError, ValueError):
@@ -4129,7 +4131,7 @@ def cti_articles_search(q: str = "", limit: int = 50, category: str = ""):
 
 
 @app.get("/api/cti/article/{article_id}")
-def cti_article(article_id: int):
+def cti_article(article_id: int, _u: dict = Depends(require_role("viewer"))):
     try:
         aid = int(article_id)
     except (TypeError, ValueError):
@@ -4158,7 +4160,7 @@ def cti_article_ai_summary(article_id: int):
 
 
 @app.get("/api/cti/sources")
-def cti_sources():
+def cti_sources(_u: dict = Depends(require_role("viewer"))):
     def _load_sources():
         out = cti_query_mod.sources_status()
         conn = cti_db_mod.connect()
@@ -4206,7 +4208,7 @@ class CtiSourceEditRequest(BaseModel):
 
 
 @app.get("/api/cti/categories")
-def cti_categories_list():
+def cti_categories_list(_u: dict = Depends(require_role("viewer"))):
     try:
         cats = cti_db_mod.get_categories()
         return {"categories": cats}
@@ -4385,7 +4387,7 @@ class TgAuthLoginRequest(BaseModel):
 
 
 @app.get("/api/tg/auth/status")
-def tg_auth_status():
+def tg_auth_status(_u: dict = Depends(require_role("viewer"))):
     return tg_mod.auth_status()
 
 
@@ -4406,7 +4408,7 @@ def tg_auth_login(req: TgAuthLoginRequest, _u: dict = Depends(require_role("admi
 
 
 @app.get("/api/tg/auth/verify")
-def tg_auth_verify():
+def tg_auth_verify(_u: dict = Depends(require_role("viewer"))):
     out = tg_mod.auth_verify()
     if out.get("error"):
         raise HTTPException(status_code=400, detail=out["error"])
@@ -4427,7 +4429,7 @@ def tg_bot_info(req: TgValidateRequest):
 
 
 @app.get("/api/tg/bots")
-def tg_bot_list():
+def tg_bot_list(_u: dict = Depends(require_role("viewer"))):
     return tg_mod.list_bots()
 
 
@@ -4445,7 +4447,7 @@ def tg_bot_add(req: TgBotAddRequest, _u: dict = Depends(require_role("analyst"))
 
 
 @app.get("/api/tg/bots/{bot_id}")
-def tg_bot_get(bot_id: str):
+def tg_bot_get(bot_id: str, _u: dict = Depends(require_role("viewer"))):
     out = tg_mod.bot_messages_summary((bot_id or "").strip())
     if "error" in out:
         raise HTTPException(status_code=404, detail=out["error"])
@@ -4521,7 +4523,8 @@ def tg_bot_delete(bot_id: str, _u: dict = Depends(require_role("admin"))):
 @app.get("/api/tg/messages")
 def tg_messages(bot_id: str = "", text: str = "", msg_type: str = "",
                 date_from: str = "", date_to: str = "",
-                limit: int = 200, offset: int = 0):
+                limit: int = 200, offset: int = 0,
+                _u: dict = Depends(require_role("viewer"))):
     try:
         limit = max(1, min(int(limit or 200), 500))
     except (TypeError, ValueError):
@@ -4602,7 +4605,7 @@ def tg_discover_search(req: TgSearchRequest, _u: dict = Depends(require_role("an
 
 @app.get("/api/tg/artifacts")
 def tg_artifacts(kind: str = "", source: str = "", limit: int = 100,
-                 offset: int = 0):
+                 offset: int = 0, _u: dict = Depends(require_role("viewer"))):
     try:
         limit = max(1, min(int(limit or 100), 500))
     except (TypeError, ValueError):
@@ -4647,7 +4650,7 @@ class TgSeedArtifactRequest(BaseModel):
 
 
 @app.get("/api/tg/stream")
-def tg_stream(abusech_key: str = "", urlscan_key: str = "", limit: int = 30):
+def tg_stream(abusech_key: str = "", urlscan_key: str = "", limit: int = 30, _u: dict = Depends(require_role("viewer"))):
     try:
         limit = max(1, min(int(limit or 30), 100))
     except (TypeError, ValueError):
@@ -4672,7 +4675,7 @@ class TgAddTargetReq(BaseModel):
     description: str = ""
 
 @app.get("/api/tg/monitor/channels")
-def tg_monitor_channels_list():
+def tg_monitor_channels_list(_u: dict = Depends(require_role("viewer"))):
     return tg_channel_monitor.list_monitored_channels()
 
 @app.post("/api/tg/monitor/channels")
@@ -4690,15 +4693,15 @@ def tg_monitor_channel_delete(channel_id: str, _u: dict = Depends(require_role("
     return out
 
 @app.get("/api/tg/monitor/live-feed")
-def tg_monitor_live_feed(page: int = 1, page_size: int = 20, limit: Optional[int] = None, category: str = ""):
+def tg_monitor_live_feed(page: int = 1, page_size: int = 20, limit: Optional[int] = None, category: str = "", _u: dict = Depends(require_role("viewer"))):
     return tg_channel_monitor.get_live_messages(page=page, page_size=page_size, limit=limit, category=category)
 
 @app.get("/api/tg/monitor/exposures")
-def tg_monitor_exposures(domain: str = "", limit: int = 100, offset: int = 0):
+def tg_monitor_exposures(domain: str = "", limit: int = 100, offset: int = 0, _u: dict = Depends(require_role("viewer"))):
     return tg_channel_monitor.get_stealer_exposures(domain=domain, limit=limit, offset=offset)
 
 @app.get("/api/tg/monitor/targets")
-def tg_monitor_targets_list():
+def tg_monitor_targets_list(_u: dict = Depends(require_role("viewer"))):
     return tg_channel_monitor.list_target_assets()
 
 @app.post("/api/tg/monitor/targets")
@@ -4716,7 +4719,7 @@ def tg_monitor_target_delete(target_id: int, _u: dict = Depends(require_role("an
     return out
 
 @app.get("/api/tg/monitor/stats")
-def tg_monitor_stats():
+def tg_monitor_stats(_u: dict = Depends(require_role("viewer"))):
     return tg_channel_monitor.get_monitor_stats()
 
 
@@ -4799,7 +4802,7 @@ async def _similarity_stage_uploads(files: List[UploadFile], tmpdir: str) -> lis
 
 
 @app.get("/api/similarity/dashboard")
-def similarity_dashboard():
+def similarity_dashboard(_u: dict = Depends(require_role("viewer"))):
     try:
         return _similarity_cached("dashboard", similarity_mod.dashboard)
     except Exception as e:
@@ -4808,7 +4811,7 @@ def similarity_dashboard():
 
 
 @app.get("/api/similarity/ida/status")
-def similarity_ida_status():
+def similarity_ida_status(_u: dict = Depends(require_role("viewer"))):
     try:
         return _similarity_cached("ida-status", similarity_mod.ida_status)
     except Exception as e:
@@ -4817,7 +4820,7 @@ def similarity_ida_status():
 
 
 @app.get("/api/similarity/hexrays/status")
-def similarity_hexrays_status():
+def similarity_hexrays_status(_u: dict = Depends(require_role("viewer"))):
     try:
         return _similarity_cached("hexrays-status", similarity_mod.hexrays_status)
     except Exception as e:
@@ -4826,7 +4829,7 @@ def similarity_hexrays_status():
 
 
 @app.get("/api/similarity/entities")
-def similarity_entities():
+def similarity_entities(_u: dict = Depends(require_role("viewer"))):
     try:
         return _similarity_cached("entities", similarity_mod.list_entities)
     except Exception as e:
@@ -4835,7 +4838,7 @@ def similarity_entities():
 
 
 @app.get("/api/similarity/entities/{entity_id}")
-def similarity_entity(entity_id: int):
+def similarity_entity(entity_id: int, _u: dict = Depends(require_role("viewer"))):
     try:
         out = similarity_mod.get_entity(int(entity_id))
     except Exception as e:
@@ -4867,7 +4870,7 @@ def similarity_update_entity(entity_id: int, req: dict, _u: dict = Depends(requi
 
 
 @app.get("/api/similarity/entities/{entity_id}/code")
-def similarity_entity_code(entity_id: int):
+def similarity_entity_code(entity_id: int, _u: dict = Depends(require_role("viewer"))):
     try:
         out = similarity_mod.get_entity_code(int(entity_id))
     except Exception as e:
@@ -4879,7 +4882,7 @@ def similarity_entity_code(entity_id: int):
 
 
 @app.get("/api/similarity/entities/{entity_id}/functions")
-def similarity_entity_functions(entity_id: int, limit: int = 200):
+def similarity_entity_functions(entity_id: int, limit: int = 200, _u: dict = Depends(require_role("viewer"))):
     try:
         out = similarity_mod.get_entity_functions(int(entity_id), limit)
     except Exception as e:
@@ -4891,7 +4894,7 @@ def similarity_entity_functions(entity_id: int, limit: int = 200):
 
 
 @app.get("/api/similarity/entities/{entity_id}/blocks")
-def similarity_entity_blocks(entity_id: int):
+def similarity_entity_blocks(entity_id: int, _u: dict = Depends(require_role("viewer"))):
     try:
         out = similarity_mod.get_entity_code(int(entity_id))
     except Exception as e:
@@ -4903,7 +4906,7 @@ def similarity_entity_blocks(entity_id: int):
 
 
 @app.get("/api/similarity/entities/{entity_id}/api-patterns")
-def similarity_entity_api_patterns(entity_id: int):
+def similarity_entity_api_patterns(entity_id: int, _u: dict = Depends(require_role("viewer"))):
     try:
         out = similarity_mod.get_entity_code(int(entity_id))
     except Exception as e:
@@ -4974,7 +4977,7 @@ async def similarity_add_entity_samples(
 
 
 @app.get("/api/similarity/progress/{progress_id}")
-def similarity_progress(progress_id: str):
+def similarity_progress(progress_id: str, _u: dict = Depends(require_role("viewer"))):
     progress_id = _similarity_progress_id(progress_id)
     if not progress_id:
         raise HTTPException(status_code=400, detail="Invalid progress id")
@@ -5048,7 +5051,7 @@ async def similarity_compare(progress_id: str = Form(""), files: List[UploadFile
 
 
 @app.get("/api/similarity/comparisons/{comparison_id}")
-def similarity_comparison(comparison_id: int):
+def similarity_comparison(comparison_id: int, _u: dict = Depends(require_role("viewer"))):
     try:
         out = similarity_mod.get_comparison(int(comparison_id))
     except Exception as e:
@@ -5060,7 +5063,7 @@ def similarity_comparison(comparison_id: int):
 
 
 @app.get("/api/similarity/settings")
-def similarity_settings_get():
+def similarity_settings_get(_u: dict = Depends(require_role("viewer"))):
     return _similarity_cached("settings", similarity_mod.get_settings)
 
 
@@ -5076,7 +5079,7 @@ def similarity_settings_save(req: dict, _u: dict = Depends(require_role("admin")
 
 
 @app.get("/api/similarity/select-ida")
-def similarity_select_ida(initial: str = ""):
+def similarity_select_ida(initial: str = "", _u: dict = Depends(require_role("viewer"))):
     ida_names = {"ida.exe", "ida64.exe", "idat.exe", "idat64.exe", "idal.exe", "idal64.exe"}
     if os.name != "nt":
         raise HTTPException(status_code=501, detail="Native file selection is only available on Windows.")
