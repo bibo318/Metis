@@ -788,19 +788,10 @@ def sw_get_alerts(asset_id: Optional[int] = None, status: str = "",
 @app.get("/api/software-watch/alerts/{alert_id}")
 def sw_get_alert_detail(alert_id: int, user: dict = Depends(require_role("viewer"))):
     try:
-        conn = sw_mod._connect()
-        try:
-            row = conn.execute(
-                "SELECT al.*, a.software_name, a.vendor, a.version as asset_version, "
-                "a.system_name, a.environment "
-                "FROM sw_alerts al JOIN sw_assets a ON a.id=al.asset_id "
-                "WHERE al.id=?", (alert_id,)
-            ).fetchone()
-        finally:
-            conn.close()
-        if not row:
+        result = sw_mod.get_alert_detail(alert_id)
+        if not result:
             raise HTTPException(404, "Alert không tìm thấy")
-        return dict(row)
+        return result
     except HTTPException:
         raise
     except Exception as exc:

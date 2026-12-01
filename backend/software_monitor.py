@@ -429,6 +429,7 @@ def preview_import_csv(csv_text: str) -> Dict:
         "phiên bản": "version",
         "phiên bản mới nhất": "latest_version",
         "tên tra cứu cve": "cve_search_term",
+        "tên cvê": "cve_search_term",
         "ghi chú": "notes",
     }
     en_map = {
@@ -440,6 +441,7 @@ def preview_import_csv(csv_text: str) -> Dict:
         "prod version": "version",
         "latest version": "latest_version",
         "cve search term": "cve_search_term",
+        "search term": "cve_search_term",
         "notes": "notes",
     }
     for h in headers:
@@ -580,6 +582,21 @@ def get_alerts(asset_id: Optional[int] = None, status: str = "",
             params + [per_page, offset]
         ).fetchall()
         return {"alerts": [dict(r) for r in rows], "total": total, "page": page, "per_page": per_page}
+    finally:
+        conn.close()
+
+
+def get_alert_detail(alert_id: int) -> Optional[Dict]:
+    init_db()
+    conn = _connect()
+    try:
+        row = conn.execute(
+            "SELECT al.*, a.software_name, a.vendor, a.version as asset_version, "
+            "a.system_name, a.environment "
+            "FROM sw_alerts al JOIN sw_assets a ON a.id=al.asset_id "
+            "WHERE al.id=?", (alert_id,)
+        ).fetchone()
+        return dict(row) if row else None
     finally:
         conn.close()
 
@@ -880,6 +897,7 @@ def scan_asset(asset_id: int) -> Dict:
     asset_version = asset.get("version", "").strip()
     latest_fix_versions: List[str] = []
 
+    _epss_threshold = float(get_setting("webhook_epss_threshold", "0.5"))
     conn = _connect()
     try:
         now = _now()
@@ -927,7 +945,6 @@ def scan_asset(asset_id: int) -> Dict:
                 new_row = conn.execute("SELECT changes()").fetchone()[0] > 0
                 if new_row:
                     found += 1
-                    _epss_threshold = float(get_setting("webhook_epss_threshold", "0.5"))
                     if severity in ("CRITICAL", "HIGH") and (is_kev or epss >= _epss_threshold):
                         try:
                             notify_webhook(cve, sw_name, asset.get("environment", ""),
@@ -935,24 +952,23 @@ def scan_asset(asset_id: int) -> Dict:
                         except Exception:
                             pass
                 else:
-                    # Luôn refresh EPSS/severity/poc_count vì chúng thay đổi hàng ngày
+                    # Luôn refresh EPSS/severity/poc_count/is_kev/title/kev_due_date (thay đổi hàng ngày)
                     conn.execute(
-                        """UPDATE sw_alerts SET epss=?, severity=?, poc_count=?, is_kev=?, title=?
+                        """UPDATE sw_alerts SET epss=?, severity=?, poc_count=?, is_kev=?, title=?, kev_due_date=?
                            WHERE asset_id=? AND cve_id=?""",
-                        (epss, severity, poc_count, is_kev, title, asset_id, cve)
+                        (epss, severity, poc_count, is_kev, title, kev_due_date, asset_id, cve)
                     )
                     # Upsert: refresh fixed_version và sources khi có data tốt hơn
                     has_better_sources = len(sources) > 1
-                    if fixed_version or has_better_sources or kev_due_date:
+                    if fixed_version or has_better_sources:
                         conn.execute(
-                            """UPDATE sw_alerts SET fixed_version=?, sources_json=?, affected_versions=?, kev_due_date=?
+                            """UPDATE sw_alerts SET fixed_version=?, sources_json=?, affected_versions=?
                                WHERE asset_id=? AND cve_id=? AND (
                                    (fixed_version='' AND ?)
                                    OR ((sources_json='[]' OR sources_json LIKE '[{"name": "NVD"%') AND ?)
-                                   OR (kev_due_date='' AND ?)
                                )""",
-                            (fixed_version, sources_json, affected_versions, kev_due_date,
-                             asset_id, cve, bool(fixed_version), has_better_sources, bool(kev_due_date))
+                            (fixed_version, sources_json, affected_versions,
+                             asset_id, cve, bool(fixed_version), has_better_sources)
                         )
             except sqlite3.IntegrityError:
                 pass
