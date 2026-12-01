@@ -63,6 +63,17 @@ state = {
 REPLACE_STRINGS = ['HackTheBox - ', 'VulnHub - ', 'UHC - ']
 POC_FIELDS = ['poc', 'nuclei', 'msf', 'edb', 'vulhub', 'collections']
 
+_OSV_CACHE_MAX = 1000
+
+
+def _osv_cache_set(cache: dict, key: str, val: dict) -> None:
+    """Ghi vào cache với bounded eviction — xóa 100 entries cũ nhất khi vượt giới hạn."""
+    if len(cache) >= _OSV_CACHE_MAX:
+        oldest = sorted(cache, key=lambda k: cache[k].get("time", 0))[:100]
+        for k in oldest:
+            del cache[k]
+    cache[key] = val
+
 def download_json(name: str, url: str) -> bool:
     path = os.path.join(DATA_DIR, f"{name}.json")
     try:
@@ -509,7 +520,7 @@ def get_osv_malicious_stats() -> Dict[str, Any]:
             "source": "OSV.dev modified_id.csv",
         }
 
-    state.setdefault("osv_cache", {})[cache_key] = {"time": time.time(), "data": data}
+    _osv_cache_set(state.setdefault("osv_cache", {}), cache_key, {"time": time.time(), "data": data})
     return data
 
 
@@ -545,7 +556,7 @@ def get_osv_ecosystems() -> Dict[str, Any]:
     except Exception as e:
         logger.warning("Failed to load OSV ecosystems: %s", e)
     data = {"ecosystems": ecosystems, "source": "OSV.dev"}
-    state.setdefault("osv_cache", {})[cache_key] = {"time": time.time(), "data": data}
+    _osv_cache_set(state.setdefault("osv_cache", {}), cache_key, {"time": time.time(), "data": data})
     return data
 
 
@@ -569,7 +580,7 @@ def query_osv_vulnerability(vuln_id: str) -> Dict[str, Any]:
     except Exception as e:
         logger.warning("OSV lookup failed for %s: %s", clean_id, e)
         data = {"found": False, "id": clean_id, "error": str(e), "source": "OSV.dev"}
-    state.setdefault("osv_cache", {})[cache_key] = {"time": time.time(), "data": data}
+    _osv_cache_set(state.setdefault("osv_cache", {}), cache_key, {"time": time.time(), "data": data})
     return data
 
 
@@ -619,7 +630,7 @@ def query_osv_recent(ecosystem: str = "", malicious: bool = False, limit: int = 
             "malicious": True,
             "source": "OSV.dev",
         }
-        state.setdefault("osv_recent_cache", {})[cache_key] = {"time": time.time(), "data": data}
+        _osv_cache_set(state.setdefault("osv_recent_cache", {}), cache_key, {"time": time.time(), "data": data})
         return data
 
     rows = []
@@ -649,12 +660,12 @@ def query_osv_recent(ecosystem: str = "", malicious: bool = False, limit: int = 
                 rows.append(row)
     except urllib.error.HTTPError as e:
         data = {"items": [], "total_returned": 0, "error": f"OSV modified feed returned HTTP {e.code}", "source": "OSV.dev"}
-        state.setdefault("osv_recent_cache", {})[cache_key] = {"time": time.time(), "data": data}
+        _osv_cache_set(state.setdefault("osv_recent_cache", {}), cache_key, {"time": time.time(), "data": data})
         return data
     except Exception as e:
         logger.warning("OSV recent query failed: %s", e)
         data = {"items": [], "total_returned": 0, "error": str(e), "source": "OSV.dev"}
-        state.setdefault("osv_recent_cache", {})[cache_key] = {"time": time.time(), "data": data}
+        _osv_cache_set(state.setdefault("osv_recent_cache", {}), cache_key, {"time": time.time(), "data": data})
         return data
 
     selected = rows[offset:offset + limit]
@@ -718,7 +729,7 @@ def query_osv_recent(ecosystem: str = "", malicious: bool = False, limit: int = 
         "malicious": bool(malicious),
         "source": "OSV.dev",
     }
-    state.setdefault("osv_recent_cache", {})[cache_key] = {"time": time.time(), "data": data}
+    _osv_cache_set(state.setdefault("osv_recent_cache", {}), cache_key, {"time": time.time(), "data": data})
     return data
 
 
@@ -763,7 +774,7 @@ def query_osv_package(package_name: str = "", ecosystem: str = "", version: str 
     except Exception as e:
         logger.warning("OSV package query failed: %s", e)
         data = {"found": False, "total": 0, "results": [], "error": str(e), "source": "OSV.dev"}
-    state.setdefault("osv_cache", {})[cache_key] = {"time": time.time(), "data": data}
+    _osv_cache_set(state.setdefault("osv_cache", {}), cache_key, {"time": time.time(), "data": data})
     return data
 
 

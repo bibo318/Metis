@@ -173,12 +173,21 @@ def _start_auto_scan_once():
 
 # ── Settings & Webhook ────────────────────────────────────────────────────────
 
+_settings_cache: dict = {}
+_SETTINGS_CACHE_TTL = 30  # giây
+
+
 def get_setting(key: str, default: str = "") -> str:
+    now = time.time()
+    if key in _settings_cache and now - _settings_cache[key]["ts"] < _SETTINGS_CACHE_TTL:
+        return _settings_cache[key]["val"]
     init_db()
     conn = _connect()
     try:
         row = conn.execute("SELECT value FROM sw_settings WHERE key=?", (key,)).fetchone()
-        return row[0] if row else default
+        result = row[0] if row else default
+        _settings_cache[key] = {"val": result, "ts": now}
+        return result
     finally:
         conn.close()
 
@@ -189,6 +198,7 @@ def save_setting(key: str, value: str) -> None:
     try:
         conn.execute("INSERT OR REPLACE INTO sw_settings (key, value) VALUES (?,?)", (key, value))
         conn.commit()
+        _settings_cache.pop(key, None)  # invalidate cache
     finally:
         conn.close()
 
@@ -253,28 +263,33 @@ def notify_webhook(cve_id: str, software_name: str, environment: str, severity: 
     if "ntfy.sh" in url:
         headers["Title"] = f"CVE Mới: {cve_id}"
         headers["Priority"] = "urgent" if severity == "CRITICAL" else "high"
-    try:
-        import ssl
-        data = json.dumps(payload).encode()
-        req = urllib.request.Request(url, data=data, headers=headers, method="POST")
-        ctx = None
+
+    def _send():
         try:
-            ctx = ssl.create_default_context()
-            cafile = "/root/.ccr/ca-bundle.crt"
-            if os.path.exists(cafile):
-                ctx.load_verify_locations(cafile)
-        except Exception:
+            import ssl
+            data = json.dumps(payload).encode()
+            req = urllib.request.Request(url, data=data, headers=headers, method="POST")
             ctx = None
-        with urllib.request.urlopen(req, timeout=5, context=ctx) as resp:
-            logger.info("Webhook sent for %s: %s", cve_id, resp.status)
-    except Exception as exc:
-        logger.warning("Webhook send failed for %s: %s", cve_id, exc)
-        try:
-            req2 = urllib.request.Request(url, data=data, headers=headers, method="POST")
-            with urllib.request.urlopen(req2, timeout=5) as resp2:
-                logger.info("Webhook retry ok for %s: %s", cve_id, resp2.status)
-        except Exception as exc2:
-            logger.warning("Webhook retry failed: %s", exc2)
+            try:
+                ctx = ssl.create_default_context()
+                cafile = "/root/.ccr/ca-bundle.crt"
+                if os.path.exists(cafile):
+                    ctx.load_verify_locations(cafile)
+            except Exception:
+                ctx = None
+            with urllib.request.urlopen(req, timeout=5, context=ctx) as resp:
+                logger.info("Webhook sent for %s: %s", cve_id, resp.status)
+        except Exception as exc:
+            logger.warning("Webhook send failed for %s: %s", cve_id, exc)
+            try:
+                data2 = json.dumps(payload).encode()
+                req2 = urllib.request.Request(url, data=data2, headers=headers, method="POST")
+                with urllib.request.urlopen(req2, timeout=5) as resp2:
+                    logger.info("Webhook retry ok for %s: %s", cve_id, resp2.status)
+            except Exception as exc2:
+                logger.warning("Webhook retry failed: %s", exc2)
+
+    threading.Thread(target=_send, daemon=True).start()
 
 
 def notify_kev_deadline_webhook(cve_id: str, software_name: str, environment: str,
@@ -450,6 +465,11 @@ def import_csv(csv_text: str, replace: bool = False, full_reset: bool = False) -
                 conn.execute("DELETE FROM sw_alerts")
             conn.execute("DELETE FROM sw_assets")
 
+        # Pre-fetch toàn bộ keys hiện có trong DB (1 query thay vì N queries trong loop)
+        existing_db_keys: set = set()
+        for r in conn.execute("SELECT system_name, software_name, vendor FROM sw_assets").fetchall():
+            existing_db_keys.add((r[0], r[1], r[2]))
+
         added = skipped = 0
         errors = []
         seen_keys: set = set()
@@ -476,12 +496,8 @@ def import_csv(csv_text: str, replace: bool = False, full_reset: bool = False) -
                 continue
             seen_keys.add(key)
 
-            # Bỏ qua dòng trùng với DB
-            existing = conn.execute(
-                "SELECT id FROM sw_assets WHERE software_name=? AND vendor=? AND version=?",
-                (sw, vendor, version)
-            ).fetchone()
-            if existing and not replace:
+            # Bỏ qua dòng trùng với DB (dùng pre-fetched set thay vì SELECT per row)
+            if key in existing_db_keys and not replace:
                 skipped += 1
                 continue
 
@@ -604,6 +620,7 @@ def export_csv() -> str:
         rows = conn.execute(
             "SELECT system_name, environment, software_name, vendor, version, "
             "latest_version, cve_search_term, enabled, notes FROM sw_assets ORDER BY system_name, software_name"
+            " LIMIT 10000"
         ).fetchall()
         out = io.StringIO()
         writer = csv.writer(out)
@@ -1173,13 +1190,17 @@ def export_alerts_csv(asset_id: Optional[int] = None, status: str = "",
             clauses.append("a.environment=?")
             params.append(environment)
         where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+        _EXPORT_ROW_LIMIT = 10000
         rows = conn.execute(
             f"SELECT al.*, a.software_name, a.vendor, a.version as asset_version, "
             f"a.system_name, a.environment "
             f"FROM sw_alerts al JOIN sw_assets a ON a.id=al.asset_id "
-            f"{where} ORDER BY a.software_name, al.is_kev DESC, al.epss DESC, al.created_at DESC",
+            f"{where} ORDER BY a.software_name, al.is_kev DESC, al.epss DESC, al.created_at DESC"
+            f" LIMIT {_EXPORT_ROW_LIMIT + 1}",
             params
         ).fetchall()
+        truncated = len(rows) > _EXPORT_ROW_LIMIT
+        rows = rows[:_EXPORT_ROW_LIMIT]
         out = io.StringIO()
         writer = csv.writer(out)
         writer.writerow([
@@ -1220,6 +1241,8 @@ def export_alerts_csv(asset_id: Optional[int] = None, status: str = "",
                 r["affected_versions"] or "",
                 r["kev_due_date"] or "",
             ])
+        if truncated:
+            writer.writerow(["# Chú ý: Chỉ xuất 10.000 dòng đầu tiên"] + [""] * 21)
         return out.getvalue()
     finally:
         conn.close()

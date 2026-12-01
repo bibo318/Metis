@@ -506,15 +506,22 @@ def discover_cti_articles(limit: int = 50) -> dict:
             for r in rows:
                 aid = r["article_id"]
                 seen.setdefault(aid, []).append(sig)
+        # Bulk SELECT thay vì N queries per article
+        aid_list = list(seen.keys())[:max(1, limit)]
+        article_rows = {}
+        if aid_list:
+            placeholders = ",".join("?" * len(aid_list))
+            for row in conn.execute(
+                f"SELECT a.*, s.name AS source_name FROM articles a"
+                f" LEFT JOIN sources s ON s.id = a.source_id WHERE a.id IN ({placeholders})",
+                aid_list
+            ).fetchall():
+                article_rows[row["id"]] = dict(row)
         out = []
-        for aid, sigs in list(seen.items())[:max(1, limit)]:
-            row = conn.execute(
-                "SELECT a.*, s.name AS source_name FROM articles a"
-                " LEFT JOIN sources s ON s.id = a.source_id WHERE a.id = ?",
-                (aid,)).fetchone()
-            if not row:
+        for aid, sigs in [(a, seen[a]) for a in aid_list]:
+            d = article_rows.get(aid)
+            if not d:
                 continue
-            d = dict(row)
             out.append({"article_id": d["id"], "title": d.get("title", ""),
                         "source": d.get("source_name", ""),
                         "published": d.get("published_at", "") or d.get("fetched_at", ""),

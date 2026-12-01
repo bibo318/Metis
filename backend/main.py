@@ -168,10 +168,20 @@ def _similarity_progress_id(value: str) -> str:
     return value
 
 
+def _cleanup_similarity_progress() -> None:
+    """Xóa các entries cũ hơn 30 phút để tránh memory leak."""
+    cutoff = time.time() - 1800
+    with _similarity_progress_lock:
+        stale = [k for k, v in _similarity_progress.items() if v.get("started_at", 0) < cutoff]
+        for k in stale:
+            del _similarity_progress[k]
+
+
 def _similarity_progress_init(progress_id: str, operation: str) -> None:
     progress_id = _similarity_progress_id(progress_id)
     if not progress_id:
         return
+    _cleanup_similarity_progress()
     now = time.time()
     with _similarity_progress_lock:
         _similarity_progress[progress_id] = {
