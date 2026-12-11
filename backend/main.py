@@ -74,6 +74,7 @@ import subprocess
 from intel_query import do_domain_intel, do_ip_intel, do_hash_intel, do_keyword_intel, do_url_intel, do_infra_intel, is_ip, is_hash, is_domain, is_url, normalize_domain, normalize_ip, normalize_url, query_vt_relation, query_urlscan_downloaded_file, query_threatfox_ioc, query_otx_pulse_indicators, query_triage_overview, query_triage_summary, query_triage_static, query_triage_behavioral, get_source_metadata, query_cb_search, query_cb_ioc_search, query_cb_threats, query_cb_cves,     query_ransomlook_group_or_search, query_ransomlook_actor_or_search, query_ransomlook_posts, query_ransomlook_export, query_ha_report, query_ransomware_live_group_victims, query_ransomware_live_recent_victims, query_ransomware_live_country, query_ransomware_live_sector, query_ransomware_live_cyberattacks, query_ransomware_live_yara, query_ransomware_live_victim_detail, query_ransomware_live_iocs, query_ransomware_live_ransom_notes, query_ransomware_live_negotiations,     query_ransomware_live_stats, query_ransomware_live_sectors, query_ransomware_live_validate, query_abuseipdb_reports, query_urlscan_result, query_urlscan_hash, query_urlscan_keyword, query_urlscan_infra, query_urlscan, query_malshare_limit, query_malshare_feed, query_twitter_search, query_twitter_tweet, query_twitter_replies, query_twitter_quotes, query_twitter_thread, query_twitter_user, query_twitter_user_search, query_twitter_user_tweets, query_twitter_follower_ids, query_dnsdumpster, query_dnsdumpster_map, query_orkl, query_orkl_library_entry, query_orkl_report_sha1, query_orkl_threat_actors, query_orkl_threat_actor, query_orkl_sources, query_orkl_source, query_orkl_news, query_validin_lazy, query_validin_fingerprint, query_validin_threat, query_validin_infra
 import pocindex_mod
 import stix_export as _stix_mod
+import taxii_client as _taxii_mod
 from intel_query import (
     query_github_search, query_github_repo,
     query_github_commits, query_github_commit_detail, query_github_readme,
@@ -5971,6 +5972,69 @@ def binary_lab_create_case(job_id: str, payload: dict = None, _user: dict = Depe
         return binary_lab_mod.create_case_from_job(job_id, sample_index=sample_idx)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+
+
+# ── TAXII 2.1 ─────────────────────────────────────────────────────────────────
+
+class TaxiiPollRequest(BaseModel):
+    server_id: str = "mitre-attack"
+    collection: str = "enterprise-attack"
+    limit: int = 100
+    added_after: str = ""
+
+class TaxiiAddServerRequest(BaseModel):
+    server_id: str
+    url: str
+    label: str = ""
+    api_root: str = ""
+    auth_header: str = ""
+    auth_token: str = ""
+
+
+@app.get("/api/taxii/servers")
+def taxii_list_servers(_u: dict = Depends(require_role("viewer"))):
+    """Danh sách các TAXII server đã cấu hình."""
+    return {"servers": _taxii_mod.list_servers()}
+
+
+@app.post("/api/taxii/servers")
+def taxii_add_server(req: TaxiiAddServerRequest, _u: dict = Depends(require_role("admin"))):
+    """Thêm custom TAXII server."""
+    sid = (req.server_id or "").strip()
+    url = (req.url or "").strip()
+    if not sid or not url:
+        raise HTTPException(400, "server_id và url là bắt buộc.")
+    if not url.startswith(("http://", "https://")):
+        raise HTTPException(400, "URL phải bắt đầu bằng http:// hoặc https://")
+    _taxii_mod.add_custom_server(
+        sid, url, label=req.label, api_root=req.api_root,
+        auth_header=req.auth_header, auth_token=req.auth_token,
+    )
+    return {"ok": True, "server_id": sid}
+
+
+@app.post("/api/taxii/poll")
+def taxii_poll(req: TaxiiPollRequest, _u: dict = Depends(require_role("analyst"))):
+    """Poll STIX objects từ TAXII collection."""
+    limit = max(1, min(req.limit, 500))
+    result = _taxii_mod.poll_collection(
+        server_id=req.server_id,
+        collection_name=req.collection,
+        limit=limit,
+        added_after=req.added_after or None,
+    )
+    if "error" in result:
+        raise HTTPException(status_code=502, detail=result["error"])
+    return result
+
+
+@app.get("/api/taxii/mitre-attack/techniques")
+def taxii_attack_techniques(limit: int = 200, _u: dict = Depends(require_role("viewer"))):
+    """Lấy MITRE ATT&CK Enterprise techniques."""
+    result = _taxii_mod.get_attack_techniques(limit=min(limit, 500))
+    if "error" in result:
+        raise HTTPException(status_code=502, detail=result["error"])
+    return result
 
 
 # Mount frontend static files as fallback route (must remain at the end of the file)
