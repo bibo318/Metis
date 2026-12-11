@@ -87,6 +87,8 @@ from intel_query import (
     query_pulsedive_indicator_properties, query_pulsedive_indicator_links,
     query_pulsedive_explore, query_pulsedive_threat, query_pulsedive_threat_links,
     query_pulsedive_feed, query_pulsedive_feed_links,
+    query_feodotracker_ip,
+    query_criminalip_ip, query_criminalip_domain,
 )
 
 logging.basicConfig(
@@ -2361,6 +2363,17 @@ class AbuseIPDBReportsRequest(BaseModel):
     page: int = 1
     per_page: int = 25
 
+class FeodoTrackerRequest(BaseModel):
+    ip: str = ""
+
+class CriminalIPIPRequest(BaseModel):
+    ip: str = ""
+    criminalip_key: str = ""
+
+class CriminalIPDomainRequest(BaseModel):
+    domain: str = ""
+    criminalip_key: str = ""
+
 class MalShareLimitRequest(BaseModel):
     malshare_key: str = ""
 
@@ -2522,6 +2535,41 @@ def abuseipdb_reports(req: AbuseIPDBReportsRequest):
     if not ip or "\n" in ip or "\r" in ip or len(ip) > 64 or not re.match(r"^[A-Za-z0-9.:]+$", ip):
         raise HTTPException(status_code=400, detail="Invalid AbuseIPDB IP.")
     return query_abuseipdb_reports(ip, req.abuseipdb_key, max_age=req.max_age, page=req.page, per_page=req.per_page)
+
+@app.post("/api/criminalip/ip")
+def criminalip_ip(req: CriminalIPIPRequest, _u: dict = Depends(require_role("viewer"))):
+    ip = (req.ip or "").strip()
+    if not ip or "\n" in ip or "\r" in ip or len(ip) > 64 or not re.match(r"^[A-Za-z0-9.:]+$", ip):
+        raise HTTPException(status_code=400, detail="Invalid IP address.")
+    return query_criminalip_ip(ip, req.criminalip_key)
+
+@app.post("/api/criminalip/domain")
+def criminalip_domain(req: CriminalIPDomainRequest, _u: dict = Depends(require_role("viewer"))):
+    domain = (req.domain or "").strip()
+    if not domain or "\n" in domain or "\r" in domain or len(domain) > 253:
+        raise HTTPException(status_code=400, detail="Invalid domain.")
+    return query_criminalip_domain(domain, req.criminalip_key)
+
+@app.post("/api/feodotracker")
+def feodotracker_lookup(req: FeodoTrackerRequest, _u: dict = Depends(require_role("viewer"))):
+    ip = (req.ip or "").strip()
+    if not ip or "\n" in ip or "\r" in ip or len(ip) > 64 or not re.match(r"^[A-Za-z0-9.:]+$", ip):
+        raise HTTPException(status_code=400, detail="Invalid IP address.")
+    return query_feodotracker_ip(ip)
+
+@app.post("/api/criminalip/ip")
+def criminalip_ip(req: CriminalIPIPRequest, _u: dict = Depends(require_role("viewer"))):
+    ip = (req.ip or "").strip()
+    if not ip or not re.match(r"^[A-Za-z0-9.:]+$", ip):
+        raise HTTPException(status_code=400, detail="Invalid IP address.")
+    return query_criminalip_ip(ip, req.criminalip_key)
+
+@app.post("/api/criminalip/domain")
+def criminalip_domain_lookup(req: CriminalIPDomainRequest, _u: dict = Depends(require_role("viewer"))):
+    domain = (req.domain or "").strip()
+    if not domain or "\n" in domain or len(domain) > 256:
+        raise HTTPException(status_code=400, detail="Invalid domain.")
+    return query_criminalip_domain(domain, req.criminalip_key)
 
 @app.post("/api/malshare-limit")
 def malshare_limit(req: MalShareLimitRequest):

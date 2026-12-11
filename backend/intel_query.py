@@ -232,6 +232,10 @@ SOURCE_CAPABILITIES = {
     "fofa": {"label": "FOFA", "key": "fofa", "requires_api_key": False, "optional_api_key": True, "key_required": True, "icon": "fa-solid fa-search-location", "category": "internet_infrastructure", "hash": False, "domain": False, "ip": False, "url": False, "keyword": False, "threat_actor": False, "infra": True, "passive_only": True, "submission": False, "asset_search": True, "ip_search": True, "domain_search": True, "asn_search": True, "certificate_search": "plan_dependent", "jarm_search": True, "ja3s_search": True, "fingerprint_search": "plan_dependent", "product_search": "plan_dependent", "continuous_pagination": "api_supported", "historical_search": "plan_dependent", "asset_refresh": False, "active_scan": False},
     "archive": {"label": "Internet Archive", "key": None, "icon": "fa-solid fa-landmark", "category": "historical_web_intelligence", "hash": False, "domain": True, "ip": False, "url": True, "keyword": False, "threat_actor": False, "infra": False, "passive_only": True, "submission": False, "wayback": True, "snapshot_search": True, "historical_urls": True, "timeline": True, "historical_content": True, "save_page": False},
     "abuseipdb": {"label": "AbuseIPDB", "key": "abuseipdb", "icon": "fa-solid fa-user-ninja", "category": "ip_reputation", "hash": False, "domain": False, "ip": True, "url": False, "keyword": False, "threat_actor": False, "infra": True, "passive_only": True, "submission": False},
+    "criminalip": {"label": "Criminal IP", "key": "criminalip", "icon": "fa-solid fa-fingerprint",
+                   "category": "ip_intelligence", "hash": False, "domain": True, "ip": True,
+                   "url": False, "keyword": False, "infra": True, "passive_only": True, "submission": False},
+    "feodotracker": {"label": "Feodo Tracker", "key": None, "icon": "fa-solid fa-spider", "category": "botnet_c2", "requires_api_key": False, "optional_api_key": False, "hash": False, "domain": False, "ip": True, "url": False, "keyword": False, "threat_actor": False, "infra": True, "passive_only": True, "submission": False},
     "yara_forge": {"label": "Local Yara Rules", "key": None, "icon": "fa-solid fa-code", "category": "local_rules", "hash": True, "domain": False, "ip": False, "url": False, "keyword": True, "infra": False},
     "ransomlook": {"label": "RansomLook.io", "key": None, "icon": "fa-solid fa-magnifying-glass-dollar", "category": "ransomware", "hash": False, "domain": False, "ip": False, "url": False, "keyword": True, "threat_actor": True, "ransomware_group": True, "ransomware_victim": True, "infra": False},
     "rwlive": {"label": "Ransomware.live", "key": "rwlive", "icon": "fa-solid fa-heart-pulse", "category": "ransomware", "hash": False, "domain": True, "ip": False, "url": False, "keyword": True, "threat_actor": True, "ransomware_group": True, "ransomware_victim": True, "country": True, "sector": True, "yara": True, "kql": False, "infra": True, "api_pro": True, "victim_details": True, "iocs": True, "ransom_notes": True, "negotiations": True, "statistics": True},
@@ -296,6 +300,7 @@ SERVER_KEY_ENVS = {
     "fofa": ("FOFA_API_KEY", "MANTIS_FOFA_KEY", "IOCINTEL_FOFA_KEY", "FOFA_KEY"),
     "netlas": ("NETLAS_API_KEY", "MANTIS_NETLAS_API_KEY", "IOCINTEL_NETLAS_API_KEY"),
     "zoomeye": ("ZOOMEYE_API_KEY", "MANTIS_ZOOMEYE_API_KEY", "IOCINTEL_ZOOMEYE_API_KEY"),
+    "criminalip": ("CRIMINAL_IP_API_KEY", "CRIMINALIP_API_KEY", "MANTIS_CRIMINALIP_KEY"),
     "dnsdumpster": ("DNSDUMPSTER_API_KEY", "MANTIS_DNSDUMPSTER_KEY",
                     "IOCINTEL_DNSDUMPSTER_KEY"),
     "github": ("GITHUB_TOKEN", "GITHUB_API_TOKEN"),
@@ -14342,6 +14347,70 @@ def _b3_set(key: str, value: Any, ttl: int):
         pass
 
 
+# ---------------------------------------------------------------------------
+# Feodo Tracker — botnet C2 IP blocklist (abuse.ch)
+# No API key required. Passive read-only: locally cached JSON feed.
+# Tracks Emotet, QakBot, Dridex, BazarLoader, TrickBot C2 IPs.
+# ---------------------------------------------------------------------------
+_FEODO_FEED_URL = "https://feodotracker.abuse.ch/downloads/ipblocklist.json"
+_FEODO_CACHE: Dict[str, Any] = {}
+_FEODO_FEED_TTL = 300  # 5 minutes — feed refreshes frequently
+_feodo_feed_data: list = []
+_feodo_feed_ts: float = 0.0
+_feodo_ip_index: Dict[str, Any] = {}
+
+def _feodo_refresh_feed() -> None:
+    global _feodo_feed_data, _feodo_feed_ts, _feodo_ip_index
+    if time.time() - _feodo_feed_ts < _FEODO_FEED_TTL:
+        return
+    try:
+        resp = requests.get(_FEODO_FEED_URL, timeout=15,
+                            headers={"User-Agent": "Metis-FeodoTracker/1.0"})
+        if resp.status_code != 200:
+            return
+        data = resp.json()
+        if not isinstance(data, list):
+            return
+        _feodo_feed_data = data
+        _feodo_feed_ts = time.time()
+        _feodo_ip_index = {str(e.get("ip_address", "")).strip(): e
+                           for e in data if e.get("ip_address")}
+    except Exception:
+        pass
+
+def query_feodotracker_ip(ip: str) -> Dict[str, Any]:
+    """Check IP against Feodo Tracker C2 botnet blocklist."""
+    ip = (ip or "").strip()
+    if not ip:
+        return {"error": "Feodo Tracker: IP address required."}
+    _feodo_refresh_feed()
+    entry = _feodo_ip_index.get(ip)
+    if entry is None:
+        return {
+            "source": "Feodo Tracker",
+            "ip": ip,
+            "found": False,
+            "message": "IP not found in Feodo Tracker C2 blocklist.",
+            "feed_size": len(_feodo_ip_index),
+            "feed_updated": _feodo_feed_ts,
+        }
+    return {
+        "source": "Feodo Tracker",
+        "ip": ip,
+        "found": True,
+        "malware": entry.get("malware", ""),
+        "status": entry.get("status", ""),
+        "port": entry.get("port"),
+        "hostname": entry.get("hostname", ""),
+        "as_number": entry.get("as_number"),
+        "as_name": entry.get("as_name", ""),
+        "country": entry.get("country", ""),
+        "first_seen": entry.get("first_seen", ""),
+        "last_online": entry.get("last_online", ""),
+        "entry": entry,
+    }
+
+
 
 
 
@@ -14553,4 +14622,140 @@ def query_sans_cloudips() -> Dict[str, Any]:
                     "provider": str(e.get("provider", "") or "")})
     return {"source": "SANS ISC", "category": "cloud", "entries": out}
 
+
+# ---------------------------------------------------------------------------
+# Criminal IP — IP/domain risk intelligence (criminalip.io)
+# Passive read-only. No scans, no active probing.
+# ---------------------------------------------------------------------------
+_CIP_BASE = "https://api.criminalip.io/v1"
+_CIP_CACHE: Dict[str, Any] = {}
+_CIP_TTL = {"hit": 21600, "miss": 1800, "error": 300}
+
+
+def _cip_cache_get(key: str) -> Any:
+    entry = _CIP_CACHE.get(key)
+    if not entry:
+        return None
+    value, stored_at, ttl = entry
+    if time.time() - stored_at > ttl:
+        _CIP_CACHE.pop(key, None)
+        return None
+    return value
+
+
+def _cip_cache_set(key: str, value: Any, ttl: int) -> None:
+    try:
+        _CIP_CACHE[key] = (value, time.time(), ttl)
+    except Exception:
+        pass
+
+
+def _cip_key(api_key: str = "") -> str:
+    for name in ("CRIMINAL_IP_API_KEY", "CRIMINALIP_API_KEY", "MANTIS_CRIMINALIP_KEY"):
+        v = os.environ.get(name, "").strip()
+        if v:
+            return v
+    return (api_key or "").strip()
+
+
+def query_criminalip_ip(ip: str, api_key: str = "") -> Dict[str, Any]:
+    """IP risk summary from Criminal IP — passive read-only."""
+    key = _cip_key(api_key)
+    if not key:
+        return {"error": "Criminal IP: API key required. Get a free key at criminalip.io."}
+    ip = (ip or "").strip()
+    if not ip:
+        return {"error": "Criminal IP: IP address required."}
+    cache_key = f"cip:ip:{ip}"
+    cached = _cip_cache_get(cache_key)
+    if cached is not None:
+        return cached
+    headers = {"x-api-key": key}
+    try:
+        url = f"{_CIP_BASE}/asset/ip/report/summary"
+        resp = requests.get(url, params={"ip": ip}, headers=headers, timeout=15)
+        if resp.status_code == 401:
+            result = {"error": "Criminal IP: Invalid API key."}
+            _cip_cache_set(cache_key, result, _CIP_TTL["error"])
+            return result
+        if resp.status_code == 403:
+            result = {"error": "Criminal IP: API key quota exceeded."}
+            _cip_cache_set(cache_key, result, _CIP_TTL["error"])
+            return result
+        if resp.status_code != 200:
+            result = {"error": f"Criminal IP: HTTP {resp.status_code}"}
+            _cip_cache_set(cache_key, result, _CIP_TTL["error"])
+            return result
+        data = resp.json()
+        result = {
+            "source": "Criminal IP",
+            "ip": ip,
+            "score": data.get("ip_scoring", {}).get("score", ""),
+            "risk_score": data.get("ip_scoring", {}).get("inbound_score", 0),
+            "country": data.get("ip_scoring", {}).get("country", ""),
+            "is_vpn": data.get("is_vpn", False),
+            "is_proxy": data.get("is_proxy", False),
+            "is_tor": data.get("is_tor", False),
+            "is_hosting": data.get("is_hosting", False),
+            "is_scanner": data.get("is_scanner", False),
+            "is_cloud": data.get("is_cloud", False),
+            "open_ports_count": data.get("current_open_ports", {}).get("count", 0),
+            "vulnerabilities_count": data.get("vulnerability_count", 0),
+            "domain_count": data.get("domain", {}).get("count", 0),
+            "summary": data,
+        }
+        ttl = _CIP_TTL["miss"] if data.get("status") == 0 else _CIP_TTL["hit"]
+        _cip_cache_set(cache_key, result, ttl)
+        return result
+    except Exception as exc:
+        result = {"error": f"Criminal IP: {exc}"}
+        _cip_cache_set(cache_key, result, _CIP_TTL["error"])
+        return result
+
+
+def query_criminalip_domain(domain: str, api_key: str = "") -> Dict[str, Any]:
+    """Domain scan report from Criminal IP — passive read-only."""
+    key = _cip_key(api_key)
+    if not key:
+        return {"error": "Criminal IP: API key required. Get a free key at criminalip.io."}
+    domain = normalize_domain(domain or "")
+    if not domain:
+        return {"error": "Criminal IP: domain required."}
+    cache_key = f"cip:domain:{domain}"
+    cached = _cip_cache_get(cache_key)
+    if cached is not None:
+        return cached
+    headers = {"x-api-key": key}
+    try:
+        url = f"{_CIP_BASE}/domain/report/summary"
+        resp = requests.get(url, params={"query": domain}, headers=headers, timeout=15)
+        if resp.status_code == 401:
+            result = {"error": "Criminal IP: Invalid API key."}
+            _cip_cache_set(cache_key, result, _CIP_TTL["error"])
+            return result
+        if resp.status_code == 403:
+            result = {"error": "Criminal IP: API key quota exceeded."}
+            _cip_cache_set(cache_key, result, _CIP_TTL["error"])
+            return result
+        if resp.status_code != 200:
+            result = {"error": f"Criminal IP: HTTP {resp.status_code}"}
+            _cip_cache_set(cache_key, result, _CIP_TTL["error"])
+            return result
+        data = resp.json()
+        result = {
+            "source": "Criminal IP",
+            "domain": domain,
+            "score": data.get("domain_score", {}).get("score", ""),
+            "real_ip_count": data.get("real_ip_count", 0),
+            "ssl_valid": data.get("ssl_detail", {}).get("is_valid", None),
+            "phishing": data.get("is_phishing", False),
+            "malicious": data.get("is_malicious_domain", False),
+            "summary": data,
+        }
+        _cip_cache_set(cache_key, result, _CIP_TTL["hit"])
+        return result
+    except Exception as exc:
+        result = {"error": f"Criminal IP: {exc}"}
+        _cip_cache_set(cache_key, result, _CIP_TTL["error"])
+        return result
 
