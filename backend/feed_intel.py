@@ -107,12 +107,24 @@ def connect(path: str = "") -> sqlite3.Connection:
     return conn
 
 
+_FEED_MIGRATIONS = [
+    "ALTER TABLE feed_indicators ADD COLUMN confidence_score INTEGER DEFAULT 70",
+    "ALTER TABLE feed_indicators ADD COLUMN expires_at INTEGER DEFAULT NULL",
+]
+
+
 def init_db(path: str = "") -> str:
     db_path = path or FEED_DB_PATH
     conn = connect(db_path)
     try:
         conn.executescript(SCHEMA)
         conn.commit()
+        for sql in _FEED_MIGRATIONS:
+            try:
+                conn.execute(sql)
+                conn.commit()
+            except sqlite3.OperationalError:
+                pass  # column already exists
     finally:
         conn.close()
     return db_path
@@ -194,6 +206,70 @@ def _get(url: str, timeout: int = 30, headers: dict = None, cap: int = 0):
         return False, f"{type(e).__name__}"
 
 
+_SOURCE_DEFAULT_TTL_DAYS: dict = {
+    "threatfox": 180,
+    "malwarebazaar": 365,
+    "et_open": 90,
+    "spamhaus": 30,
+    "cins": 30,
+    "blocklist": 30,
+    "tor": 7,
+    "stevenblack": 60,
+    "feodotracker": 90,
+}
+
+_SOURCE_BASE_CONFIDENCE: dict = {
+    "malwarebazaar": 95,
+    "threatfox": 85,
+    "feodotracker": 90,
+    "et_open": 80,
+    "spamhaus": 85,
+    "cins": 70,
+    "blocklist": 65,
+    "tor": 60,
+    "stevenblack": 70,
+}
+
+
+def _confidence_score(source_id: str, conf_text: str, meta: dict) -> int:
+    """Tính confidence score (0–100) từ source và metadata."""
+    # ThreatFox đã có confidence_level trong metadata
+    if "confidence_level" in (meta or {}):
+        try:
+            return max(0, min(100, int(meta["confidence_level"])))
+        except (ValueError, TypeError):
+            pass
+    base = _SOURCE_BASE_CONFIDENCE.get(source_id, 70)
+    # Nếu conf_text có giá trị số
+    if conf_text:
+        try:
+            parsed = float(conf_text)
+            if 0 <= parsed <= 1:
+                return max(0, min(100, int(parsed * 100)))
+            elif 0 <= parsed <= 100:
+                return max(0, min(100, int(parsed)))
+        except (ValueError, TypeError):
+            pass
+    return base
+
+
+def _expires_at(source_id: str, meta: dict) -> int:
+    """Tính expires_at epoch seconds. None nếu không xác định."""
+    # ThreatFox có expire_date trong metadata
+    expire_str = (meta or {}).get("expire_date") or (meta or {}).get("expires")
+    if expire_str:
+        try:
+            import datetime
+            dt = datetime.datetime.fromisoformat(str(expire_str).replace("Z", "+00:00"))
+            return int(dt.timestamp())
+        except Exception:
+            pass
+    days = _SOURCE_DEFAULT_TTL_DAYS.get(source_id)
+    if days:
+        return int(time.time()) + days * 86400
+    return int(time.time()) + 180 * 86400  # default 180 days
+
+
 def _replace_dataset(source_id: str, name: str, source_url: str,
                      indicators: list, networks: list) -> dict:
     """Validate + atomically replace one source's dataset.
@@ -226,12 +302,15 @@ def _replace_dataset(source_id: str, name: str, source_url: str,
         conn.execute("DELETE FROM feed_networks WHERE source = ?", (source_id,))
         for t, v, norm, cat, conf, first, last, meta in indicators:
             try:
+                cscore = _confidence_score(source_id, conf, meta)
+                exp = _expires_at(source_id, meta)
                 conn.execute(
                     "INSERT OR IGNORE INTO feed_indicators (source, indicator_type,"
                     " value, normalized_value, category, confidence, first_seen,"
-                    " last_seen, metadata_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " last_seen, metadata_json, confidence_score, expires_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (source_id, t, v, norm, cat or "", conf or "", first or "",
-                     last or "", json.dumps(meta or {})))
+                     last or "", json.dumps(meta or {}), cscore, exp))
             except sqlite3.Error:
                 continue
         for cidr, plen, asn, cat, meta in networks:
