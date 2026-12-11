@@ -1060,6 +1060,7 @@ def prune_old_messages(days: int = 90) -> int:
 def delete_bot(bot_id: str) -> dict:
     """Stop any running job and permanently remove the bot and its messages."""
     stop_bot(bot_id, paused=False)
+    init_db()
     conn = connect()
     try:
         conn.execute("DELETE FROM tg_messages WHERE bot_id = ?", (bot_id,))

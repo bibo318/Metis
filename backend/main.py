@@ -2388,7 +2388,7 @@ class OrklSearchRequest(BaseModel):
     offset: int = 0
 
 @app.post("/api/vt-relation")
-def vt_relation(req: VTRelationRequest):
+def vt_relation(req: VTRelationRequest, _u: dict = Depends(require_role("viewer"))):
     indicator = (req.indicator or "").strip()
     rel_type = (req.type or "").strip()
     relation = (req.relation or "").strip()
@@ -3310,70 +3310,70 @@ def ransomlook_export(req: RansomLookExportRequest):
     return query_ransomlook_export(req.db, req.ransomlook_key)
 
 @app.post("/api/ransomware-monitor/overview")
-def ransomware_monitor_overview(req: RansomwareMonitorRequest):
+def ransomware_monitor_overview(req: RansomwareMonitorRequest, _u: dict = Depends(require_role("viewer"))):
     return ransomware_monitor_mod.overview(req.days, req.rwlive_key)
 
 @app.post("/api/ransomware-monitor/victims")
-def ransomware_monitor_victims(req: RansomwareMonitorRequest):
+def ransomware_monitor_victims(req: RansomwareMonitorRequest, _u: dict = Depends(require_role("viewer"))):
     return ransomware_monitor_mod.victims_page(_monitor_payload(req))
 
 @app.post("/api/ransomware-monitor/groups")
-def ransomware_monitor_groups(req: RansomwareMonitorRequest):
+def ransomware_monitor_groups(req: RansomwareMonitorRequest, _u: dict = Depends(require_role("viewer"))):
     return ransomware_monitor_mod.groups_page(_monitor_payload(req))
 
 @app.post("/api/ransomware-monitor/group-profile")
-def ransomware_monitor_group_profile(req: RansomwareMonitorRequest):
+def ransomware_monitor_group_profile(req: RansomwareMonitorRequest, _u: dict = Depends(require_role("viewer"))):
     group = (req.group or req.q or "").strip()
     if not group or "\n" in group or "\r" in group or len(group) > 200:
         raise HTTPException(status_code=400, detail="Invalid ransomware group.")
     return ransomware_monitor_mod.group_profile(group, req.rwlive_key, req.days or 365)
 
 @app.post("/api/ransomware-monitor/trends")
-def ransomware_monitor_trends(req: RansomwareMonitorRequest):
+def ransomware_monitor_trends(req: RansomwareMonitorRequest, _u: dict = Depends(require_role("viewer"))):
     return ransomware_monitor_mod.trends(req.days, req.rwlive_key)
 
 @app.post("/api/ransomware-monitor/regions")
-def ransomware_monitor_regions(req: RansomwareMonitorRequest):
+def ransomware_monitor_regions(req: RansomwareMonitorRequest, _u: dict = Depends(require_role("viewer"))):
     return ransomware_monitor_mod.regions_page(_monitor_payload(req))
 
 @app.post("/api/ransomware-monitor/infrastructure")
-def ransomware_monitor_infrastructure(req: RansomwareMonitorRequest):
+def ransomware_monitor_infrastructure(req: RansomwareMonitorRequest, _u: dict = Depends(require_role("viewer"))):
     return ransomware_monitor_mod.infrastructure_page(_monitor_payload(req))
 
 @app.post("/api/ransomware-monitor/ransom-notes")
-def ransomware_monitor_ransom_notes(req: RansomwareMonitorRequest):
+def ransomware_monitor_ransom_notes(req: RansomwareMonitorRequest, _u: dict = Depends(require_role("viewer"))):
     return ransomware_monitor_mod.ransom_notes_page(_monitor_payload(req))
 
 @app.post("/api/ransomware-monitor/negotiations")
-def ransomware_monitor_negotiations(req: RansomwareMonitorRequest):
+def ransomware_monitor_negotiations(req: RansomwareMonitorRequest, _u: dict = Depends(require_role("viewer"))):
     return ransomware_monitor_mod.negotiations_page(_monitor_payload(req))
 
 @app.post("/api/ransomware-monitor/actors")
-def ransomware_monitor_actors(req: RansomwareMonitorRequest):
+def ransomware_monitor_actors(req: RansomwareMonitorRequest, _u: dict = Depends(require_role("viewer"))):
     return ransomware_monitor_mod.actors_page(_monitor_payload(req))
 
 @app.post("/api/ransomware-monitor/crypto")
-def ransomware_monitor_crypto(req: RansomwareMonitorRequest):
+def ransomware_monitor_crypto(req: RansomwareMonitorRequest, _u: dict = Depends(require_role("viewer"))):
     return ransomware_monitor_mod.crypto_page(_monitor_payload(req))
 
 @app.post("/api/ransomware-monitor/ttps-vulnerabilities")
-def ransomware_monitor_ttps_vulnerabilities(req: RansomwareMonitorRequest):
+def ransomware_monitor_ttps_vulnerabilities(req: RansomwareMonitorRequest, _u: dict = Depends(require_role("viewer"))):
     return ransomware_monitor_mod.ttps_vulnerabilities_page(_monitor_payload(req))
 
 @app.post("/api/ransomware-monitor/press-8k")
-def ransomware_monitor_press_8k(req: RansomwareMonitorRequest):
+def ransomware_monitor_press_8k(req: RansomwareMonitorRequest, _u: dict = Depends(require_role("viewer"))):
     return ransomware_monitor_mod.press_8k_page(_monitor_payload(req))
 
 @app.post("/api/ransomware-monitor/detection-iocs")
-def ransomware_monitor_detection_iocs(req: RansomwareMonitorRequest):
+def ransomware_monitor_detection_iocs(req: RansomwareMonitorRequest, _u: dict = Depends(require_role("viewer"))):
     return ransomware_monitor_mod.detection_iocs_page(_monitor_payload(req))
 
 @app.post("/api/ransomware-monitor/csirt-stats")
-def ransomware_monitor_csirt_stats(req: RansomwareMonitorRequest):
+def ransomware_monitor_csirt_stats(req: RansomwareMonitorRequest, _u: dict = Depends(require_role("viewer"))):
     return ransomware_monitor_mod.csirt_stats_page(_monitor_payload(req))
 
 @app.post("/api/ransomware-monitor/watchlist")
-def ransomware_monitor_watchlist(req: RansomwareMonitorRequest):
+def ransomware_monitor_watchlist(req: RansomwareMonitorRequest, _u: dict = Depends(require_role("viewer"))):
     return ransomware_monitor_mod.watchlist_page(_monitor_payload(req))
 
 @app.post("/api/ransomware-monitor/watchlist/add")
@@ -3388,7 +3388,7 @@ def ransomware_monitor_watchlist_delete(req: RansomwareMonitorRequest, _u: dict 
     return ransomware_monitor_mod.watchlist_delete(req.id)
 
 @app.post("/api/rwlive/group-victims")
-def rwlive_group_victims(req: RansomwareLiveRequest):
+def rwlive_group_victims(req: RansomwareLiveRequest, _u: dict = Depends(require_role("viewer"))):
     group = (req.group or req.query or "").strip()
     if not group or "\n" in group or "\r" in group or len(group) > 200:
         raise HTTPException(status_code=400, detail="Invalid ransomware.live group.")
@@ -3401,11 +3401,11 @@ def rwlive_group_victims(req: RansomwareLiveRequest):
     return query_ransomware_live_group_victims(group, req.rwlive_key, limit=req.limit, offset=req.offset, year=req.year, month=req.month, date=req.date)
 
 @app.post("/api/rwlive/recent-victims")
-def rwlive_recent_victims(req: RansomwareLiveRequest):
+def rwlive_recent_victims(req: RansomwareLiveRequest, _u: dict = Depends(require_role("viewer"))):
     return query_ransomware_live_recent_victims(req.rwlive_key, limit=req.limit, offset=req.offset)
 
 @app.post("/api/rwlive/country-victims")
-def rwlive_country_victims(req: RansomwareLiveRequest):
+def rwlive_country_victims(req: RansomwareLiveRequest, _u: dict = Depends(require_role("viewer"))):
     country = (req.country or req.query or "").strip().upper()
     if not re.match(r"^[A-Z]{2}$", country):
         raise HTTPException(status_code=400, detail="ransomware.live country lookup requires an ISO-2 country code.")
@@ -3418,7 +3418,7 @@ def rwlive_country_victims(req: RansomwareLiveRequest):
     return query_ransomware_live_country(country, req.rwlive_key, limit=req.limit, offset=req.offset, year=req.year, month=req.month, date=req.date)
 
 @app.post("/api/rwlive/sector-victims")
-def rwlive_sector_victims(req: RansomwareLiveRequest):
+def rwlive_sector_victims(req: RansomwareLiveRequest, _u: dict = Depends(require_role("viewer"))):
     sector = (req.sector or req.query or "").strip()
     if not sector or "\n" in sector or "\r" in sector or len(sector) > 200:
         raise HTTPException(status_code=400, detail="Invalid ransomware.live sector.")
@@ -3431,7 +3431,7 @@ def rwlive_sector_victims(req: RansomwareLiveRequest):
     return query_ransomware_live_sector(sector, req.rwlive_key, country_code=req.country, limit=req.limit, offset=req.offset, year=req.year, month=req.month, date=req.date)
 
 @app.post("/api/rwlive/cyberattacks")
-def rwlive_cyberattacks(req: RansomwareLiveRequest):
+def rwlive_cyberattacks(req: RansomwareLiveRequest, _u: dict = Depends(require_role("viewer"))):
     country = (req.country or "").strip().upper()
     if country and not re.match(r"^[A-Z]{2}$", country):
         raise HTTPException(status_code=400, detail="ransomware.live country filter requires an ISO-2 country code.")
@@ -3442,19 +3442,19 @@ def rwlive_cyberattacks(req: RansomwareLiveRequest):
     return query_ransomware_live_cyberattacks(req.rwlive_key, recent=not bool(req.year or req.month), limit=req.limit, offset=req.offset, country=country, year=req.year, month=req.month)
 
 @app.post("/api/rwlive/yara")
-def rwlive_yara(req: RansomwareLiveRequest):
+def rwlive_yara(req: RansomwareLiveRequest, _u: dict = Depends(require_role("viewer"))):
     group = (req.group or req.query or "").strip()
     if not group or "\n" in group or "\r" in group or len(group) > 200:
         raise HTTPException(status_code=400, detail="Invalid ransomware.live group.")
     return query_ransomware_live_yara(group, req.rwlive_key)
 
 @app.post("/api/rwlive/victim-detail")
-def rwlive_victim_detail(req: RansomwareLiveRequest):
+def rwlive_victim_detail(req: RansomwareLiveRequest, _u: dict = Depends(require_role("viewer"))):
     victim_id = _require_id(req.victim_id or req.query, "ransomware.live victim ID", _RWLIVE_VICTIM_ID_RE)
     return query_ransomware_live_victim_detail(victim_id, req.rwlive_key)
 
 @app.post("/api/rwlive/iocs")
-def rwlive_iocs(req: RansomwareLiveRequest):
+def rwlive_iocs(req: RansomwareLiveRequest, _u: dict = Depends(require_role("viewer"))):
     group = (req.group or req.query or "").strip()
     if group and ("\n" in group or "\r" in group or len(group) > 200):
         raise HTTPException(status_code=400, detail="Invalid ransomware.live group.")
@@ -3464,7 +3464,7 @@ def rwlive_iocs(req: RansomwareLiveRequest):
     return query_ransomware_live_iocs(group, req.rwlive_key, ioc_type=ioc_type, limit=req.limit, offset=req.offset)
 
 @app.post("/api/rwlive/ransom-notes")
-def rwlive_ransom_notes(req: RansomwareLiveRequest):
+def rwlive_ransom_notes(req: RansomwareLiveRequest, _u: dict = Depends(require_role("viewer"))):
     group = (req.group or req.query or "").strip()
     if not group or "\n" in group or "\r" in group or len(group) > 200:
         raise HTTPException(status_code=400, detail="Invalid ransomware.live group.")
@@ -3474,7 +3474,7 @@ def rwlive_ransom_notes(req: RansomwareLiveRequest):
     return query_ransomware_live_ransom_notes(group, req.rwlive_key, note_name=note_name, limit=req.limit, offset=req.offset)
 
 @app.post("/api/rwlive/negotiations")
-def rwlive_negotiations(req: RansomwareLiveRequest):
+def rwlive_negotiations(req: RansomwareLiveRequest, _u: dict = Depends(require_role("viewer"))):
     group = (req.group or req.query or "").strip()
     if group and ("\n" in group or "\r" in group or len(group) > 200):
         raise HTTPException(status_code=400, detail="Invalid ransomware.live group.")
@@ -3484,15 +3484,15 @@ def rwlive_negotiations(req: RansomwareLiveRequest):
     return query_ransomware_live_negotiations(group, req.rwlive_key, chat_id=chat_id, limit=req.limit, offset=req.offset)
 
 @app.post("/api/rwlive/stats")
-def rwlive_stats(req: RansomwareLiveRequest):
+def rwlive_stats(req: RansomwareLiveRequest, _u: dict = Depends(require_role("viewer"))):
     return query_ransomware_live_stats(req.rwlive_key)
 
 @app.post("/api/rwlive/sectors")
-def rwlive_sectors(req: RansomwareLiveRequest):
+def rwlive_sectors(req: RansomwareLiveRequest, _u: dict = Depends(require_role("viewer"))):
     return query_ransomware_live_sectors(req.rwlive_key)
 
 @app.post("/api/rwlive/validate")
-def rwlive_validate(req: RansomwareLiveRequest):
+def rwlive_validate(req: RansomwareLiveRequest, _u: dict = Depends(require_role("viewer"))):
     return query_ransomware_live_validate(req.rwlive_key)
 
 @app.post("/api/urlscan-downloaded-file")
@@ -4164,7 +4164,7 @@ def cti_article(article_id: int, _u: dict = Depends(require_role("viewer"))):
 
 
 @app.post("/api/cti/article/{article_id}/ai-summary")
-def cti_article_ai_summary(article_id: int):
+def cti_article_ai_summary(article_id: int, _u: dict = Depends(require_role("analyst"))):
     try:
         return ai_mod.summarize_cti_article(int(article_id))
     except (TypeError, ValueError) as e:
@@ -4442,7 +4442,7 @@ def tg_auth_logout(_u: dict = Depends(require_role("admin"))):
 
 
 @app.post("/api/tg/info")
-def tg_bot_info(req: TgValidateRequest):
+def tg_bot_info(req: TgValidateRequest, _u: dict = Depends(require_role("analyst"))):
     out = tg_mod.bot_info(req.token)
     if not out.get("ok"):
         raise HTTPException(status_code=400, detail=out.get("error", "Unable to fetch bot information"))
@@ -4476,7 +4476,7 @@ def tg_bot_get(bot_id: str, _u: dict = Depends(require_role("viewer"))):
 
 
 @app.post("/api/tg/bots/{bot_id}/validate")
-def tg_bot_validate(bot_id: str, req: TgValidateRequest):
+def tg_bot_validate(bot_id: str, req: TgValidateRequest, _u: dict = Depends(require_role("analyst"))):
     # ACTIVE (explicit getMe): validates a pasted token without storing it,
     # or the registered bot's stored credential when no token is supplied.
     bot_id = (bot_id or "").strip()
@@ -4509,7 +4509,7 @@ def tg_bot_validate(bot_id: str, req: TgValidateRequest):
 
 
 @app.post("/api/tg/bots/{bot_id}/diagnose")
-def tg_bot_diagnose(bot_id: str):
+def tg_bot_diagnose(bot_id: str, _u: dict = Depends(require_role("viewer"))):
     # ACTIVE read-only diagnostics (getMe/getWebhookInfo). No state changes.
     token = tg_mod._job_token((bot_id or "").strip())
     if not token:
@@ -4753,31 +4753,31 @@ class LeakLookupReq(BaseModel):
     key: Optional[str] = ""
 
 @app.get("/api/breach-watcher/feed")
-def breach_watcher_feed(page: int = 1, page_size: int = 20, query: str = "", source: str = "", refresh: bool = False):
+def breach_watcher_feed(page: int = 1, page_size: int = 20, query: str = "", source: str = "", refresh: bool = False, _u: dict = Depends(require_role("viewer"))):
     return breach_watcher.get_breach_feed(page=page, page_size=page_size, query=query, source_filter=source, refresh=refresh)
 
 @app.get("/api/breach-watcher/hibp/breaches")
-def breach_watcher_hibp_breaches(search: str = "", refresh: bool = False):
+def breach_watcher_hibp_breaches(search: str = "", refresh: bool = False, _u: dict = Depends(require_role("viewer"))):
     return breach_watcher.get_hibp_breaches(search=search, force_refresh=refresh)
 
 @app.get("/api/breach-watcher/hibp/latest")
-def breach_watcher_hibp_latest(refresh: bool = False):
+def breach_watcher_hibp_latest(refresh: bool = False, _u: dict = Depends(require_role("viewer"))):
     return breach_watcher.get_hibp_latest(force_refresh=refresh)
 
 @app.get("/api/breach-watcher/hibp/dataclasses")
-def breach_watcher_hibp_dataclasses():
+def breach_watcher_hibp_dataclasses(_u: dict = Depends(require_role("viewer"))):
     return breach_watcher.get_hibp_dataclasses()
 
 @app.get("/api/breach-watcher/hibp/breach/{name}")
-def breach_watcher_hibp_breach_name(name: str):
+def breach_watcher_hibp_breach_name(name: str, _u: dict = Depends(require_role("viewer"))):
     return breach_watcher.get_hibp_breach_by_name(name)
 
 @app.post("/api/breach-watcher/leak-lookup/search")
-def breach_watcher_leak_lookup(req: LeakLookupReq):
+def breach_watcher_leak_lookup(req: LeakLookupReq, _u: dict = Depends(require_role("viewer"))):
     return breach_watcher.search_leak_lookup(query=req.query, query_type=req.query_type, key=req.key)
 
 @app.get("/api/breach-watcher/stats")
-def breach_watcher_stats(refresh: bool = False):
+def breach_watcher_stats(refresh: bool = False, _u: dict = Depends(require_role("viewer"))):
     return breach_watcher.get_breach_stats(refresh=refresh)
 
 
