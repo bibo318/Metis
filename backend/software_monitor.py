@@ -153,9 +153,14 @@ def invalidate_summary_cache() -> None:
 
 
 def _auto_scan_loop():
-    """Background thread: tự quét lại tất cả assets mỗi 24 giờ."""
+    """Background thread: tự quét lại tất cả assets theo interval từ settings."""
     while True:
-        time.sleep(86400)  # 24 giờ
+        try:
+            hours = float(get_setting("auto_scan_interval_hours", "24"))
+            hours = max(1.0, min(hours, 168.0))  # 1h–7d
+        except Exception:
+            hours = 24.0
+        time.sleep(hours * 3600)
         try:
             scan_all()
         except Exception:
@@ -239,6 +244,64 @@ def _csv_sanitize(val: str) -> str:
     return val
 
 
+def _build_webhook_payload(title: str, message: str, severity: str,
+                           extra: dict, url: str) -> tuple:
+    """Trả về (payload_dict, headers) theo format phù hợp với URL."""
+    fmt = get_setting("webhook_format", "generic").lower()
+    color_map = {"CRITICAL": "#ff0000", "HIGH": "#ff6600", "MEDIUM": "#ffcc00",
+                 "LOW": "#36a64f"}
+    color = color_map.get(severity.upper(), "#808080")
+    cve_url = extra.get("url", "")
+
+    if fmt == "slack" or ("hooks.slack.com" in url):
+        blocks = [
+            {"type": "header", "text": {"type": "plain_text", "text": title}},
+            {"type": "section", "text": {"type": "mrkdwn", "text": message}},
+        ]
+        if cve_url:
+            blocks.append({"type": "section", "text": {
+                "type": "mrkdwn", "text": f"<{cve_url}|Xem chi tiết trên NVD>"}})
+        payload = {"attachments": [{"color": color, "blocks": blocks,
+                                    "footer": "Metis Software Watch",
+                                    "ts": int(time.time())}]}
+        return payload, {"Content-Type": "application/json"}
+
+    if fmt == "teams" or ("webhook.office.com" in url or "outlook.office" in url):
+        payload = {
+            "@type": "MessageCard",
+            "@context": "http://schema.org/extensions",
+            "summary": title,
+            "themeColor": color.lstrip("#"),
+            "sections": [{"activityTitle": title, "activityText": message,
+                          "facts": [{"name": k, "value": str(v)}
+                                    for k, v in extra.items()
+                                    if k not in ("url",) and v]}],
+            "potentialAction": ([{"@type": "OpenUri", "name": "Xem NVD",
+                                   "targets": [{"os": "default", "uri": cve_url}]}]
+                                 if cve_url else []),
+        }
+        return payload, {"Content-Type": "application/json"}
+
+    if fmt == "discord" or ("discord.com/api/webhooks" in url or "discordapp.com/api/webhooks" in url):
+        int_color = int(color.lstrip("#"), 16)
+        fields = [{"name": k.replace("_", " ").title(), "value": str(v), "inline": True}
+                  for k, v in extra.items() if k not in ("url",) and v]
+        payload = {"embeds": [{"title": title, "description": message,
+                                "color": int_color, "fields": fields,
+                                "footer": {"text": "Metis Software Watch"},
+                                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                                "url": cve_url or None}]}
+        return payload, {"Content-Type": "application/json"}
+
+    # generic + ntfy
+    headers = {"Content-Type": "application/json"}
+    if "ntfy.sh" in url:
+        headers["Title"] = title
+        headers["Priority"] = "urgent" if severity == "CRITICAL" else "high"
+    payload = {"title": title, "message": message, **extra}
+    return payload, headers
+
+
 def notify_webhook(cve_id: str, software_name: str, environment: str, severity: str,
                    is_kev: bool, epss: float, fixed_version: str = "") -> None:
     url = get_setting("webhook_url", "")
@@ -248,21 +311,19 @@ def notify_webhook(cve_id: str, software_name: str, environment: str, severity: 
     if not _validate_webhook_url(url):
         logger.warning("Webhook URL bị từ chối (nội bộ/không hợp lệ): %s", url[:80])
         return
-    payload = {
-        "title": f"\U0001f534 CVE Mới: {cve_id}",
-        "message": (
-            f"{severity} • {software_name} ({environment}) • EPSS: {epss*100:.0f}%"
-            f"{' • KEV' if is_kev else ''}"
-            f"{(' • Fix: ' + fixed_version) if fixed_version else ''}"
-        ),
+    title = f"\U0001f534 CVE Mới: {cve_id}"
+    message = (
+        f"{severity} • {software_name} ({environment}) • EPSS: {epss*100:.0f}%"
+        f"{' • KEV' if is_kev else ''}"
+        f"{(' • Fix: ' + fixed_version) if fixed_version else ''}"
+    )
+    extra = {
         "cve": cve_id, "software": software_name, "environment": environment,
-        "severity": severity, "is_kev": is_kev, "epss": epss, "fixed_version": fixed_version,
+        "severity": severity, "is_kev": is_kev, "epss": epss,
+        "fixed_version": fixed_version,
         "url": f"https://nvd.nist.gov/vuln/detail/{cve_id}",
     }
-    headers = {"Content-Type": "application/json"}
-    if "ntfy.sh" in url:
-        headers["Title"] = f"CVE Mới: {cve_id}"
-        headers["Priority"] = "urgent" if severity == "CRITICAL" else "high"
+    payload, headers = _build_webhook_payload(title, message, severity, extra, url)
 
     def _send():
         try:
@@ -302,18 +363,16 @@ def notify_kev_deadline_webhook(cve_id: str, software_name: str, environment: st
     if not _validate_webhook_url(url):
         return
     urgency = "hôm nay" if days_left <= 0 else f"còn {days_left} ngày"
-    payload = {
-        "title": f"⚠ KEV Deadline: {cve_id}",
-        "message": (
-            f"CVE {cve_id} • {software_name} ({environment}) • KEV deadline {urgency} ({kev_due_date})"
-        ),
+    title = f"⚠ KEV Deadline: {cve_id}"
+    message = f"CVE {cve_id} • {software_name} ({environment}) • KEV deadline {urgency} ({kev_due_date})"
+    extra = {
         "cve": cve_id, "software": software_name, "environment": environment,
         "kev_due_date": kev_due_date, "days_left": days_left,
         "url": f"https://nvd.nist.gov/vuln/detail/{cve_id}",
     }
-    headers = {"Content-Type": "application/json"}
+    payload, headers = _build_webhook_payload(title, message, "CRITICAL", extra, url)
     if "ntfy.sh" in url:
-        headers["Title"] = f"KEV Deadline: {cve_id}"
+        headers["Title"] = title
         headers["Priority"] = "urgent"
     try:
         import ssl
@@ -1483,3 +1542,86 @@ def get_summary() -> Dict:
         return result
     finally:
         conn.close()
+
+
+# ── SBOM Import ───────────────────────────────────────────────────────────────
+
+def _purl_to_cve_term(name: str, version: str, purl: str) -> str:
+    """Tạo CVE search term từ package URL hoặc tên component."""
+    if purl:
+        # purl format: pkg:type/namespace/name@version
+        try:
+            path = purl.split("pkg:", 1)[-1].split("@")[0]
+            parts = path.split("/")
+            pkg_name = parts[-1] if parts else name
+            return f"{pkg_name} {version}".strip()
+        except Exception:
+            pass
+    return f"{name} {version}".strip()
+
+
+def import_sbom_cyclonedx(sbom_data: dict, environment: str = "production",
+                           system_name: str = "SBOM Import") -> dict:
+    """Parse CycloneDX JSON SBOM → tạo sw_assets.
+
+    Supports CycloneDX 1.4+ JSON format (components array).
+    """
+    if not isinstance(sbom_data, dict):
+        return {"ok": False, "error": "Invalid SBOM data: expected JSON object"}
+
+    # Lấy metadata từ SBOM nếu có
+    metadata = sbom_data.get("metadata", {})
+    sbom_component = metadata.get("component", {})
+    if sbom_component.get("name"):
+        system_name = sbom_component["name"]
+
+    components = sbom_data.get("components", [])
+    if not isinstance(components, list):
+        return {"ok": False, "error": "Invalid SBOM: 'components' must be a list"}
+
+    created = 0
+    skipped = 0
+    errors = []
+
+    for comp in components:
+        if not isinstance(comp, dict):
+            skipped += 1
+            continue
+
+        name = str(comp.get("name", "") or "").strip()
+        version = str(comp.get("version", "") or "").strip()
+        if not name or not version:
+            skipped += 1
+            continue
+
+        vendor = str(comp.get("publisher") or comp.get("group") or "").strip()
+        purl = str(comp.get("purl", "") or "").strip()
+        comp_type = str(comp.get("type", "library") or "library").strip()
+        notes = f"type:{comp_type}"
+        if purl:
+            notes += f" purl:{purl}"
+
+        cve_term = _purl_to_cve_term(name, version, purl)
+
+        try:
+            add_asset(
+                system_name=system_name,
+                environment=environment,
+                software_name=name,
+                vendor=vendor,
+                version=version,
+                notes=notes,
+                cve_search_term=cve_term,
+            )
+            created += 1
+        except Exception as exc:
+            errors.append({"name": name, "version": version, "error": str(exc)})
+            skipped += 1
+
+    return {
+        "ok": True,
+        "created": created,
+        "skipped": skipped,
+        "total": len(components),
+        "errors": errors[:20],
+    }

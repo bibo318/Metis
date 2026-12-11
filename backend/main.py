@@ -806,6 +806,30 @@ async def sw_preview_import_csv(file: UploadFile = File(...), user: dict = Depen
     except Exception as exc:
         raise HTTPException(500, "Lỗi xử lý yêu cầu, vui lòng thử lại.")
 
+@app.post("/api/software-watch/import/sbom")
+async def sw_import_sbom(
+    file: UploadFile = File(...),
+    environment: str = "production",
+    user: dict = Depends(require_role("analyst"))
+):
+    """Import CycloneDX JSON SBOM → tạo sw_assets tự động."""
+    MAX_SBOM_BYTES = 10 * 1024 * 1024  # 10MB
+    fname = (file.filename or "").lower()
+    if not (fname.endswith(".json") or fname.endswith(".cdx.json") or fname.endswith(".bom")):
+        raise HTTPException(400, "Chỉ chấp nhận file CycloneDX JSON (.json, .cdx.json, .bom)")
+    try:
+        content = await file.read(MAX_SBOM_BYTES + 1)
+        if len(content) > MAX_SBOM_BYTES:
+            raise HTTPException(413, "File SBOM quá lớn (tối đa 10MB)")
+        import json as _json
+        sbom_data = _json.loads(content.decode("utf-8", errors="replace"))
+        env = (environment or "production").strip()[:64]
+        return sw_mod.import_sbom_cyclonedx(sbom_data, environment=env)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(500, f"Lỗi xử lý SBOM: {exc}")
+
 @app.get("/api/software-watch/export")
 def sw_export_csv(user: dict = Depends(require_role("viewer"))):
     try:
@@ -1009,6 +1033,9 @@ def sw_get_settings(user: dict = Depends(require_role("viewer"))):
         "webhook_url": sw_mod.get_setting("webhook_url", ""),
         "webhook_enabled": sw_mod.get_setting("webhook_enabled", "1") == "1",
         "webhook_epss_threshold": float(sw_mod.get_setting("webhook_epss_threshold", "0.5")),
+        "webhook_format": sw_mod.get_setting("webhook_format", "generic"),
+        "auto_scan_interval_hours": float(sw_mod.get_setting("auto_scan_interval_hours", "24")),
+        "auto_scan_enabled": sw_mod.get_setting("auto_scan_enabled", "1") == "1",
     }
 
 
@@ -1027,6 +1054,19 @@ def sw_save_settings(payload: dict = Body(...), user: dict = Depends(require_rol
         except (ValueError, TypeError):
             threshold = 0.5
         sw_mod.save_setting("webhook_epss_threshold", str(threshold))
+    if "webhook_format" in payload:
+        fmt = str(payload["webhook_format"]).strip().lower()
+        if fmt not in {"generic", "slack", "teams", "discord"}:
+            fmt = "generic"
+        sw_mod.save_setting("webhook_format", fmt)
+    if "auto_scan_interval_hours" in payload:
+        try:
+            hours = max(1.0, min(168.0, float(payload["auto_scan_interval_hours"])))
+        except (ValueError, TypeError):
+            hours = 24.0
+        sw_mod.save_setting("auto_scan_interval_hours", str(hours))
+    if "auto_scan_enabled" in payload:
+        sw_mod.save_setting("auto_scan_enabled", "1" if payload["auto_scan_enabled"] else "0")
     return {"ok": True}
 
 
