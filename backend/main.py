@@ -73,6 +73,7 @@ import tempfile
 import subprocess
 from intel_query import do_domain_intel, do_ip_intel, do_hash_intel, do_keyword_intel, do_url_intel, do_infra_intel, is_ip, is_hash, is_domain, is_url, normalize_domain, normalize_ip, normalize_url, query_vt_relation, query_urlscan_downloaded_file, query_threatfox_ioc, query_otx_pulse_indicators, query_triage_overview, query_triage_summary, query_triage_static, query_triage_behavioral, get_source_metadata, query_cb_search, query_cb_ioc_search, query_cb_threats, query_cb_cves,     query_ransomlook_group_or_search, query_ransomlook_actor_or_search, query_ransomlook_posts, query_ransomlook_export, query_ha_report, query_ransomware_live_group_victims, query_ransomware_live_recent_victims, query_ransomware_live_country, query_ransomware_live_sector, query_ransomware_live_cyberattacks, query_ransomware_live_yara, query_ransomware_live_victim_detail, query_ransomware_live_iocs, query_ransomware_live_ransom_notes, query_ransomware_live_negotiations,     query_ransomware_live_stats, query_ransomware_live_sectors, query_ransomware_live_validate, query_abuseipdb_reports, query_urlscan_result, query_urlscan_hash, query_urlscan_keyword, query_urlscan_infra, query_urlscan, query_malshare_limit, query_malshare_feed, query_twitter_search, query_twitter_tweet, query_twitter_replies, query_twitter_quotes, query_twitter_thread, query_twitter_user, query_twitter_user_search, query_twitter_user_tweets, query_twitter_follower_ids, query_dnsdumpster, query_dnsdumpster_map, query_orkl, query_orkl_library_entry, query_orkl_report_sha1, query_orkl_threat_actors, query_orkl_threat_actor, query_orkl_sources, query_orkl_source, query_orkl_news, query_validin_lazy, query_validin_fingerprint, query_validin_threat, query_validin_infra
 import pocindex_mod
+import stix_export as _stix_mod
 from intel_query import (
     query_github_search, query_github_repo,
     query_github_commits, query_github_commit_detail, query_github_readme,
@@ -5415,6 +5416,50 @@ def ai_case_export_json(case_id: str, _user: dict = Depends(require_role("viewer
     except Exception as e:
         logger.exception("MANTIS AI case JSON export failed")
         raise HTTPException(status_code=500, detail="MANTIS AI case JSON export failed.")
+
+@app.get("/api/ai/case/{case_id}/export/stix")
+def ai_case_export_stix(case_id: str, _user: dict = Depends(require_role("viewer"))):
+    """Export AI case thành STIX 2.1 Bundle JSON."""
+    from fastapi.responses import Response
+    try:
+        case = ai_case_mod.get_case(case_id)
+        evidence = case.get("steps", [])
+        bundle = _stix_mod.case_to_stix_bundle(case, evidence)
+        import json as _json
+        return Response(
+            content=_json.dumps(bundle, indent=2).encode("utf-8"),
+            media_type="application/stix+json",
+            headers={"Content-Disposition": f"attachment; filename=\"metis_case_{case_id}.stix2.json\""},
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception:
+        logger.exception("STIX export failed for case %s", case_id)
+        raise HTTPException(status_code=500, detail="STIX export failed.")
+
+
+class StixExportRequest(BaseModel):
+    indicators: List[str] = Field(default_factory=list)
+    source_name: str = "Metis TI Platform"
+
+
+@app.post("/api/export/stix")
+def export_stix(req: StixExportRequest, _user: dict = Depends(require_role("viewer"))):
+    """Export danh sách IOC thành STIX 2.1 Bundle."""
+    from fastapi.responses import Response
+    indicators = [str(i).strip() for i in (req.indicators or []) if str(i).strip()][:500]
+    if not indicators:
+        raise HTTPException(status_code=400, detail="Không có indicator nào để export.")
+    bundle = _stix_mod.iocs_to_stix_bundle(indicators, source_name=req.source_name)
+    if "error" in bundle:
+        raise HTTPException(status_code=503, detail=bundle["error"])
+    import json as _json
+    return Response(
+        content=_json.dumps(bundle, indent=2).encode("utf-8"),
+        media_type="application/stix+json",
+        headers={"Content-Disposition": "attachment; filename=\"metis_export.stix2.json\""},
+    )
+
 
 class AiCaseAeadRequest(BaseModel):
     case_id: str = ""

@@ -15,5 +15,7 @@ dnfile>=0.17.0
 Pillow>=10.0.0
 reportlab>=4.0.0
 openai>=1.0.0
+stix2>=3.0.0
+taxii2-client>=2.3.0
 # Optional: ssdeep fuzzy hashing requires libfuzzy/fuzzy.h native headers.
 # Install libfuzzy first, then install ssdeep manually if ssdeep scoring is needed.
