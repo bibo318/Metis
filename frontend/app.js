@@ -2191,6 +2191,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
     const leakixKeyInput = document.getElementById('leakix-key');
+    const criminalipKeyInput = document.getElementById('criminalip-key');
 
 
 
@@ -2219,6 +2220,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
     if (leakixKeyInput) leakixKeyInput.value = localStorage.getItem('ioc_leakix_key') || '';
+    if (criminalipKeyInput) criminalipKeyInput.value = localStorage.getItem('ioc_criminalip_key') || '';
 
 
 
@@ -3324,6 +3326,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
             if (leakixKeyInput) await _saveKey('leakix', leakixKeyInput.value);
+            if (criminalipKeyInput) await _saveKey('criminalip', criminalipKeyInput.value);
 
 
 
@@ -3804,6 +3807,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
             { id: 'sans', label: 'SANS ISC', icon: 'fa-solid fa-shield-halved', key: null },
+            { id: 'feodotracker', label: 'Feodo Tracker', icon: 'fa-solid fa-spider', key: null },
+            { id: 'criminalip', label: 'Criminal IP', icon: 'fa-solid fa-fingerprint', key: 'criminalip', requires_api_key: false, optional_api_key: true },
 
 
 
@@ -4123,6 +4128,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
             { id: 'greynoise', label: 'GreyNoise', icon: 'fa-solid fa-cloud-bolt', key: 'greynoise', requires_api_key: false, optional_api_key: true },
 
+            { id: 'feodotracker', label: 'Feodo Tracker', icon: 'fa-solid fa-spider', key: null },
+            { id: 'criminalip', label: 'Criminal IP', icon: 'fa-solid fa-fingerprint', key: 'criminalip', requires_api_key: false, optional_api_key: true },
 
 
             { id: 'ripe', label: 'RIPEstat', icon: 'fa-solid fa-network-wired', key: null },
@@ -4542,7 +4549,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
         greynoise: 'infrastructure',
-
+        feodotracker: 'ip_reputation',
+        criminalip: 'ip_reputation',
 
 
         crtsh: 'infrastructure',
@@ -4716,7 +4724,7 @@ const KEY_STORE = {
 
 
         greynoise: () => localStorage.getItem('ioc_greynoise_key') || '',
-
+        criminalip: () => localStorage.getItem('ioc_criminalip_key') || '',
 
 
         leakix: () => localStorage.getItem('ioc_leakix_key') || '',
@@ -37197,6 +37205,8 @@ const renderVtExtendedInfo = (data) => {
 
 
         if (titleText.startsWith('SANS ISC') || lower.includes('sans isc') || lower.includes('sans')) return 'SANS ISC';
+        if (titleText.startsWith('Feodo Tracker') || lower.includes('feodotracker') || lower.includes('feodo')) return 'Feodo Tracker';
+        if (titleText.startsWith('Criminal IP') || lower.includes('criminalip') || lower.includes('criminal ip')) return 'Criminal IP';
 
 
 
@@ -38329,7 +38339,8 @@ const renderVtExtendedInfo = (data) => {
 
 
         'SANS ISC': ['sans'],
-
+        'Feodo Tracker': ['feodotracker'],
+        'Criminal IP': ['criminalip'],
 
 
         'Shodan': ['shodan'],
@@ -45155,6 +45166,88 @@ const renderVtExtendedInfo = (data) => {
 
 
 
+
+    const renderFeodoTracker = (data) => {
+        if (data.error) return renderError(data.error);
+        if (data.found === false) return `<div class="hash-intel-empty" style="display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-circle-check" style="color:#34d399;"></i><span>Không có trong Feodo Tracker C2 blocklist.</span></div>`;
+        if (!data.found) return renderNoData('Không có dữ liệu Feodo Tracker');
+
+        const malwareBg = { emotet:'rgba(239,68,68,0.12)', qakbot:'rgba(249,115,22,0.12)', dridex:'rgba(168,85,247,0.12)', bazarloader:'rgba(239,68,68,0.12)', trickbot:'rgba(59,130,246,0.12)' };
+        const malware = (data.malware || '').toLowerCase();
+        const bg = malwareBg[malware] || 'rgba(239,68,68,0.12)';
+        const statusColor = (data.status || '').toLowerCase() === 'online' ? '#ef4444' : '#f97316';
+
+        return `<div style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <span style="font-family:var(--font-mono);font-size:1rem;font-weight:700;color:var(--text-main);">${esc(data.ip || '')}</span>
+                <span style="background:rgba(239,68,68,0.15);border:1px solid rgba(239,68,68,0.5);color:#ef4444;padding:3px 12px;border-radius:20px;font-size:0.78rem;font-weight:700;"><i class="fa-solid fa-spider" style="margin-right:4px;"></i>C2 Botnet</span>
+                ${data.status ? `<span style="color:${statusColor};font-size:0.8rem;font-weight:600;"><i class="fa-solid fa-circle" style="font-size:0.5rem;margin-right:4px;"></i>${esc(data.status)}</span>` : ''}
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;">
+                ${data.malware ? `<div style="background:${bg};border:1px solid rgba(239,68,68,0.3);border-radius:6px;padding:10px;"><div style="font-size:0.68rem;color:var(--text-muted);text-transform:uppercase;margin-bottom:3px;">Malware Family</div><div style="font-weight:700;font-size:0.9rem;color:#ef4444;">${esc(data.malware)}</div></div>` : ''}
+                ${data.port ? `<div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:6px;padding:10px;"><div style="font-size:0.68rem;color:var(--text-muted);text-transform:uppercase;margin-bottom:3px;">Port C2</div><div style="font-family:var(--font-mono);font-weight:700;font-size:0.9rem;">${esc(String(data.port))}</div></div>` : ''}
+                ${data.country ? `<div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:6px;padding:10px;"><div style="font-size:0.68rem;color:var(--text-muted);text-transform:uppercase;margin-bottom:3px;">Country</div><div style="font-weight:600;">${esc(data.country)}</div></div>` : ''}
+                ${data.as_name ? `<div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:6px;padding:10px;"><div style="font-size:0.68rem;color:var(--text-muted);text-transform:uppercase;margin-bottom:3px;">ASN</div><div style="font-size:0.82rem;">${esc(data.as_name)}${data.as_number ? ` <span style="font-family:var(--font-mono);color:var(--text-muted);">AS${esc(String(data.as_number))}</span>` : ''}</div></div>` : ''}
+            </div>
+            ${data.hostname ? `<div class="vt-engine-row"><span>Hostname</span><span style="font-family:var(--font-mono);">${esc(data.hostname)}</span></div>` : ''}
+            ${data.first_seen ? `<div class="vt-engine-row"><span>Lần đầu thấy</span><span style="font-family:var(--font-mono);">${esc(data.first_seen)}</span></div>` : ''}
+            ${data.last_online ? `<div class="vt-engine-row"><span>Lần cuối online</span><span style="font-family:var(--font-mono);">${esc(data.last_online)}</span></div>` : ''}
+            <div style="font-size:0.72rem;color:var(--text-muted);margin-top:2px;">Nguồn: <a href="https://feodotracker.abuse.ch/" target="_blank" rel="noopener" style="color:var(--accent);">Feodo Tracker (abuse.ch)</a> — C2 botnet IP blocklist, cập nhật theo thời gian thực.</div>
+        </div>`;
+    };
+
+    const renderCriminalIP = (data) => {
+        if (data.error) return renderError(data.error);
+        if (!data || (!data.ip && !data.domain && !data.query)) return renderNoData('Không có dữ liệu Criminal IP');
+
+        const riskLevel = (data.score?.inbound?.label || data.risk_level || data.score?.label || '').toLowerCase();
+        const riskColors = { critical:'#ef4444', high:'#f97316', medium:'#eab308', low:'#34d399', safe:'#34d399', unknown:'#94a3b8' };
+        const riskColor = riskColors[riskLevel] || '#94a3b8';
+        const riskScore = data.score?.inbound?.score ?? data.risk_score ?? data.score?.score ?? null;
+        const indicator = data.ip || data.domain || data.query || '';
+
+        let html = `<div style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <span style="font-family:var(--font-mono);font-size:1rem;font-weight:700;color:var(--text-main);">${esc(indicator)}</span>
+                ${riskLevel ? `<span style="background:${riskColor}22;border:1px solid ${riskColor}66;color:${riskColor};padding:3px 12px;border-radius:20px;font-size:0.78rem;font-weight:700;text-transform:uppercase;">${esc(riskLevel)}</span>` : ''}
+                ${riskScore !== null ? `<span style="font-size:0.82rem;color:var(--text-muted);">Score: <strong style="color:${riskColor};">${riskScore}</strong>/100</span>` : ''}
+            </div>`;
+
+        const issues = data.issues || data.tags || data.type || [];
+        if (Array.isArray(issues) && issues.length) {
+            html += `<div style="display:flex;flex-wrap:wrap;gap:6px;">` +
+                issues.slice(0,12).map(t => `<span style="background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.3);color:#f87171;padding:2px 8px;border-radius:12px;font-size:0.72rem;">${esc(String(t))}</span>`).join('') +
+                `</div>`;
+        }
+
+        const grid = [];
+        if (data.country) grid.push(['Country', esc(data.country)]);
+        if (data.organization || data.org) grid.push(['Org', esc(data.organization || data.org)]);
+        if (data.as_name || data.asn) grid.push(['ASN', esc((data.as_name||data.asn||'') + (data.as_number ? ` AS${data.as_number}` : ''))]);
+        if (data.open_ports?.count !== undefined) grid.push(['Ports', esc(String(data.open_ports.count))]);
+        if (data.abuse_record_count !== undefined) grid.push(['Abuse Records', esc(String(data.abuse_record_count))]);
+
+        if (grid.length) {
+            html += `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;">` +
+                grid.map(([label, val]) => `<div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:6px;padding:10px;"><div style="font-size:0.68rem;color:var(--text-muted);text-transform:uppercase;margin-bottom:3px;">${label}</div><div style="font-size:0.85rem;font-weight:600;">${val}</div></div>`).join('') +
+                `</div>`;
+        }
+
+        const cves = data.vulnerability?.items || data.cves || [];
+        if (Array.isArray(cves) && cves.length) {
+            html += `<div><div style="font-size:0.75rem;color:var(--text-muted);margin-bottom:5px;font-weight:600;text-transform:uppercase;">CVEs phát hiện (${cves.length})</div>` +
+                cves.slice(0,10).map(c => {
+                    const cid = c.cve_id || c.id || c;
+                    return `<span style="font-family:var(--font-mono);font-size:0.78rem;background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.25);color:#fca5a5;padding:2px 7px;border-radius:4px;margin:2px;display:inline-block;">${esc(String(cid))}</span>`;
+                }).join('') +
+                (cves.length > 10 ? `<span style="font-size:0.72rem;color:var(--text-muted);margin-left:4px;">+${cves.length - 10} more</span>` : '') +
+                `</div>`;
+        }
+
+        html += `<div style="font-size:0.72rem;color:var(--text-muted);margin-top:2px;">Nguồn: <a href="https://www.criminalip.io/" target="_blank" rel="noopener" style="color:var(--accent);">Criminal IP (AI SPERA)</a> — IP/domain risk intelligence.</div>
+        </div>`;
+        return html;
+    };
 
     const renderInfraMerged = (oses) => {
 
@@ -54589,6 +54682,15 @@ const renderVtExtendedInfo = (data) => {
 
         }
 
+        if (data.feodotracker) {
+            hasData = true;
+            wrapper.appendChild(createIntelCard('Feodo Tracker', 'fa-solid fa-spider', renderFeodoTracker(data.feodotracker)));
+        }
+
+        if (data.criminalip) {
+            hasData = true;
+            wrapper.appendChild(createIntelCard('Criminal IP', 'fa-solid fa-fingerprint', renderCriminalIP(data.criminalip)));
+        }
 
 
 
@@ -55616,7 +55718,7 @@ if (data.misp) {
 
 
         const leakix_key = localStorage.getItem('ioc_leakix_key') || '';
-
+        const criminalip_key = localStorage.getItem('ioc_criminalip_key') || '';
 
 
         const phishstats_key = localStorage.getItem('ioc_phishstats_key') || '';
@@ -55917,7 +56019,7 @@ if (data.misp) {
 
 
                     leakix_key: leakix_key,
-
+                    criminalip_key: criminalip_key,
 
 
                     phishstats_key: phishstats_key,
