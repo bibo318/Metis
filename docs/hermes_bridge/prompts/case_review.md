@@ -1,6 +1,6 @@
-# MANTIS Case Review
+# Metis Case Review
 
-Goal: inspect an existing MANTIS case workspace and produce a clear analyst assessment.
+Goal: inspect an existing Metis case workspace and produce a clear analyst assessment.
 
 Use this workflow:
 
@@ -11,7 +11,7 @@ Use this workflow:
 
 Rules:
 
-- Do not run the MANTIS case agent or execute provider enrichment through the Hermes bridge.
+- Do not run the Metis case agent or execute provider enrichment through the Hermes bridge.
 - Keep observations, claims, relationships, pivots, rejected pivots, and hypotheses separate.
 - Highlight contradictions, evidence gaps, and noisy pivots.
 - Use evidence ids from the case and tool results whenever possible.

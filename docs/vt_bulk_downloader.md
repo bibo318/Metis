@@ -1,6 +1,6 @@
 # VirusTotal Bulk Samples Downloader
 
-The **VirusTotal Bulk Samples Downloader** in MANTIS is a high-throughput malware acquisition workbench. It enables threat analysts, reverse engineers, and incident responders to download batches of malicious binaries from VirusTotal by cryptographic hash, saving them directly to a local working folder or packaging them into an AES-encrypted ZIP archive.
+The **VirusTotal Bulk Samples Downloader** in Metis is a high-throughput malware acquisition workbench. It enables threat analysts, reverse engineers, and incident responders to download batches of malicious binaries from VirusTotal by cryptographic hash, saving them directly to a local working folder or packaging them into an AES-encrypted ZIP archive.
 
 ---
 
@@ -44,7 +44,7 @@ flowchart TD
 #### A. Direct to Local Folder
 * Uses the modern browser **File System Access API** (`window.showDirectoryPicker()`).
 * Prompts the analyst to select a local destination folder on disk.
-* Each sample is streamed directly from the VirusTotal API through the MANTIS backend into the target directory as `<hash>.bin`.
+* Each sample is streamed directly from the VirusTotal API through the Metis backend into the target directory as `<hash>.bin`.
 * **Zero Browser Memory Bloat**: Files stream in real-time without buffering large multi-megabyte payloads in browser RAM, making it optimal for large executable and installer downloads.
 
 #### B. Password-Protected Encrypted ZIP
@@ -76,7 +76,7 @@ flowchart TD
 * The download action remains locked until the consent box is checked.
 
 ### 6. Seamless Workflow Integration
-* **VT Live Hunt Monitoring**: When monitoring VirusTotal Live Hunts or Notifications in MANTIS, clicking **Send to Downloader** on any detected threat instantly navigates to the Samples Downloader tab and pre-fills the hash.
+* **VT Live Hunt Monitoring**: When monitoring VirusTotal Live Hunts or Notifications in Metis, clicking **Send to Downloader** on any detected threat instantly navigates to the Samples Downloader tab and pre-fills the hash.
 * **IOC Search**: Direct links from VirusTotal IOC lookup cards let analysts pivot from hash intelligence to sample acquisition.
 * **AI Binary Analysis Lab Handoff**: Downloaded samples can be uploaded immediately into the **AI Binary Analysis Lab** for static decompilation and automated reverse engineering.
 

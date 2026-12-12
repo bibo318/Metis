@@ -1,6 +1,6 @@
 # CTI Article Analysis
 
-Goal: analyze one MANTIS CTI article and turn it into structured analyst context.
+Goal: analyze one Metis CTI article and turn it into structured analyst context.
 
 Use this workflow:
 

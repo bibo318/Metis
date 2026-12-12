@@ -1,4 +1,4 @@
-"""Minimal stdio MCP server for Hermes -> MANTIS.
+"""Minimal stdio MCP server for Hermes -> Metis.
 
 The server exposes the same read-only tools as the HTTP agent bridge. It uses
 line-delimited JSON-RPC over stdin/stdout and keeps all operational logs away
@@ -140,7 +140,7 @@ def main() -> int:
     try:
         local_agent_identity()
     except Exception as exc:
-        print(f"MANTIS MCP bridge disabled: {exc}", file=sys.stderr)
+        print(f"Metis MCP bridge disabled: {exc}", file=sys.stderr)
         return 2
 
     for line in sys.stdin:

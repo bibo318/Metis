@@ -10,7 +10,7 @@ PROMPT_DIR = Path(__file__).resolve().parent.parent / "docs" / "hermes_bridge" /
 PROMPTS: Dict[str, Dict[str, Any]] = {
     "mantis_cti_analyst": {
         "file": "mantis_cti_analyst.md",
-        "description": "General operating instructions for using MANTIS as a passive CTI and OSINT tool server.",
+        "description": "General operating instructions for using Metis as a passive CTI and OSINT tool server.",
         "arguments": [
             {"name": "task", "description": "Analyst task or question to answer.", "required": False},
             {"name": "scope", "description": "Allowed investigation scope.", "required": False},
@@ -18,7 +18,7 @@ PROMPTS: Dict[str, Dict[str, Any]] = {
     },
     "ioc_triage": {
         "file": "ioc_triage.md",
-        "description": "Evidence-backed IOC triage workflow using local CTI, MISP, and MANTIS lookup tools.",
+        "description": "Evidence-backed IOC triage workflow using local CTI, MISP, and Metis lookup tools.",
         "arguments": [
             {"name": "indicator", "description": "IOC to investigate.", "required": True},
             {"name": "indicator_type", "description": "Optional type: auto, domain, ip, url, hash, or keyword.", "required": False},
@@ -35,7 +35,7 @@ PROMPTS: Dict[str, Dict[str, Any]] = {
         "file": "cti_article_analysis.md",
         "description": "Analyze a CTI article, extract IOCs, and recommend evidence-backed pivots.",
         "arguments": [
-            {"name": "article_id", "description": "MANTIS CTI article id.", "required": True},
+            {"name": "article_id", "description": "Metis CTI article id.", "required": True},
         ],
     },
     "yara_rule_hunting": {
@@ -54,9 +54,9 @@ PROMPTS: Dict[str, Dict[str, Any]] = {
     },
     "case_review": {
         "file": "case_review.md",
-        "description": "Review an existing MANTIS case workspace and produce an evidence-backed analyst assessment.",
+        "description": "Review an existing Metis case workspace and produce an evidence-backed analyst assessment.",
         "arguments": [
-            {"name": "case_id", "description": "MANTIS case id to review.", "required": True},
+            {"name": "case_id", "description": "Metis case id to review.", "required": True},
         ],
     },
 }

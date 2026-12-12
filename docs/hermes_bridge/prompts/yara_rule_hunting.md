@@ -1,4 +1,4 @@
-# YARA Rule Hunting With MANTIS
+# YARA Rule Hunting With Metis
 
 Goal: use local YARA rule metadata and source as analyst context for detection engineering and CTI pivots.
 
@@ -11,10 +11,10 @@ Use this workflow:
 
 Rules:
 
-- Do not claim a sample matches a rule unless MANTIS provides an actual scan result.
+- Do not claim a sample matches a rule unless Metis provides an actual scan result.
 - Treat rule names and metadata as detection context, not ground-truth attribution.
 - Highlight repository coverage and missing/failed indexes as source-health caveats.
-- Do not ask MANTIS to save, edit, or scan with YARA in this read-only workflow.
+- Do not ask Metis to save, edit, or scan with YARA in this read-only workflow.
 
 Return:
 

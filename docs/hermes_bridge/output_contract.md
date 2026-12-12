@@ -5,7 +5,7 @@ Hermes should return analyst results in both readable Markdown and, when the cli
 Required analyst habits:
 
 - Keep observed facts separate from provider claims and analyst assessment.
-- Cite MANTIS evidence ids when available.
+- Cite Metis evidence ids when available.
 - Mark uncertainty clearly.
 - Include source-health issues such as provider errors, missing keys, empty results, stale context, or noisy correlation.
 - Recommend pivots only when they are justified by evidence.

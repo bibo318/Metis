@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableDelayedExpansion
-echo [%TIME%] MANTIS launcher started.
+echo [%TIME%] Metis launcher started.
 
 REM --- 0) Sanity: python must exist ---
 where python >nul 2>nul
@@ -38,7 +38,7 @@ if defined MANTIS_FORCE_DEPS (
     )
 )
 
-echo [%TIME%] Starting MANTIS Web Application...
+echo [%TIME%] Starting Metis Web Application...
 
 REM Fixed local port. Override with MANTIS_PORT env var if needed.
 if not defined MANTIS_PORT set "MANTIS_PORT=9999"

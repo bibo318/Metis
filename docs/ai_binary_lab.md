@@ -1,6 +1,6 @@
 # AI Binary Analysis Lab
 
-The **AI Binary Analysis Lab** is an integrated reverse-engineering and automated malware analysis workbench inside MANTIS. It bridges low-level static reverse engineering with modern AI reasoning, allowing analysts to triage native binaries, managed assemblies, and disassembler databases into decompiled source workspaces, semantic function catalogs, and comprehensive threat intelligence reports.
+The **AI Binary Analysis Lab** is an integrated reverse-engineering and automated malware analysis workbench inside Metis. It bridges low-level static reverse engineering with modern AI reasoning, allowing analysts to triage native binaries, managed assemblies, and disassembler databases into decompiled source workspaces, semantic function catalogs, and comprehensive threat intelligence reports.
 
 ---
 
@@ -27,7 +27,7 @@ flowchart TD
     AIRenamer --> Autonomous["Autonomous Investigation<br/>Multi-pass hypothesis testing, call-chain tracing"]:::ai
 
     Autonomous --> Reports["Deliverables<br/>HTML / Markdown / PDF report, AI Workspace ZIP"]:::out
-    Reports --> CaseBridge["MANTIS Case Bridge<br/>1-click promote IOCs into CTI Case"]:::out
+    Reports --> CaseBridge["Metis Case Bridge<br/>1-click promote IOCs into CTI Case"]:::out
 ```
 
 ---
@@ -48,9 +48,9 @@ flowchart TD
 ## Core Capabilities
 
 ### 1. Dual Disassembler Backends (IDA Pro & Ghidra)
-* **IDA Pro (Headless)**: Uses headless IDA (`idat.exe` / `idat64.exe` on Windows, `idat` / `idat64` on Linux) driven by IDAPython automation scripts. If the Hex-Rays decompiler is licensed, MANTIS extracts high-level pseudo-C.
+* **IDA Pro (Headless)**: Uses headless IDA (`idat.exe` / `idat64.exe` on Windows, `idat` / `idat64` on Linux) driven by IDAPython automation scripts. If the Hex-Rays decompiler is licensed, Metis extracts high-level pseudo-C.
 * **Ghidra (Headless)**: Automatic fallback and native alternative for environments without IDA Pro licenses. Invokes `support/analyzeHeadless` to perform disassembly, control-flow extraction, and decompiler analysis.
-* **Automatic Detection**: Under **Engine Settings**, MANTIS tests and detects installed disassembler binaries automatically.
+* **Automatic Detection**: Under **Engine Settings**, Metis tests and detects installed disassembler binaries automatically.
 
 ### 2. AI Semantic Renaming (Functions & Variables)
 * **Function Renaming**: Replaces generic symbols (e.g., `sub_401080`) with descriptive names (e.g., `decrypt_c2_payload_rc4`, `inject_hollow_process`, `beacon_dns_query`) based on basic blocks, string references, crypto constants, and API calls.
@@ -80,8 +80,8 @@ Analysts and autonomous coding agents can download an offline **AI Workspace bun
   * Extracted configuration blocks and decryption routines.
   * Suggested YARA detection rules.
 
-### 6. MANTIS CTI Case Bridge
-With a single click on **Create Case**, MANTIS takes the analyzed binary's cryptographic hashes (MD5, SHA-1, SHA-256), compile timestamp, and all extracted network/host IOCs and creates a new case in the MANTIS CTI Case workflow. Analysts can immediately run external enrichment across VirusTotal, Abuse.ch, Shodan, and MISP.
+### 6. Metis CTI Case Bridge
+With a single click on **Create Case**, Metis takes the analyzed binary's cryptographic hashes (MD5, SHA-1, SHA-256), compile timestamp, and all extracted network/host IOCs and creates a new case in the Metis CTI Case workflow. Analysts can immediately run external enrichment across VirusTotal, Abuse.ch, Shodan, and MISP.
 
 ---
 
@@ -105,12 +105,12 @@ The workbench is organized into three primary views:
      * `Reports`: One-click downloads for HTML, MD, and PDF reports.
      * `Events`: Chronological milestone event log.
      * `Artifacts`: Interactive file explorer allowing analysts to view or download individual CFGs, catalogs, disassembly listings, or the complete job ZIP archive.
-     * `Create Case`: Bridge button to initialize a MANTIS CTI Case.
+     * `Create Case`: Bridge button to initialize a Metis CTI Case.
 3. **Engine Settings**:
    * Configuration for IDA Pro executable path (`idat.exe` / `idat64.exe`).
    * Configuration for Ghidra install directory or `analyzeHeadless` executable.
    * GoReSym and ILSpy (`ilspycmd`) paths.
-   * AI provider configuration: Toggle between shared MANTIS AI settings or custom endpoints.
+   * AI provider configuration: Toggle between shared Metis AI settings or custom endpoints.
 
 ---
 
@@ -132,7 +132,7 @@ The workbench is organized into three primary views:
 | `/api/binary-lab/jobs/{job_id}/artifacts` | `GET` | List all generated artifact files for a job. |
 | `/api/binary-lab/jobs/{job_id}/artifacts/{path}` | `GET` | View or download a specific artifact file. |
 | `/api/binary-lab/jobs/{job_id}/download` | `GET` | Download the complete AI Workspace and analysis results as a ZIP archive. |
-| `/api/binary-lab/jobs/{job_id}/case` | `POST` | Bridge the analyzed sample and its extracted IOCs into a new MANTIS CTI Case. |
+| `/api/binary-lab/jobs/{job_id}/case` | `POST` | Bridge the analyzed sample and its extracted IOCs into a new Metis CTI Case. |
 
 ---
 

@@ -1,6 +1,6 @@
 # Infrastructure Hunting & C2 Playbook Engine
 
-MANTIS features an integrated **Infrastructure Hunting & C2 Playbook Engine** designed for proactive adversary tracking, threat-actor infrastructure discovery, and C2 framework identification. Instead of relying solely on reactive threat feeds, analysts can pivot from a single suspicious seed (IP, domain, ASN, CIDR, or certificate) into correlated clusters of adversary infrastructure across multiple internet scanning engines.
+Metis features an integrated **Infrastructure Hunting & C2 Playbook Engine** designed for proactive adversary tracking, threat-actor infrastructure discovery, and C2 framework identification. Instead of relying solely on reactive threat feeds, analysts can pivot from a single suspicious seed (IP, domain, ASN, CIDR, or certificate) into correlated clusters of adversary infrastructure across multiple internet scanning engines.
 
 ---
 
@@ -31,7 +31,7 @@ flowchart TD
 ## Core Capabilities
 
 ### 1. High-Fidelity Fingerprint Extraction
-When an indicator is analyzed, MANTIS inspects both live and passive provider telemetry to extract distinctive infrastructure fingerprints:
+When an indicator is analyzed, Metis inspects both live and passive provider telemetry to extract distinctive infrastructure fingerprints:
 * **TLS / SSL Certificates**: Certificate SHA-256 fingerprint, Subject DN, Issuer DN, Serial Number, and Subject Alternative Names (SANs).
 * **Cryptographic Hashes & Signatures**:
   * **JARM**: Active 62-character TLS server fingerprint.
@@ -61,12 +61,12 @@ The engine indexes curated, threat-intel-proven hunting queries compiled from in
 * **Confidence Bands**: Results are categorized into **High**, **Medium**, or **Low** confidence.
 * **Anti-Noise Verification**: Built-in **GreyNoise** integration checks candidate IPs to flag benign internet scanners (e.g., Censys scanners, Shodan crawlers, research scans) and prevent false attribution.
 * **Visual Infrastructure Graph**: Renders an interactive node graph illustrating the relationship between the root seed, intermediate pivot signals (cert, JARM, favicon, ASN), and correlated adversary nodes.
-* **Export Options**: Export candidate lists to JSON, CSV, or pivot directly into MANTIS IOC Search and MANTIS AI Cases.
+* **Export Options**: Export candidate lists to JSON, CSV, or pivot directly into Metis IOC Search and Metis AI Cases.
 
 ### 5. Scheduled Hunts & Infrastructure Monitoring
 * **Persistent Hunt Database**: Saved hunts and their execution histories are stored in `backend/data/infra_hunts.db`.
 * **Automated Recurrence**: Configure hunts to run automatically on a recurring schedule (e.g., every 24 hours).
-* **Drift & Change Tracking**: MANTIS highlights newly identified nodes versus previously observed infrastructure, alerting analysts when threat actors deploy fresh C2 servers on matching infrastructure.
+* **Drift & Change Tracking**: Metis highlights newly identified nodes versus previously observed infrastructure, alerting analysts when threat actors deploy fresh C2 servers on matching infrastructure.
 * **Custom Signature Packs**: Create, edit, and maintain custom signature definitions containing specific fingerprint rules.
 
 ---
@@ -95,6 +95,6 @@ The engine indexes curated, threat-intel-proven hunting queries compiled from in
 1. **Enter Seed**: On the IOC Search page or Infrastructure Hunt panel, enter a suspicious IP address or domain identified during an incident.
 2. **Review Hunter Deck Preview**: Click **Hunt Infra** to extract fingerprints. Review extracted JA4, JARM, TLS certificate hashes, HTTP titles, and any matched C2 threat profiles from the playbook catalog.
 3. **Select Engines**: Toggle the desired search engines (e.g., Shodan, Censys, FOFA, Netlas) based on your configured API keys.
-4. **Execute Correlation**: Click **Run Expansion**. MANTIS queries the engines in parallel, deduplicates incoming hosts, checks GreyNoise for benign scanner status, and scores candidates.
-5. **Inspect & Pivot**: Explore the interactive node graph. Inspect high-confidence candidate IPs, verify matching ports/certificates, and pivot candidate indicators into MANTIS AI or download the correlated IOC list.
+4. **Execute Correlation**: Click **Run Expansion**. Metis queries the engines in parallel, deduplicates incoming hosts, checks GreyNoise for benign scanner status, and scores candidates.
+5. **Inspect & Pivot**: Explore the interactive node graph. Inspect high-confidence candidate IPs, verify matching ports/certificates, and pivot candidate indicators into Metis AI or download the correlated IOC list.
 6. **Set up Continuous Monitoring**: Save the query as a persistent hunt with a recurring schedule to automatically track new adversary servers as they come online.

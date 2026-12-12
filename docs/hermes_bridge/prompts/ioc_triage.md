@@ -1,6 +1,6 @@
-# IOC Triage With MANTIS
+# IOC Triage With Metis
 
-Goal: determine what MANTIS knows about one IOC and recommend useful pivots.
+Goal: determine what Metis knows about one IOC and recommend useful pivots.
 
 Use this workflow:
 

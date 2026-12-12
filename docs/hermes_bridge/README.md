@@ -1,6 +1,6 @@
 # Hermes Bridge
 
-This bridge lets Hermes call MANTIS as a controlled CTI tool server. Hermes should use the API/MCP surface, not the web GUI, for core workflows.
+This bridge lets Hermes call Metis as a controlled CTI tool server. Hermes should use the API/MCP surface, not the web GUI, for core workflows.
 
 ## Current Milestone
 
@@ -236,7 +236,7 @@ Tool arguments are validated server-side against the advertised input schema bef
 
 ## Prompt Pack
 
-Hermes can fetch MANTIS-specific analyst playbooks through MCP:
+Hermes can fetch Metis-specific analyst playbooks through MCP:
 
 - `mantis_cti_analyst`
 - `ioc_triage`
@@ -320,7 +320,7 @@ This validates CLI, HTTP, MCP tools, MCP prompts, and MCP resources without requ
 ## Safety
 
 - Current bridge is read-only.
-- MISP access uses the existing passive MANTIS MISP integration. The server's MISP key never leaves the server's own MISP URL: an agent that names another `misp.url` has to bring its own `misp.key`.
+- MISP access uses the existing passive Metis MISP integration. The server's MISP key never leaves the server's own MISP URL: an agent that names another `misp.url` has to bring its own `misp.key`.
 - Audit entries are written to `backend/data/agent_audit.jsonl` by default.
 - Inputs and audit logs are redacted for common secret/token patterns.
 - No arbitrary shell, filesystem, direct database, or MISP write actions are exposed.

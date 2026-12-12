@@ -1,4 +1,4 @@
-# Similarity Triage With MANTIS
+# Similarity Triage With Metis
 
 Goal: interpret existing local sample similarity entities, comparisons, and code-derived context.
 

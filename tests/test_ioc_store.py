@@ -127,7 +127,7 @@ def test_sighting_key_matches_the_stix_indicator_name(raw):
 
 
 def test_documented_limits_are_pinned():
-    """README, sighting.js và các test API nêu đúng những con số này; đổi một con số là phải sửa cả ba chỗ."""
+    """docs/ioc-lookup.md (có test_readme_docs.py canh), sighting.js và các test API nêu đúng những con số này; đổi một con số là phải sửa cả ba chỗ."""
     assert store.MAX_PER_VALUE == 500
     assert store.MAX_NOTE_LENGTH == 500
     assert store.MAX_VALUE_LENGTH == 2048

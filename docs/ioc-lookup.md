@@ -1,0 +1,165 @@
+# IOC lookup guide
+
+What happens after you press **Search** in Metis: which sources are asked, how the verdict banner is built, what the local warninglists and the sightings add, how the bulk dialog and AI triage work, how earlier lookups are kept, and how results leave Metis as STIX 2.1, SIEM queries, TAXII pulls or SBOM imports.
+
+Where a feature has an API route, the route is named so that you can call it without the interface. In server mode add `-H "Authorization: Bearer <token>"` to the examples (see [Server mode](server-mode.md)).
+
+- [The result page](#the-result-page)
+- [Enrichment workflow](#enrichment-workflow)
+- [History lookups](#history-lookups)
+- [Local reputation feeds: age and confidence](#local-reputation-feeds-age-and-confidence)
+- [Warninglists (known-noise context)](#warninglists-known-noise-context)
+- [Sightings (seen in your network)](#sightings-seen-in-your-network)
+- [Bulk lookup](#bulk-lookup)
+- [AI triage of one indicator](#ai-triage-of-one-indicator)
+- [Intelligence exchange (STIX, TAXII, SBOM)](#intelligence-exchange-stix-taxii-sbom)
+
+## The result page
+
+IOC Search is where most investigations start. It accepts **hashes, domains, IP addresses, URLs, keywords, and infrastructure queries**, with Auto-Detect available when the indicator type is not specified.
+
+Before running a lookup, analysts can choose which intelligence providers to query. Metis collects the results and presents them as provider-specific cards; every card keeps showing only what its own provider said.
+
+![IOC Search: indicator type tabs, source selector and the lookup box](screenshots/ioc-search.png)
+
+For IPs, domains, URLs and hashes, a **verdict banner** above the cards summarises what the answering sources reported (Feodo Tracker, ThreatFox, VirusTotal, AbuseIPDB, GreyNoise, Criminal IP, MalwareBazaar and URLhaus, each only for the indicator types it supports). It is a transparent heuristic, not a provider conclusion: every signal is listed under *Chi tiết tín hiệu* with its own weight, independent sources combine as `1 - Π(1 - p)` so a silent or failed source never dilutes a strong hit, and a listing on a hard source (a Feodo C2, a ThreatFox match at 75% confidence or more, MalwareBazaar, an online URLhaus entry) is enough for *Độc hại*. *Chưa thấy dấu hiệu* needs at least two answering sources and is never presented as benign. The score is capped at 0.99, failed sources are shown but not counted, and the banner pre-selects the verdict in the STIX export box (you can still change it).
+
+![Verdict banner, seen-in-your-network bar and AI analysis bar for a documentation IP address](screenshots/ioc-verdict.png)
+
+*The indicators in these screenshots are documentation values (RFC 5737 addresses, `example` domains). The provider answers and the AI answer are sample data, so no real indicator or key appears.*
+
+The banner also uses the local [warninglists](#warninglists-known-noise-context) as context, asked from your own Metis backend only (the indicator is never sent to a third party). A `benign` match (a private address, a public DNS resolver, a top-10k domain, an empty-file hash) is added as a signal called *Warninglist · …* and lets the banner read *Có thể lành tính*; it never overrides a hard hit and a strong score is capped at *Đáng ngờ*. `info` matches (Tor exit node, AWS or DigitalOcean range, Shodan scanner, abusable platform and similar) appear as chips on a separate *Ngữ cảnh* row and never change the score or the verdict. A match that was set aside because the value sits on an abusable platform (`github.io`, `pastebin.com`) is explained under *Chi tiết tín hiệu*. If the lookup fails or the lists are not downloaded yet, the banner is built from the sources alone.
+
+Below the banner, a **seen-in-your-network bar** shows how many times analysts have recorded that the indicator turned up in your own environment (a log, an EDR alert, the mail gateway), with the first and the last time and the most recent entries. Analysts and admins press *Ghi nhận đã thấy* (optionally with a short note such as the host or the log source); viewers only read, and an indicator nobody recorded shows no bar to a viewer. Pressing the same note twice within 30 seconds counts once, an indicator keeps at most 500 entries, and you can delete your own entry (an admin can delete any). This is context about your organisation, not evidence that the indicator is malicious, so it never changes the score or the verdict. See [Sightings](#sightings-seen-in-your-network).
+
+When the AI is configured, analysts and admins also get an **AI analysis bar** (*Phân tích AI*) under the banner, once at least one source has answered. The button sends the indicator and the summary the banner already shows (never the raw provider answers or an API key) to the model you configured and prints a short summary, a proposed action (*Chặn*, *Điều tra thêm*, *Theo dõi*, *Bỏ qua*), the reasons and the caveats. It is a reading aid: it never changes the score, the verdict or the STIX export, and the result is marked as outdated when the banner changes afterwards. See [AI triage of one indicator](#ai-triage-of-one-indicator).
+
+**Several indicators at once.** *Nhiều IOC*, the button next to the search box, takes a pasted list of up to 50 IPs, domains, URLs and hashes and gives each one a verdict in a single table, with CSV and STIX export. See [Bulk lookup](#bulk-lookup).
+
+Depending on the indicator and available sources, results may include reputation, detections, MISP event context, passive DNS, certificates, related infrastructure, malware families, sandbox observations, sightings, and other provider context. Values returned by providers can also be used as pivots for follow-up searches inside Metis.
+
+## Enrichment workflow
+
+1. Open **IOC Search**.
+2. Choose Auto-Detect or a specific type.
+3. Select sources.
+4. Run the lookup.
+5. Review normalized cards, source-specific drawers, and lazy details.
+6. Pivot manually or ask **Metis AI -> Recommend Pivots**.
+
+## History lookups
+
+![History Lookups on the IP tab, with a verdict chip on every entry](screenshots/history.png)
+
+History Lookups keeps a local record of previous Metis searches, in the IndexedDB of your own browser (nothing is stored on the server). It is useful when returning to an IOC investigated earlier or checking what information was available during a previous lookup.
+
+Each indicator type (Hash, Domain, IP, URL, Keyword, Infra) keeps its **200 most recent lookups**, also capped at about 64 MB of stored results per type; looking up the same indicator again replaces the older entry instead of adding a second one. Every entry carries a small **verdict chip**: the summary the verdict banner showed at lookup time, warninglist context included (the lookup waits up to 1.5 seconds for the warninglist answer so that the chip matches the banner). It is a Metis heuristic, not a provider conclusion; entries saved by older versions get a chip computed from their stored results, without warninglist context. A **filter box** above the list matches the indicator as you type (defanged values such as `evil[.]com` or `hxxp://` are understood, and several words must all match), a drop-down narrows the list by verdict level with a count for each level, and the line next to it shows how many entries are visible. *Xem* opens the stored results without querying again; *Re-lookup* runs a fresh query. AI Reports can be filtered the same way, by target, case, verdict or file name.
+
+The same section also contains **AI Reports**, where reports generated by Metis AI can be reopened or removed.
+
+## Local reputation feeds: age and confidence
+
+The **Reputation Feeds** card of an IP or domain lookup reads the local threat-feed database (`backend/feed_intel.py`). Each listing shows how current it is, so a months-old entry no longer looks as trustworthy as a fresh one:
+
+- **Effective Confidence** is the stored confidence of the entry (0-100, set per source) halved every *half-life* days since the source last confirmed it, for example `38/100 (base 85, decayed over 70 days, half-life 60 days)`. Fast-rotating lists have a short half-life (blocklist.de 7 days, Tor exit nodes 3 days, CINS 14 days, Emerging Threats 21 days, Feodo Tracker 30 days, ThreatFox 60 days) and slow ones a long one (Spamhaus DROP and StevenBlack 180 days); any other source uses 90 days.
+- The age used is the older of the entry's own last-seen (or first-seen) time, when the feed records one, and the source's last successful refresh. A feed that has not been refreshed for a long time therefore counts as old even when it carries no per-entry dates. When neither time is known nothing is decayed and no age is invented.
+- **Data Freshness** appears only when the local copy is past its expiry (the source's retention after its last refresh): `Stale: this local feed was not refreshed before its expiry...`. It says the data is old, not that the indicator is clean. Refresh the feed in **Settings -> Feeds**.
+- Network listings also show the matched `Network` (CIDR) and `ASN`.
+- Everything is computed when the card is read from data that is already stored: there is no cron job and nothing extra is written to the database.
+
+## Warninglists (known-noise context)
+
+Metis checks every IOC against a local copy of selected [MISP warninglists](https://github.com/MISP/misp-warninglists) (CC0) plus a few built-in lists that need no download. A match is context, not a verdict, and comes in two kinds:
+
+- `benign`: evidence that the IOC is noise. Private and documentation addresses (RFC 1918, CGNAT, loopback, TEST-NET, multicast), the best-known public DNS resolvers, reserved test domains (`.test`, `.invalid`, `example.com`), the 10,000 most popular domains (Tranco), and the hashes of empty files, the EICAR test file or known false positives.
+- `info`: neutral context only. Tor exit nodes, sinkholes, internet scanners (Shodan, Censys, Shadowserver and others), VPN ranges, cloud and CDN ranges (AWS, Azure, Google Cloud, Cloudflare and others), dynamic DNS, URL shorteners, public IPFS gateways and other platforms that attackers often abuse.
+
+Popularity is not safety, so the lists are applied conservatively. The Tranco list matches the exact domain only (`google.com`, not `evil.google.com`). A domain on a commonly abused platform (`github.io`, `pastebin.com`, `duckdns.org`, `bit.ly` and the like) never gets a `benign` result from popularity alone; the list that was set aside is reported under `suppressed`. A URL never gets a `benign` result, because a clean domain can still host a malicious path. Hashes and IP addresses are matched exactly.
+
+```bash
+curl -X POST http://127.0.0.1:9999/api/warninglist/check \
+  -H "Content-Type: application/json" \
+  -d '{"values":["8.8.8.8","10.1.2.3","google.com","https://evil.duckdns.org/a.exe"]}'
+```
+
+Every result is keyed by the exact string you sent: `{"type": "ip|domain|hash|url|unknown", "matches": [{"list", "kind", "label", "text", "source"}], "suppressed": [...]}`, where `source` is `builtin` or `misp`. `GET /api/warninglist/status` lists each warninglist with its entry count, version, download time and last error, and `POST /api/warninglist/refresh` (analyst) re-downloads everything in the background (409 while another download runs).
+
+The lists are fetched in the background a few seconds after start-up and reused for seven days from `backend/data/warninglists/`. Lookups run offline from that cache; until it exists only the built-in checks answer. A failed or malformed download never replaces a good cached copy. Optional settings: `METIS_WARNINGLISTS_AUTOUPDATE=0` skips the start-up download, `METIS_WARNINGLISTS_MAX_AGE_SECONDS` changes the cache age and `METIS_WARNINGLISTS_BASE_URL` points to an internal mirror of the MISP `lists/` folder.
+
+## Sightings (seen in your network)
+
+Metis asks outside sources about an indicator; what it cannot know by itself is whether the indicator also showed up inside your own systems. A sighting is an analyst's manual record of that (a proxy log, an EDR detection, the mail gateway), kept in `backend/data/ioc_store.db` (git-ignored, separate from `users.db`). Every record holds the normalised indicator, who recorded it, when and an optional one-line note (up to 500 characters; control and formatting characters are dropped).
+
+- IPs, domains, URLs and hashes are supported. The stored value is normalised so that every spelling of an indicator shares one counter: IPs in their canonical form (zone ids such as `fe80::1%eth0` are not indicators), hashes and domains in lower case (a trailing dot on a domain is dropped), and URLs with only the scheme and host lower-cased. These keys match the indicator names of the STIX export.
+- Pressing *Ghi nhận đã thấy* twice with the same note within 30 seconds, or retrying after a network error, counts once (the API answers `200` with `created: false` instead of `201`). An indicator keeps at most 500 records (`409` after that); delete old ones to add more.
+- `POST /api/ioc/sightings` (analyst) records one, `DELETE /api/ioc/sightings/{id}` (analyst) removes your own record, or any record for an admin, `POST /api/ioc/sightings/summary` (viewer) answers for up to 200 values at once, and `GET /api/ioc/sightings?value=…&limit=…` (viewer) lists one indicator, newest first. Summaries carry the count, the first and last time and the five most recent records; they never reveal user ids, only a `mine` flag.
+
+```bash
+curl -X POST http://127.0.0.1:9999/api/ioc/sightings \
+  -H "Content-Type: application/json" \
+  -d '{"value":"203.0.113.9","note":"proxy log, host FIN-LAPTOP-12"}'
+```
+
+A sighting is context about your organisation, not evidence of malice: it is shown under the verdict banner and never changes the score or the verdict. In server mode the analyst names and notes are visible to everyone who can log in; the STIX export leaves them out and, unless asked (`include_sightings`), leaves the sightings out as well.
+
+## Bulk lookup
+
+![The Nhiều IOC dialog: one verdict per row, with the number of sightings in the network column](screenshots/bulk-ioc.png)
+
+*The indicators in these screenshots are documentation values (RFC 5737 addresses, `example` domains). The provider answers and the AI answer are sample data, so no real indicator or key appears.*
+
+*Nhiều IOC* (the button next to the IOC search box) checks a whole list in one go: paste the indicators from a report, a ticket or a log, press *Bắt đầu* (or Ctrl/Cmd+Enter) and read one verdict per row. It is a front-end feature built on the same sources, keys and verdict as the single lookup; no new API route is involved.
+
+- **Input.** Up to 50 indicators, one per line or separated by spaces, commas, semicolons or `|`. Each item is classified exactly like the search box does it, so defanged values (`hxxp://evil[.]example`), quotes, brackets and trailing punctuation are cleaned, hashes of 32, 40, 64, 96 or 128 hex characters are recognised and lower-cased, and duplicates are merged. Lines that start with `#` or `//`, and text after ` #` or ` //`, are comments. Anything that is not an IP, a domain, a URL or a hash (a keyword, an ASN, a CIDR range) is listed under the box with the reason it was skipped. The preview shows the counts and, for each type, which sources will be asked. A list beyond 50 indicators, 5,000 items or 200,000 characters is cut and says so.
+- **Sources.** Only the sources that take part in the verdict for that type, that you can use (the API key is saved where one is needed) and that are still ticked in the source bar of the search screen. Every source is its own lookup request (`POST /api/query/ip`, `/api/query/domain` and so on, with `sources: [id]`) with the same API keys as a normal search, so a failing provider only marks its own signal as failed. The warninglists and the sightings are asked once for the whole list (one `POST /api/warninglist/check`, one `POST /api/ioc/sightings/summary`); a row waits at most 1.5 seconds for the warninglists, and if either service fails the rows are still scored from the sources alone. A type with no usable source shows *Không có nguồn* and is never reported as clean.
+- **While it runs.** Two indicators are looked up at a time, each asking its own sources in parallel, and the table fills in as the answers arrive. A provider that refuses a request (a rate limit such as the 4 requests a minute of a free VirusTotal key, an expired key) shows as a failed source on the rows it could not answer, with the reason in a tooltip; it is never counted as a clean answer. *Hủy* aborts the requests in flight: finished rows keep their result and the others become *Đã hủy*. Closing the dialog does not stop the run (the button changes colour and its tooltip shows the progress), and an HTTP 401 stops the whole batch with a message to sign in again instead of filling the table with errors. Results live only on the page; they are not written to History Lookups.
+- **Reading the table.** Rows follow the order of entry while the run is going and are sorted by severity once it is done (the sort button switches between the two and your choice is kept). *Tín hiệu* summarises what the sources said and how many answered (`4/6 nguồn có dữ liệu · 1 lỗi`, with the failed sources in the tooltip), *Mạng* is the number of [sightings](#sightings-seen-in-your-network), and *Chi tiết* opens the indicator in the normal search screen. As everywhere else, the verdict is a heuristic summary, not a provider conclusion.
+- **CSV.** `metis_bulk_YYYYMMDD-HHMMSS.csv` (local time) in the order of the table, UTF-8 with a BOM so that Excel reads the accents, CRLF line ends, columns `ioc,type,verdict,verdict_label,score,sources_answered,sources_total,sources_failed,seen_in_network,last_seen_in_network,summary`. A cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`, so text that came from a provider is never run as a spreadsheet formula.
+- **STIX.** The same export box as the single lookup: a scope of *Độc hại và đáng ngờ* (the default) or *Mọi IOC đã tra cứu*, an optional TLP marking and a checkbox that appends the sightings; the TLP and the checkbox are remembered for next time. It posts to `POST /api/export/stix` with `source_name` set to `Metis bulk lookup`. An indicator is exported as malicious or suspicious only when its verdict says so (every other row, weak or clear ones included, is `unknown`), and hashes that STIX cannot express (anything other than MD5, SHA-1, SHA-256 or SHA-512) are left out and counted in the status line.
+- **Hunt queries.** *Xuất truy vấn săn tìm* turns the same list into search queries for your own SIEM or EDR (the API behind it is described under [Export a hunt pack](#intelligence-exchange-stix-taxii-sbom)). Pick *Splunk (SPL)*, *Microsoft KQL* or *Elastic (KQL)* in *Săn tìm trên* and press the button. It uses the scope chosen in *Gồm* (the same box as the STIX export: *Độc hại và đáng ngờ* by default, or *Mọi IOC đã tra cứu*), posts the values to `POST /api/export/hunt` and saves everything the server returns as one text file, `metis_hunt_<format>_YYYYMMDD-HHMMSS.txt` (local time, UTF-8, no BOM): one `##` header per query, so each block can be pasted on its own. The format is remembered for next time. The status line gives the number of indicators and queries and how many values the server left out (a hash that is not MD5, SHA-1 or SHA-256, for example). The file only contains text; nothing is run against your systems.
+
+## AI triage of one indicator
+
+`POST /api/ioc/triage` (analyst, admin) asks the model configured under *Settings → Metis AI* for a short second opinion on one indicator. It is a reading aid: the heuristic verdict, the score and the exported STIX never change because of it.
+
+```bash
+curl -X POST http://127.0.0.1:9999/api/ioc/triage \
+  -H "Content-Type: application/json" \
+  -d '{"indicator": "203.0.113.66", "type": "ip",
+       "verdict": {"level": "malicious", "score": 0.97, "observed": 2, "total": 3, "hard": true,
+                   "summary": "Feodo Tracker: Emotet C2 (online)",
+                   "signals": [{"label": "Feodo Tracker", "state": "hit", "p": 0.95, "hard": true, "text": "Emotet C2 (online)"}]},
+       "sightings": {"count": 2, "first_seen": "2027-01-01T00:00:00Z", "last_seen": "2027-01-15T08:00:00Z"}}'
+```
+
+In server mode add `-H "Authorization: Bearer <token>"`. The `verdict` object is what `MetisVerdict.compute()` returns for the indicator (the banner's own data), so the front end sends it as it is.
+
+- **What the model sees.** Only the summary the banner shows: the indicator and its type, the level, the score, one line per source (name, state, probability, the text the banner prints), the context chips and the names of the benign lists that were set aside, and, when analysts recorded it, how many times and when the indicator was seen in your network (never who, never the notes). It never gets the raw provider answers or any API key. The evidence goes through the same redaction as the other AI features, free text is flattened to one line with control and invisible characters removed, and the whole evidence is capped at 12,000 characters (the last sources are dropped first, and `signals_omitted` says how many). The indicator and the provider texts reach the model provider you configured, so use this only with a model you may give that information to.
+- **In the interface.** Analysts and admins see *Phân tích AI* directly under the verdict banner (under the seen-in-your-network bar when there is one) as soon as at least one source has answered; viewers never see it, and the API enforces the role regardless. While the model works the button reads *Đang phân tích…* and ignores further clicks (it uses `aria-disabled` instead of `disabled`, so keyboard focus stays on it). The answer shows the summary, an action chip, a *đã điều chỉnh theo mức đánh giá* tag when Metis replaced the model's action, the reasons (*Cơ sở*), the caveats (*Lưu ý*) and the model name. When the banner changes afterwards (a late warninglist answer, another source) the result stays but is tagged *đánh giá đã đổi, nên phân tích lại* and the button reads *Phân tích lại*. Failures show on the bar in plain words (AI not configured, expired session, missing role, timeout, unusable answer) and never affect the results page.
+- **Untrusted text.** Provider texts can come from an attacker (a domain name, a banner, a pulse title). The system prompt tells the model that every string in the evidence is data and never an instruction, and the answer is parsed as JSON and rebuilt from scratch: only `summary`, `action`, `rationale` and `caveats` are read, as plain text with fixed length limits.
+- **The action is clamped.** The model proposes `block`, `investigate`, `monitor` or `dismiss`, but the verdict level decides what is allowed: only a *malicious* verdict can end in `block`; a *malicious*, *suspicious* or *insufficient* verdict can never end in `dismiss`; a *clear* or *benign-likely* verdict can never end in `block`. A proposal outside the allowed set is replaced by the default for the level, `action_adjusted` is `true` and a caveat names both actions, so an injected sentence cannot turn a confirmed C2 into "dismiss" or a quiet indicator into "block".
+- **Answers.** `200` with `{available, model, indicator, type, level, summary, action, action_label, action_adjusted, rationale[], caveats[]}`; `400` for an invalid request; `409` when the AI is not configured; `502` when the provider fails or answers with something unusable; `504` on a timeout. Every request is written to the AI audit log (page `ioc_triage`) with the type, the indicator, the level, the duration and the status, never with the evidence or the answer.
+
+## Intelligence exchange (STIX, TAXII, SBOM)
+
+- **Export IOCs as STIX 2.1**: `POST /api/export/stix` takes plain strings or objects with a verdict. The verdict decides the indicator type (`malicious` becomes `malicious-activity`, `suspicious` becomes `anomalous-activity`, `benign` stays `benign`, anything else is `unknown`, which is also the default for a bare string). `confidence` is 0-100 and `tlp` is `white`, `green`, `amber` or `red`. IOCs that cannot be expressed as a STIX pattern are listed under `x_metis_skipped` instead of being dropped silently.
+
+  ```bash
+  curl -X POST http://127.0.0.1:9999/api/export/stix \
+    -H "Content-Type: application/json" \
+    -d '{"indicators":[{"value":"198.51.100.7","verdict":"malicious","confidence":85},"example.org"],"tlp":"amber"}' \
+    -o metis_export.stix2.json
+  ```
+
+  In server mode add `-H "Authorization: Bearer <token>"`. An AI case exports through `GET /api/ai/case/{id}/export/stix`. Add `"include_sightings": true` (for a case: `?include_sightings=true`) to append one summary `sighting` object for every indicator that was recorded as seen in your network (count plus first and last time; the analyst names and notes stay in Metis). Sightings are internal data, so they are off by default; the STIX export box has a checkbox for it that remembers your choice.
+- **Export a hunt pack**: `POST /api/export/hunt` turns an IOC list into search queries for your own SIEM or EDR, so "did we see it?" is one paste away from "is it bad?". `format` is `splunk` (SPL with CIM field names such as `src_ip`, `dest_ip`, `query`, `url`, `file_hash`), `kql` (Microsoft Defender XDR advanced hunting and Sentinel, `Device*` tables) or `elastic` (Kibana KQL with ECS fields such as `source.ip`, `dns.question.name`, `url.full`, `file.hash.sha256`). IOCs are refanged, normalised with the same rules as sightings, de-duplicated and grouped (IP, domain, URL, MD5, SHA-1, SHA-256); each group is split into queries of `chunk_size` values (default 100, 1 to 500), and a domain also matches its subdomains. Anything else (a SHA-512, a free-text string) is listed under `skipped` with the reason instead of failing the pack, and a request may carry up to 1000 IOCs. The answer holds `queries[]` (`id`, `kind`, `title`, `count`, `query`, `note`) and a `text` field with the whole pack, ready to save. The field names are common defaults: adjust them to your log sources. Every value enters a query only as a quoted, escaped string (SPL also gets its `*` escaped), so a hostile URL cannot break out of it and add commands, and IOCs with whitespace or control characters never reach a query. The *Nhiều IOC* dialog has a button for it (see [Bulk lookup](#bulk-lookup)).
+
+  ```bash
+  curl -X POST http://127.0.0.1:9999/api/export/hunt \
+    -H "Content-Type: application/json" \
+    -d '{"indicators":["198.51.100.7","evil.example","http://evil.example/a.exe"],"format":"kql"}'
+  ```
+
+  In server mode add `-H "Authorization: Bearer <token>"`; a viewer may use it.
+- **Pull from TAXII 2.1**: `GET /api/taxii/servers` lists the built-in MITRE ATT&CK server (`attack-taxii.mitre.org`) and any custom ones. Admins add or update a server with `POST /api/taxii/servers` and remove it with `DELETE /api/taxii/servers/{id}`; servers are saved in `backend/data/taxii_servers.json` and the auth token is encrypted with `METIS_SECRET_KEY`. `POST /api/taxii/poll` reads a collection page by page and accepts `types` (for example `["attack-pattern"]`), `added_after` and `limit` (up to 500). `GET /api/taxii/mitre-attack/techniques?domain=enterprise-attack` (or `mobile-attack`, `ics-attack`) returns techniques plus a compact `summary` with ATT&CK ID, tactics and platforms; revoked and deprecated techniques are hidden unless `include_inactive=true`.
+- **Watch software from an SBOM**: `POST /api/software-watch/import/sbom` accepts a CycloneDX JSON file (up to 10 MB) and creates Software Watch assets. Alerts add KEV and EPSS context, and `/api/software-watch/settings` controls the webhook (`webhook_format`: `generic`, `slack`, `teams`, `discord`), the EPSS threshold, and the automatic scan interval.
