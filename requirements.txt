@@ -17,5 +17,12 @@ reportlab>=4.0.0
 openai>=1.0.0
 stix2>=3.0.0
 taxii2-client>=2.3.0
+# Encrypts per-user API keys (AES-GCM) in the login database.
+cryptography>=41.0.0
+# Telegram toolkit login flow stores the session in .env.
+python-dotenv>=1.0.0
+# PE parsing for similarity features (import hash, sections, resources).
+pefile>=2023.2.7
 # Optional: ssdeep fuzzy hashing requires libfuzzy/fuzzy.h native headers.
 # Install libfuzzy first, then install ssdeep manually if ssdeep scoring is needed.
+# Optional: perceptual icon hashing needs `pip install imagehash` (pulls numpy and scipy).

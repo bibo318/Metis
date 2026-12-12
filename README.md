@@ -26,6 +26,8 @@
 - **X Monitor**: Collect and filter monitored X/Twitter accounts and infosec chatter for emerging IOC and vulnerability leads.
 - **Breach Watcher**: Aggregate DailyDarkWeb, RecentBreaches, DataBreach.watch, HaveIBeenPwned, DataBreaches.net, Infostealers Stats, and Leak-Lookup data.
 - **Today's Intelligence**: Daily rollup of CTI articles, exploited vulnerabilities, PoCs, ransomware activity, social signals, and optional AI brief/report output.
+- **Intelligence Exchange**: Export IOC lists and AI cases as STIX 2.1 bundles (verdict, confidence and TLP aware), pull STIX objects from TAXII 2.1 servers such as MITRE ATT&CK, import CycloneDX SBOMs into Software Watch, and send CVE/KEV alerts to Slack, Teams, Discord, ntfy or a generic webhook.
+- **Botnet and Risk Enrichment**: Feodo Tracker botnet C2 blocklist (keyless) and Criminal IP IP/domain risk scoring join the normal IOC lookup flow.
 
 ## Open-Source Landscape and Differentiation
 
@@ -460,6 +462,11 @@ Settings centralizes operational configuration. **API Keys** manages provider cr
 | `backend/x_monitor.py` | X/Twitter account monitor and post categorization. |
 | `backend/breach_watcher.py` | Breach RSS, HIBP, Infostealers Stats, and Leak-Lookup integration. |
 | `backend/pocindex_mod.py` | CVE/PoC/KEV/OSV vulnerability intelligence helpers. |
+| `backend/auth_service.py`, `backend/login_throttle.py` | Server-mode users, roles, session tokens, AES-GCM encrypted per-user API keys, and failed-login throttling. |
+| `backend/stix_export.py` | STIX 2.1 bundles for IOC lists and AI cases (indicator type from verdict, confidence, TLP marking, de-duplication). |
+| `backend/taxii_client.py` | TAXII 2.1 client for MITRE ATT&CK and custom servers. |
+| `backend/software_monitor.py` | Software Watch: asset and CycloneDX SBOM inventory, CVE matching with KEV/EPSS, scheduled scans, webhook alerts. |
+| `backend/feed_intel.py` | Local threat-feed IOC database with per-source confidence and expiry. |
 
 ## API Surface
 
@@ -481,6 +488,11 @@ The backend exposes these main API families:
 - `/api/x-monitor/*`: X/Twitter monitor dashboard, accounts, refresh.
 - `/api/breach-watcher/*`: Breach feed, HIBP, Leak-Lookup, stats.
 - `/api/feeds/*`: Threat feed catalog and source toggles.
+- `/api/auth/*`, `/api/admin/users*`, `/api/user/api-keys*`: Login, logout, password change, user administration, and per-user encrypted provider keys (see [Access Control And Server Mode](#access-control-and-server-mode)).
+- `/api/export/stix` and `/api/ai/case/{id}/export/stix`: STIX 2.1 bundle export for an IOC list or an AI case.
+- `/api/taxii/*`: TAXII 2.1 server list, collection polling, and MITRE ATT&CK techniques.
+- `/api/software-watch/*`: Asset and library inventory, CycloneDX SBOM import, CVE alerts, scans, and webhook settings.
+- `/api/criminalip/{ip,domain}`: Direct Criminal IP lookups (the same data is also used by `/api/query/{ip,domain}`).
 
 ## Intelligence Sources
 
@@ -505,6 +517,7 @@ MANTIS mixes built-in local datasets, keyless public lookups, and optional API-b
 - X Monitor local cache
 - Breach RSS sources
 - PoC/KEV/OSV local indexes
+- Feodo Tracker botnet C2 IP blocklist (abuse.ch, public download, cached for 5 minutes)
 
 ### Optional API-backed sources
 
@@ -512,6 +525,7 @@ MANTIS mixes built-in local datasets, keyless public lookups, and optional API-b
 - Abuse.ch: ThreatFox, MalwareBazaar, URLhaus, YARAify
 - AlienVault OTX
 - AbuseIPDB
+- Criminal IP (IP and domain risk; key in **Settings -> API Keys** or `CRIMINALIP_API_KEY`)
 - URLScan.io
 - Hatching Triage
 - Hybrid Analysis
@@ -598,7 +612,22 @@ Most analyst-facing settings are available in the web UI:
 - **GitHub**: Repository list used by GitHub Threat Intel Repo searches.
 - **MANTIS AI**: AI provider settings, model, timeout, and connectivity test.
 
-Server-side environment variables are also supported for many providers, including `GITHUB_TOKEN`, `GITHUB_API_TOKEN`, `RANSOMWARE_LIVE_API_KEY`, `SHODAN_API_KEY`, `CENSYS_PAT`, `CENSYS_API_KEY`, `DRIFTNET_API_TOKEN`, `SILENT_PUSH_API_KEY`, `VALIDIN_API_KEY`, `ETUGEN_API_KEY`, `GREYNOISE_API_KEY`, `NETLAS_API_KEY`, `ZOOMEYE_API_KEY`, `PULSEDIVE_API_KEY`, and related `MANTIS_*` or `IOCINTEL_*` variants used by `intel_query.py`.
+Server-side environment variables are also supported for many providers, including `GITHUB_TOKEN`, `GITHUB_API_TOKEN`, `RANSOMWARE_LIVE_API_KEY`, `SHODAN_API_KEY`, `CENSYS_PAT`, `CENSYS_API_KEY`, `DRIFTNET_API_TOKEN`, `SILENT_PUSH_API_KEY`, `VALIDIN_API_KEY`, `ETUGEN_API_KEY`, `GREYNOISE_API_KEY`, `NETLAS_API_KEY`, `ZOOMEYE_API_KEY`, `PULSEDIVE_API_KEY`, `CRIMINALIP_API_KEY`, and related `MANTIS_*` or `IOCINTEL_*` variants used by `intel_query.py`. Copy `.env.example` to `.env` for a documented list: the server reads that file from the project root at startup, a variable already set in the shell wins over the file, and empty values are ignored.
+
+## Access Control And Server Mode
+
+By default MANTIS runs as a single-user workstation: there is no login and every API call is treated as a local administrator. Use that mode on `127.0.0.1` only.
+
+For a shared host set `METIS_SERVER_MODE=1` (see `.env.example`). In server mode:
+
+- Every API route needs a session token (`Authorization: Bearer <token>` from `POST /api/auth/login`), except the page itself, the login route, and the two startup-status endpoints. The browser attaches the token automatically, and only to requests for its own origin.
+- Roles are `viewer` (read data and run lookups), `analyst` (also change data, import, scan and poll TAXII) and `admin` (users, feed toggles and TAXII servers).
+- The first administrator is created at startup. Set `METIS_ADMIN_USER` and `METIS_ADMIN_PASSWORD` (at least 8 characters) to choose the credentials. Without a password a random one is printed once in the server console.
+- Repeated failed logins are throttled per user and per IP address (`METIS_LOGIN_MAX_FAILURES`, `METIS_LOGIN_WINDOW_S`).
+- The interactive API docs (`/docs`, `/redoc`, `/openapi.json`) are off unless `METIS_ENABLE_DOCS=1`.
+- Provider keys saved on a user account (`/api/user/api-keys`) are encrypted at rest with AES-GCM and fill in lookups when the browser sends no key. A key set as a server environment variable, for example `CRIMINALIP_API_KEY`, is used for every user.
+- `METIS_SECRET_KEY` signs sessions and encrypts those keys. It is generated and appended to `.env` on first start; back it up together with `backend/data/`, because stored keys cannot be decrypted without it.
+- When the server is reachable from other machines, terminate HTTPS in front of it and restrict `MANTIS_ALLOWED_ORIGINS`.
 
 ## Data And Generated Artifacts
 
@@ -625,6 +654,21 @@ Do not commit runtime databases or downloaded/generated feeds unless you intenti
 4. Run the lookup.
 5. Review normalized cards, source-specific drawers, and lazy details.
 6. Pivot manually or ask **MANTIS AI -> Recommend Pivots**.
+
+### Intelligence exchange (STIX, TAXII, SBOM)
+
+- **Export IOCs as STIX 2.1**: `POST /api/export/stix` takes plain strings or objects with a verdict. The verdict decides the indicator type (`malicious` becomes `malicious-activity`, `suspicious` becomes `anomalous-activity`, `benign` stays `benign`, anything else is `unknown`, which is also the default for a bare string). `confidence` is 0-100 and `tlp` is `white`, `green`, `amber` or `red`. IOCs that cannot be expressed as a STIX pattern are listed under `x_metis_skipped` instead of being dropped silently.
+
+  ```bash
+  curl -X POST http://127.0.0.1:9999/api/export/stix \
+    -H "Content-Type: application/json" \
+    -d '{"indicators":[{"value":"198.51.100.7","verdict":"malicious","confidence":85},"example.org"],"tlp":"amber"}' \
+    -o metis_export.stix2.json
+  ```
+
+  In server mode add `-H "Authorization: Bearer <token>"`. An AI case exports through `GET /api/ai/case/{id}/export/stix`.
+- **Pull from TAXII 2.1**: `GET /api/taxii/servers` lists the built-in MITRE ATT&CK server and any custom ones (`POST /api/taxii/servers`, admin). `POST /api/taxii/poll` reads a collection, and `GET /api/taxii/mitre-attack/techniques` returns ATT&CK Enterprise techniques.
+- **Watch software from an SBOM**: `POST /api/software-watch/import/sbom` accepts a CycloneDX JSON file (up to 10 MB) and creates Software Watch assets. Alerts add KEV and EPSS context, and `/api/software-watch/settings` controls the webhook (`webhook_format`: `generic`, `slack`, `teams`, `discord`), the EPSS threshold, and the automatic scan interval.
 
 ### AI case report
 
@@ -693,7 +737,7 @@ Comprehensive guides and technical documentation are available in the [`docs/`](
 - MANTIS is designed around passive/read-only intelligence collection.
 - Some actions still contact external services, including Telegram validation/collection, provider API lookups, URLScan lookups, and AI provider calls.
 - The AI pivot policy suppresses placeholders, overly broad pivots, noisy shared infrastructure, duplicates, and over-budget autonomous pivoting.
-- API keys are stored locally by the browser or backend settings depending on the setting path used.
+- API keys are stored locally by the browser or backend settings depending on the setting path used. In server mode, keys saved to a user account are encrypted at rest.
 - Uploaded files for scans/comparison are handled by the backend services; review local operational policy before scanning sensitive samples.
 - AI Binary Analysis Lab performs static analysis through IDA/Hex-Rays or ILSpy tooling; it does not execute submitted malware. Uploaded binaries persist until their Binary Lab job is deleted.
 

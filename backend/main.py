@@ -2,6 +2,8 @@
 # Thay đổi: Đổi tên thương hiệu → Metis + Thêm ngôn ngữ tiếng Việt
 # Xem NOTICE.md để biết chi tiết attribution
 import json
+import env_loader
+env_loader.load_env_file()  # đọc .env trước mọi module có đọc biến môi trường lúc import
 import binary_lab as binary_lab_mod
 from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse

@@ -24,7 +24,7 @@ if defined MANTIS_FORCE_DEPS (
 ) else if defined MANTIS_SKIP_DEPS (
     echo [%TIME%] MANTIS_SKIP_DEPS set, skipping dependency check.
 ) else (
-    python -c "import fastapi, uvicorn, requests, pydantic" >nul 2>nul
+    python -c "import fastapi, uvicorn, requests, pydantic, cryptography, stix2, taxii2client" >nul 2>nul
     if !errorlevel! neq 0 (
         echo [%TIME%] Dependencies missing, installing from requirements.txt...
         pip install -r requirements.txt

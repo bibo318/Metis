@@ -128,6 +128,7 @@ def test_workstation_mode_is_unchanged(client, monkeypatch):
 # --- tài liệu API tự sinh ----------------------------------------------------------------
 def _docs_urls(**env):
     clean = {k: v for k, v in os.environ.items() if not k.startswith("METIS_")}
+    clean["METIS_SKIP_DOTENV"] = "1"  # không để .env trên máy dev thay đổi kết quả
     clean.update(env)
     code = "import json, main; print(json.dumps([main.app.docs_url, main.app.redoc_url, main.app.openapi_url]))"
     out = subprocess.run([sys.executable, "-B", "-c", code], cwd=BACKEND, env=clean,
