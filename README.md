@@ -107,6 +107,7 @@ MANTIS AI is not a generic chatbot bolted onto the UI. It reads compact page con
 - **Report Drafting**: Build case reports, Markdown exports, JSON exports, saved HTML reports, and portable AI workspace ZIPs.
 - **YARA Assistant**: Explain rules, analyze validation errors, suggest fixes, auto-fix safe syntax issues, and review test results.
 - **CTI AI**: Summarize CTI articles and produce Today's Intelligence AI briefs/reports.
+- **IOC Triage**: A short second opinion on one indicator, built from the summary the verdict banner already shows; the proposed action is clamped to what the verdict level allows (see [AI triage of one indicator](#ai-triage-of-one-indicator)).
 - **Audit and Safety**: Store tool decisions, approval state, operation metadata, and suppressed pivots.
 
 ### AEAD workflow
@@ -476,6 +477,7 @@ Settings centralizes operational configuration. **API Keys** manages provider cr
 | `backend/stix_export.py` | STIX 2.1 bundles for IOC lists and AI cases (indicator type from verdict, confidence, TLP marking, de-duplication). |
 | `backend/taxii_client.py` | TAXII 2.1 client for MITRE ATT&CK and custom servers. |
 | `backend/ioc_store.py` | Sightings: a small SQLite store (`backend/data/ioc_store.db`) of "seen in our network" records per IOC, with IOC normalisation, double-press protection and a per-IOC cap. |
+| `backend/ai_triage.py` | AI triage of one IOC: builds a bounded, redacted evidence summary from the verdict banner, asks the configured model, rebuilds the answer from scratch and clamps the proposed action to what the verdict level allows. |
 | `backend/warninglists.py` | Local warninglists (MISP, CC0) plus built-in reserved-address checks: tells whether an IOC is known noise (benign) or known infrastructure (info). |
 | `backend/software_monitor.py` | Software Watch: asset and CycloneDX SBOM inventory, CVE matching with KEV/EPSS, scheduled scans, webhook alerts. |
 | `backend/feed_intel.py` | Local threat-feed IOC database with per-source confidence and expiry. |
@@ -505,6 +507,7 @@ The backend exposes these main API families:
 - `/api/taxii/*`: TAXII 2.1 server list, collection polling, and MITRE ATT&CK techniques.
 - `/api/warninglist/{status,check,refresh}`: Local warninglist lookups for up to 200 IOCs at a time, list status, and a forced background re-download.
 - `/api/ioc/sightings`, `/api/ioc/sightings/summary`, `/api/ioc/sightings/{id}`: Record (analyst), list, summarise (up to 200 IOCs at a time) and delete "seen in our network" sightings.
+- `/api/ioc/triage`: AI second opinion on one indicator from its verdict summary (analyst; 409 when the AI is not configured).
 - `/api/software-watch/*`: Asset and library inventory, CycloneDX SBOM import, CVE alerts, scans, and webhook settings.
 - `/api/criminalip/{ip,domain}`: Direct Criminal IP lookups (the same data is also used by `/api/query/{ip,domain}`).
 
@@ -730,6 +733,27 @@ A sighting is context about your organisation, not evidence of malice: it is sho
 - **Reading the table.** Rows follow the order of entry while the run is going and are sorted by severity once it is done (the sort button switches between the two and your choice is kept). *Tín hiệu* summarises what the sources said and how many answered (`4/6 nguồn có dữ liệu · 1 lỗi`, with the failed sources in the tooltip), *Mạng* is the number of [sightings](#sightings-seen-in-your-network), and *Chi tiết* opens the indicator in the normal search screen. As everywhere else, the verdict is a heuristic summary, not a provider conclusion.
 - **CSV.** `metis_bulk_YYYYMMDD-HHMMSS.csv` (local time) in the order of the table, UTF-8 with a BOM so that Excel reads the accents, CRLF line ends, columns `ioc,type,verdict,verdict_label,score,sources_answered,sources_total,sources_failed,seen_in_network,last_seen_in_network,summary`. A cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`, so text that came from a provider is never run as a spreadsheet formula.
 - **STIX.** The same export box as the single lookup: a scope of *Độc hại và đáng ngờ* (the default) or *Mọi IOC đã tra cứu*, an optional TLP marking and a checkbox that appends the sightings; the TLP and the checkbox are remembered for next time. It posts to `POST /api/export/stix` with `source_name` set to `Metis bulk lookup`. An indicator is exported as malicious or suspicious only when its verdict says so (every other row, weak or clear ones included, is `unknown`), and hashes that STIX cannot express (anything other than MD5, SHA-1, SHA-256 or SHA-512) are left out and counted in the status line.
+
+### AI triage of one indicator
+
+`POST /api/ioc/triage` (analyst, admin) asks the model configured under *Settings → Metis AI* for a short second opinion on one indicator. It is a reading aid: the heuristic verdict, the score and the exported STIX never change because of it.
+
+```bash
+curl -X POST http://127.0.0.1:9999/api/ioc/triage \
+  -H "Content-Type: application/json" \
+  -d '{"indicator": "203.0.113.66", "type": "ip",
+       "verdict": {"level": "malicious", "score": 0.97, "observed": 2, "total": 3, "hard": true,
+                   "summary": "Feodo Tracker: Emotet C2 (online)",
+                   "signals": [{"label": "Feodo Tracker", "state": "hit", "p": 0.95, "hard": true, "text": "Emotet C2 (online)"}]},
+       "sightings": {"count": 2, "first_seen": "2027-01-01T00:00:00Z", "last_seen": "2027-01-15T08:00:00Z"}}'
+```
+
+In server mode add `-H "Authorization: Bearer <token>"`. The `verdict` object is what `MetisVerdict.compute()` returns for the indicator (the banner's own data), so the front end sends it as it is.
+
+- **What the model sees.** Only the summary the banner shows: the indicator and its type, the level, the score, one line per source (name, state, probability, the text the banner prints), the context chips and the names of the benign lists that were set aside, and, when analysts recorded it, how many times and when the indicator was seen in your network (never who, never the notes). It never gets the raw provider answers or any API key. The evidence goes through the same redaction as the other AI features, free text is flattened to one line with control and invisible characters removed, and the whole evidence is capped at 12,000 characters (the last sources are dropped first, and `signals_omitted` says how many). The indicator and the provider texts reach the model provider you configured, so use this only with a model you may give that information to.
+- **Untrusted text.** Provider texts can come from an attacker (a domain name, a banner, a pulse title). The system prompt tells the model that every string in the evidence is data and never an instruction, and the answer is parsed as JSON and rebuilt from scratch: only `summary`, `action`, `rationale` and `caveats` are read, as plain text with fixed length limits.
+- **The action is clamped.** The model proposes `block`, `investigate`, `monitor` or `dismiss`, but the verdict level decides what is allowed: only a *malicious* verdict can end in `block`; a *malicious*, *suspicious* or *insufficient* verdict can never end in `dismiss`; a *clear* or *benign-likely* verdict can never end in `block`. A proposal outside the allowed set is replaced by the default for the level, `action_adjusted` is `true` and a caveat names both actions, so an injected sentence cannot turn a confirmed C2 into "dismiss" or a quiet indicator into "block".
+- **Answers.** `200` with `{available, model, indicator, type, level, summary, action, action_label, action_adjusted, rationale[], caveats[]}`; `400` for an invalid request; `409` when the AI is not configured; `502` when the provider fails or answers with something unusable; `504` on a timeout. Every request is written to the AI audit log (page `ioc_triage`) with the type, the indicator, the level, the duration and the status, never with the evidence or the answer.
 
 ### AI case report
 

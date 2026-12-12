@@ -19,6 +19,7 @@ import cti_catalog as cti_catalog_mod
 import cti_db as cti_db_mod
 import cti_query as cti_query_mod
 import ai_service as ai_mod
+import ai_triage as ai_triage_mod
 import ai_case_service as ai_case_mod
 from agent_tools.router import router as agent_tools_router
 import similarity_service as similarity_mod
@@ -1441,6 +1442,31 @@ def ai_test_connection(req: Optional[dict] = None, user: dict = Depends(require_
         raise HTTPException(status_code=504, detail=str(e))
     except ai_mod.AIProviderError as e:
         raise HTTPException(status_code=502, detail=str(e))
+
+
+class IocTriageRequest(BaseModel):
+    indicator: str
+    type: str
+    verdict: dict
+    sightings: Optional[dict] = None
+
+
+@app.post("/api/ioc/triage")
+def ioc_triage(req: IocTriageRequest, _user: dict = Depends(require_role("analyst"))):
+    """AI triage một IOC từ bản tóm tắt đánh giá của banner: gợi ý để tham khảo, không đổi điểm hay nhãn của verdict."""
+    try:
+        return ai_triage_mod.triage_ioc(req.model_dump())
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except ai_mod.AIUnavailable as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except TimeoutError as e:
+        raise HTTPException(status_code=504, detail=str(e))
+    except ai_mod.AIProviderError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    except Exception:
+        logger.exception("IOC AI triage failed")
+        raise HTTPException(status_code=500, detail="Không thể phân tích IOC bằng AI. Kiểm tra log backend để biết chi tiết.")
 
 
 @app.post("/api/todays-intelligence")
