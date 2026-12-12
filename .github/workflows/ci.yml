@@ -1,0 +1,93 @@
+name: CI
+
+# Kiểm tra mỗi lần đẩy mã và mỗi pull request: lint (ruff), toàn bộ pytest (kể cả bài kiểm tra JavaScript bằng Node) và,
+# ở job thứ hai, các bài kiểm tra giao diện chạy trên Chromium thật qua Playwright.
+on:
+  push:
+    branches-ignore:
+      - gh-pages
+    paths-ignore:
+      - "website/**"
+      - "docs/**"
+  pull_request:
+    paths-ignore:
+      - "website/**"
+      - "docs/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  METIS_SKIP_DOTENV: "1"
+
+jobs:
+  python:
+    name: Lint và pytest
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # yara-x, yara-python, py-tlsh, cryptg cần trình biên dịch hoặc thư viện hệ thống và headless-ida cần IDA Pro:
+      # bộ kiểm tra không dùng tới chúng (mã nhập chúng theo kiểu tùy chọn), nên bỏ ra để bước cài không phụ thuộc vào đó.
+      - name: Install Python packages
+        run: |
+          python -m pip install --upgrade pip
+          grep -v -E '^(yara-x|yara-python|py-tlsh|cryptg|headless-ida)([<>=!~ ]|$)' requirements.txt > "$RUNNER_TEMP/requirements-ci.txt"
+          pip install -r "$RUNNER_TEMP/requirements-ci.txt" -r requirements-dev.txt
+
+      - name: Ruff
+        run: ruff check .
+
+      - name: Pytest
+        run: python -m pytest -q
+
+  ui:
+    name: Giao diện trên Chromium
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Playwright and Chromium
+        run: |
+          mkdir -p "$RUNNER_TEMP/playwright"
+          cd "$RUNNER_TEMP/playwright"
+          npm init -y > /dev/null
+          npm install playwright@1.49.1
+          npx playwright install --with-deps chromium
+          echo "NODE_PATH=$RUNNER_TEMP/playwright/node_modules" >> "$GITHUB_ENV"
+
+      # Các bài này tự bỏ qua khi thiếu Playwright, nên kiểm tra trước rằng nó thật sự nạp được (không để job xanh giả).
+      - name: Check Playwright is loadable
+        run: |
+          node -e "require('playwright').chromium.launch({ args: ['--no-sandbox'] }).then((b) => b.close()).then(() => console.log('chromium ok'))"
+
+      - name: Frontend tests
+        run: node --test --test-reporter=spec tests/js/*.test.js

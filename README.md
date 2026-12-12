@@ -918,6 +918,7 @@ ruff check .
 - Tests never read your `.env` (`tests/conftest.py` sets `METIS_SKIP_DOTENV=1`). Importing `backend/main.py` creates SQLite files under `backend/data/`, which git ignores.
 - `ruff check .` uses the rules in `pyproject.toml`: syntax errors, undefined names and redefined imports only. `tests/test_lint.py` runs it too, so a new `NameError` fails the test suite.
 - Provider adapters are tested with fake HTTP responses; the TAXII client is tested against a local TAXII 2.1 mock server.
+- `.github/workflows/ci.yml` runs on every push and pull request: one job installs the Python packages (without the ones that need a compiler or IDA Pro, which the tests do not use), then runs `ruff check .` and `pytest`; a second job installs Playwright with Chromium and runs `node --test tests/js/*.test.js`, after checking that Chromium really launches so the browser tests cannot be skipped silently.
 
 ## Notes For Maintainers
 
