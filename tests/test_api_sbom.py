@@ -50,6 +50,15 @@ def test_a_file_with_a_utf8_byte_order_mark_is_accepted(client, sw_db):
     assert resp.status_code == 200 and resp.json()["created"] == 1
 
 
+def test_a_lone_surrogate_escape_in_a_component_name_is_replaced_not_a_500(client, sw_db):
+    """Tệp tải lên không đi qua middleware JSON: trình tạo SBOM cắt tên giữa một biểu tượng cảm xúc thì còn lại một nửa cặp surrogate."""
+    text = json.dumps(BOM).replace('"lodash"', '"lodash' + chr(92) + 'ud83d"')
+    assert (chr(92) + "ud83d") in text
+    resp = _post(client, text.encode())
+    assert resp.status_code == 200, resp.text
+    assert _assets(sw_db) == [("web-shop", "production", "lodash" + chr(0xFFFD), "4.17.21")]
+
+
 def test_invalid_json_is_a_400_not_a_500(client, sw_db):
     resp = _post(client, b"{not json")
     assert resp.status_code == 400

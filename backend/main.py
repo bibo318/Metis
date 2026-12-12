@@ -502,6 +502,7 @@ class FeedToggleRequest(BaseModel):
 import software_monitor as sw_mod
 import auth_service as auth_mod
 import audit_log
+import unicode_guard
 import login_throttle as throttle_mod
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
@@ -932,7 +933,8 @@ async def sw_import_sbom(
     if len(content) > MAX_SBOM_BYTES:
         raise HTTPException(413, "File SBOM quá lớn (tối đa 10MB)")
     try:
-        sbom_data = json.loads(content.decode("utf-8-sig", errors="replace"))
+        # Tệp tải lên không đi qua JsonSurrogateMiddleware; một nửa cặp surrogate trong tên thành phần không ghi được vào SQLite
+        sbom_data = json.loads(unicode_guard.sanitize_json_bytes(content).decode("utf-8-sig", errors="replace"))
     except (ValueError, RecursionError):
         raise HTTPException(400, "File không phải JSON hợp lệ.")
     result = sw_mod.import_sbom_cyclonedx(sbom_data, environment=environment, system_name=system_name)
@@ -1227,6 +1229,10 @@ app.add_middleware(
 )
 # Thêm sau CORS nên nằm ngoài cùng: thấy mọi mã trả lời kể cả 401/403 do các lớp bên trong sinh ra. Chỉ ghi ở server mode (xem audit_log).
 app.add_middleware(audit_log.AuditMiddleware)
+# Ngoài cùng: đổi surrogate lẻ (`\ud800`) trong thân JSON thành U+FFFD trước mọi lớp khác, vì chuỗi đó không ghi được vào SQLite và làm
+# bộ dựng phản hồi JSON nổ khi lời báo lỗi phản chiếu lại đầu vào (500). Đường lui cho dữ liệu từ nguồn ngoài nằm ở install_safe_json_response.
+app.add_middleware(unicode_guard.JsonSurrogateMiddleware)
+unicode_guard.install_safe_json_response()
 app.include_router(agent_tools_router)
 
 # Basic input validation for lazy detail endpoints: accept legitimate
@@ -6226,7 +6232,8 @@ def binary_lab_start_upload(files: List[UploadFile] = File(...), config: str = F
     if not files:
         raise HTTPException(status_code=400, detail="No files uploaded")
     try:
-        overrides = json.loads(config or "{}")
+        # Trường form là JSON do route tự phân tích, nên cũng phải làm sạch surrogate lẻ (multipart không đi qua middleware JSON)
+        overrides = json.loads(unicode_guard.sanitize_json_bytes((config or "{}").encode("utf-8")))
     except json.JSONDecodeError as exc:
         raise HTTPException(status_code=400, detail=f"Invalid config JSON: {exc}")
     overrides = _binary_lab_lock(user, overrides)
