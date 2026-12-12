@@ -14350,6 +14350,23 @@ def _b3_set(key: str, value: Any, ttl: int):
         pass
 
 
+def _b3_http_error(label: str, status: int) -> Dict[str, Any]:
+    """Error dict for a non-200 reply from a keyless public source (there is no API key to blame)."""
+    if status == 400:
+        return {"error": f"{label}: invalid request (400)"}
+    if status in (401, 403):
+        return {"error": f"{label}: access denied ({status})"}
+    if status == 404:
+        return {"error": f"{label}: not found (404)"}
+    if status == 429:
+        return {"error": f"{label}: rate limited (429)", "rate_limited": True}
+    if status in (408, 504):
+        return {"error": f"{label}: timed out ({status})"}
+    if status >= 500:
+        return {"error": f"{label}: provider error ({status})"}
+    return {"error": f"{label}: unexpected status ({status})"}
+
+
 # ---------------------------------------------------------------------------
 # Feodo Tracker — botnet C2 IP blocklist (abuse.ch)
 # No API key required. Passive read-only: locally cached JSON feed.

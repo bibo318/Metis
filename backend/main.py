@@ -2601,20 +2601,6 @@ def feodotracker_lookup(req: FeodoTrackerRequest, _u: dict = Depends(require_rol
         raise HTTPException(status_code=400, detail="Invalid IP address.")
     return query_feodotracker_ip(ip)
 
-@app.post("/api/criminalip/ip")
-def criminalip_ip(req: CriminalIPIPRequest, _u: dict = Depends(require_role("viewer"))):
-    ip = (req.ip or "").strip()
-    if not ip or not re.match(r"^[A-Za-z0-9.:]+$", ip):
-        raise HTTPException(status_code=400, detail="Invalid IP address.")
-    return query_criminalip_ip(ip, req.criminalip_key)
-
-@app.post("/api/criminalip/domain")
-def criminalip_domain_lookup(req: CriminalIPDomainRequest, _u: dict = Depends(require_role("viewer"))):
-    domain = (req.domain or "").strip()
-    if not domain or "\n" in domain or len(domain) > 256:
-        raise HTTPException(status_code=400, detail="Invalid domain.")
-    return query_criminalip_domain(domain, req.criminalip_key)
-
 @app.post("/api/malshare-limit")
 def malshare_limit(req: MalShareLimitRequest):
     # Quota awareness only; never cached, never logged.

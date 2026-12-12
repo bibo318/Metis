@@ -3179,6 +3179,7 @@ class OmniApp:
             if not out_root:
                 return
             folder = sample_output_folder(sample.path)
+            target = Path(out_root) / folder
             result_file = target / "result.json"
             if not result_file.is_file():
                 result_file = target / "report" / "result.json"
