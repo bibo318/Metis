@@ -76,6 +76,7 @@ function makeApi() {
 
 const PAGE_HELPERS = () => {
     window.__w = {};
+    window.__origAuth = window.authHasRole;
     const cls = (node) => String(node.className).split(' ')[0];
     const vt = (m, s = 0, h = 60, u = 10) => ({ data: { attributes: { last_analysis_stats: { malicious: m, suspicious: s, harmless: h, undetected: u, timeout: 0 } } } });
     const feodo = { source: 'Feodo Tracker', ip: '203.0.113.9', found: true, malware: 'Emotet', status: 'online', port: 8080, as_name: 'EXAMPLE' };
@@ -93,6 +94,7 @@ const PAGE_HELPERS = () => {
             window.__w = {};
             window.__xss = undefined;
             window.__role = 'analyst';
+            window.authHasRole = window.__origAuth;
             window.__orig = window.__orig || { sighting: window.MetisSighting, triage: window.MetisTriage };
             window.MetisSighting = window.__orig.sighting;
             window.MetisTriage = window.__orig.triage;
@@ -129,6 +131,12 @@ const PAGE_HELPERS = () => {
             if (window.MetisTriage) window.MetisTriage.attach(wrapper, index, value, type);
             return wire(wrapper, index, {});
         },
+        // Chỉ ghi nhận kết quả nguồn (như app.js làm trước khi gắn các thanh): chưa gắn IOC cho thanh phân tích, chưa đồng bộ, chưa dựng banner.
+        rec(index, value, type, results, options) {
+            const wrapper = window.__w[index] || window.__t.mk(index, options);
+            window.MetisVerdict.record(wrapper, Object.assign({ indicator: value, type }, results));
+            return wrapper;
+        },
         more(index, results) { return wire(window.__w[index], index, results); },
         resync(index) { return wire(window.__w[index], index, {}); },
         attachOnly(index, value, type) { window.MetisTriage.attach(window.__w[index], index, value, type); },
@@ -141,6 +149,7 @@ const PAGE_HELPERS = () => {
             const q = (selector) => bar.querySelector(selector);
             const shown = (node) => node.offsetParent !== null;
             const run = q('.triage-btn');
+            const titles = bar.querySelectorAll('.triage-subtitle'); // "Cơ sở", rồi "Lưu ý"
             return {
                 bar: true,
                 order,
@@ -148,9 +157,10 @@ const PAGE_HELPERS = () => {
                 stale: bar.dataset.stale,
                 busy: bar.getAttribute('aria-busy'),
                 label: bar.getAttribute('aria-label'),
-                run: { text: run.textContent, ariaDisabled: run.getAttribute('aria-disabled'), focused: document.activeElement === run, title: run.title },
+                run: { text: run.textContent, ariaDisabled: run.getAttribute('aria-disabled'), focused: document.activeElement === run, title: run.title, type: run.getAttribute('type') },
                 hint: { text: q('.triage-text').textContent, shown: shown(q('.triage-text')) },
                 status: { text: q('.triage-status').textContent, tone: q('.triage-status').dataset.tone || '', shown: shown(q('.triage-status')) },
+                statusRole: q('.triage-status').getAttribute('role'),
                 result: {
                     shown: shown(q('.triage-result')),
                     action: { text: q('.triage-action').textContent, data: q('.triage-action').dataset.action || '', shown: shown(q('.triage-action')) },
@@ -160,8 +170,10 @@ const PAGE_HELPERS = () => {
                     summary: { text: q('.triage-summary').textContent, shown: shown(q('.triage-summary')) },
                     rationale: Array.from(q('.triage-rationale').children).map((li) => li.textContent),
                     rationaleShown: shown(q('.triage-rationale')),
+                    rationaleTitleShown: shown(titles[0]),
                     caveats: Array.from(q('.triage-caveats').children).map((li) => li.textContent),
                     caveatsShown: shown(q('.triage-caveats')),
+                    caveatsTitleShown: shown(titles[1]),
                     note: q('.triage-note').textContent,
                 },
             };
@@ -227,6 +239,8 @@ test('ioc-triage.js trên Chromium thật', { timeout: 240000 }, async (t) => {
             assert.strictEqual(s.result.shown, false);
             assert.strictEqual(s.status.shown, false);
             assert.ok(/không gửi khóa API/.test(s.run.title) && /không gửi khóa API/.test(s.hint.text), 'nói rõ trước khi bấm điều gì sẽ được gửi đi');
+            assert.strictEqual(s.run.type, 'button', 'nút không phải nút gửi biểu mẫu');
+            assert.strictEqual(s.statusRole, 'status', 'thông báo trạng thái được trình đọc màn hình đọc lên');
 
             await feed(1, IOC, 'ip', 'errored'); // chỉ có nguồn lỗi: chưa có gì để phân tích
             assert.strictEqual((await snap(1)).bar, false);
@@ -291,6 +305,86 @@ test('ioc-triage.js trên Chromium thật', { timeout: 240000 }, async (t) => {
             await feed(0, IOC);
             await until(() => !!document.querySelector('#results > .result-entry > .sighting-bar'));
             assert.deepStrictEqual((await snap(0)).order, ['result-entry-header', 'verdict-banner', 'sighting-bar', 'triage-bar', 'result-body']);
+        });
+
+        await t.test('khối chưa có tiêu đề, banner hay thanh sighting nào: thanh đứng đầu, trước thanh tab', async () => {
+            await fresh();
+            await page.evaluate(([value]) => {
+                window.__t.rec(0, value, 'ip', window.__samples.malicious, { header: false, tabs: true });
+                window.__t.attachOnly(0, value, 'ip');
+            }, [IOC]);
+            assert.deepStrictEqual((await snap(0)).order, ['triage-bar', 'result-source-tabs', 'result-body']);
+        });
+
+        await t.test('mốc đặt thanh khớp đúng tên lớp: phần tử con có tên lớp chỉ chứa tên khác không bị nhầm là thanh sighting hay banner', async () => {
+            await fresh();
+            await page.evaluate(([value]) => {
+                const wrapper = window.__t.mk(0);
+                const decoy = document.createElement('div');
+                decoy.className = 'legacy-sighting-bar';
+                decoy.textContent = 'không phải thanh sighting';
+                wrapper.querySelector('.result-entry-header').after(decoy);
+                window.__t.feed(0, value, 'ip', window.__samples.malicious);
+            }, [IOC]);
+            assert.deepStrictEqual((await snap(0)).order, ['result-entry-header', 'verdict-banner', 'triage-bar', 'legacy-sighting-bar', 'result-body']);
+
+            await fresh();
+            await page.evaluate(([value]) => {
+                const wrapper = window.__t.mk(0);
+                const decoy = document.createElement('div');
+                decoy.className = 'verdict-banner-old';
+                decoy.textContent = 'không phải banner';
+                wrapper.prepend(decoy);
+                window.__t.feed(0, value, 'ip', window.__samples.malicious);
+            }, [IOC]);
+            assert.deepStrictEqual((await snap(0)).order, ['verdict-banner-old', 'result-entry-header', 'verdict-banner', 'triage-bar', 'result-body']);
+        });
+
+        await t.test('không rõ quyền thì không hiện nút (chưa có hàm kiểm tra quyền, hàm ném lỗi, không phải hàm); quyền vừa mất mà chưa đồng bộ thì bấm cũng không gửi gì', async () => {
+            await fresh();
+            await page.evaluate(() => { window.authHasRole = undefined; });
+            await feed(0, IOC);
+            assert.strictEqual((await snap(0)).bar, false, 'auth.js chưa nạp');
+            await page.evaluate(() => { window.authHasRole = () => { throw new Error('boom'); }; });
+            await feed(1, IOC);
+            assert.strictEqual((await snap(1)).bar, false, 'hàm kiểm tra quyền ném lỗi');
+            await page.evaluate(() => { window.authHasRole = 'analyst'; });
+            await feed(2, IOC);
+            assert.strictEqual((await snap(2)).bar, false, 'authHasRole không phải hàm');
+
+            await fresh();
+            await feed(0, IOC);
+            assert.strictEqual((await snap(0)).bar, true);
+            await page.evaluate(() => { window.__role = 'viewer'; }); // quyền mất đi nhưng chưa có lần đồng bộ nào
+            await page.evaluate(() => document.querySelector('#triage-bar-0 .triage-btn').click());
+            await new Promise((resolve) => setTimeout(resolve, 250));
+            assert.strictEqual(api.triages().length, 0, 'không gửi gì khi không còn quyền');
+            assert.strictEqual((await snap(0)).state, 'idle');
+        });
+
+        await t.test('loại ip/domain/url/hash đều được hỗ trợ (không phân biệt hoa thường) và IOC được cắt khoảng trắng; từ khóa, CVE, loại lạ hay giá trị trống thì không có thanh', async () => {
+            await fresh();
+            const supported = [['203.0.113.9', 'ip', 'ip'], ['evil.example', 'DOMAIN', 'domain'], ['http://evil.example/a', 'Url', 'url'], ['d41d8cd98f00b204e9800998ecf8427e', 'hash', 'hash']];
+            for (const [index, [value, type, sent]] of supported.entries()) {
+                await page.evaluate(([i, v, ty]) => {
+                    window.__t.rec(i, v, 'ip', window.__samples.malicious); // đánh giá luôn tính như IP: chỉ loại truyền cho thanh phân tích thay đổi
+                    window.__t.attachOnly(i, `  ${v}  `, ty); // không có lần đồng bộ nào: attach tự lấy đánh giá đang có
+                }, [index, value, type]);
+                assert.strictEqual((await snap(index)).bar, true, `loại ${type} phải được hỗ trợ`);
+                await run(index);
+                await finished(index);
+                const body = api.triages()[index].body;
+                assert.deepStrictEqual([body.indicator, body.type], [value, sent], type);
+            }
+            const refused = [['lockbit', 'keyword'], ['CVE-2024-3094', 'cve'], ['a@b.example', 'email'], ['203.0.113.9', ''], ['   ', 'ip'], ['', 'ip']];
+            for (const [offset, [value, type]] of refused.entries()) {
+                const index = 10 + offset;
+                await page.evaluate(([i, v, ty]) => {
+                    window.__t.rec(i, '203.0.113.9', 'ip', window.__samples.malicious); // đã có đánh giá đủ điều kiện: chỉ loại hoặc giá trị là lý do bị từ chối
+                    window.__t.attachOnly(i, v, ty);
+                }, [index, value, type]);
+                assert.strictEqual((await snap(index)).bar, false, `${JSON.stringify(type)} / ${JSON.stringify(value)} không được có thanh`);
+            }
         });
 
         await t.test('bấm nút: bận, một yêu cầu đúng dạng, rồi kết quả hiện đủ và nút thành "Phân tích lại"', async () => {
@@ -395,8 +489,23 @@ test('ioc-triage.js trên Chromium thật', { timeout: 240000 }, async (t) => {
             s = await snap(0);
             assert.strictEqual(s.result.action.shown, false, 'không có hành động thì không vẽ chip rỗng');
             assert.strictEqual(s.result.model.shown, false);
-            assert.deepStrictEqual([s.result.rationaleShown, s.result.caveatsShown], [false, false], 'không có dòng nào thì không vẽ tiêu đề trống');
+            assert.deepStrictEqual([s.result.rationaleShown, s.result.rationaleTitleShown, s.result.caveatsShown, s.result.caveatsTitleShown], [false, false, false, false], 'không có dòng nào thì không vẽ tiêu đề trống');
             assert.strictEqual(s.result.summary.text, 'Chỉ có tóm tắt.');
+
+            await fresh((a) => { a.plan = { over: { summary: '', rationale: ['Chỉ có cơ sở.'], caveats: [] } }; });
+            await feed(0, IOC);
+            await run(0);
+            await finished(0);
+            s = await snap(0);
+            assert.strictEqual(s.result.summary.shown, false, 'không có tóm tắt thì không vẽ đoạn trống');
+            assert.deepStrictEqual([s.result.rationaleShown, s.result.rationaleTitleShown, s.result.caveatsShown, s.result.caveatsTitleShown], [true, true, false, false]);
+
+            await fresh((a) => { a.plan = { over: { rationale: [], caveats: ['Chỉ có lưu ý.'] } }; });
+            await feed(0, IOC);
+            await run(0);
+            await finished(0);
+            s = await snap(0);
+            assert.deepStrictEqual([s.result.rationaleShown, s.result.rationaleTitleShown, s.result.caveatsShown, s.result.caveatsTitleShown], [false, false, true, true]);
         });
 
         await t.test('mỗi loại lỗi có một thông báo rõ và nút dùng lại được; kết quả đã có không bị mất', async () => {
@@ -520,6 +629,79 @@ test('ioc-triage.js trên Chromium thật', { timeout: 240000 }, async (t) => {
             assert.strictEqual(api.triages().length, 2);
             assert.strictEqual(api.triages()[1].body.indicator, '203.0.113.20');
             assert.strictEqual((await snap(0)).result.summary.text, 'Nhận định cho 203.0.113.20.');
+        });
+
+        await t.test('gắn lại cùng IOC (renderResults chạy một lần cho mỗi nguồn) không làm mất kết quả hay hủy yêu cầu đang chờ', async () => {
+            await fresh((a) => a.pause());
+            await feed(0, IOC);
+            await run(0);
+            await until(() => document.querySelector('#triage-bar-0 .triage-btn')?.textContent === 'Đang phân tích…');
+            await page.evaluate(() => {
+                window.__t.attachOnly(0, '203.0.113.9', 'ip');
+                window.__t.attachOnly(0, '  203.0.113.9  ', 'IP'); // vẫn là cùng IOC sau khi chuẩn hóa
+            });
+            let s = await snap(0);
+            assert.deepStrictEqual([s.state, s.busy], ['busy', 'true'], 'yêu cầu đang chờ không bị hủy');
+            api.release();
+            await finished(0);
+            await page.evaluate(() => window.__t.attachOnly(0, '203.0.113.9', 'ip'));
+            s = await snap(0);
+            assert.deepStrictEqual([s.state, s.result.shown, s.result.action.text], ['done', true, 'Chặn'], 'kết quả đã có không bị xóa');
+        });
+
+        await t.test('khối dùng lại cho IOC khác loại: yêu cầu kế tiếp mang đúng IOC và loại mới', async () => {
+            await fresh();
+            await feed(0, IOC, 'ip', 'malicious');
+            await run(0);
+            await finished(0);
+            await page.evaluate(() => window.__t.attachOnly(0, 'evil.example', 'domain'));
+            await run(0);
+            await finished(0);
+            const [first, second] = api.triages().map((r) => r.body);
+            assert.deepStrictEqual([first.indicator, first.type], [IOC, 'ip']);
+            assert.deepStrictEqual([second.indicator, second.type], ['evil.example', 'domain']);
+        });
+
+        await t.test('đổi IOC trong lúc chờ tra cứu "đã thấy trong mạng": không gửi yêu cầu nào cho IOC mới bằng đánh giá của IOC cũ', async () => {
+            await fresh((a) => { a.seed(IOC); a.pause(['summary']); });
+            await feed(0, IOC);
+            await run(0);
+            await until(() => document.querySelector('#triage-bar-0 .triage-btn')?.textContent === 'Đang phân tích…');
+            await page.evaluate(() => window.__t.attachOnly(0, '203.0.113.20', 'ip'));
+            api.release();
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            assert.strictEqual(api.triages().length, 0, 'tra cứu đã quay về nhưng khối đã sang IOC khác');
+            const s = await snap(0);
+            assert.deepStrictEqual([s.state, s.busy, s.result.shown, s.status.shown], ['idle', 'false', false, false]);
+            await run(0);
+            await finished(0);
+            assert.strictEqual(api.triages().length, 1);
+            assert.strictEqual(api.triages()[0].body.indicator, '203.0.113.20');
+        });
+
+        await t.test('đánh giá đổi trong lúc chờ tra cứu "đã thấy trong mạng": yêu cầu vẫn mang đánh giá lúc bấm và kết quả bị đánh dấu cũ', async () => {
+            await fresh((a) => a.pause(['summary']));
+            await feed(0, IOC, 'ip', 'weak');
+            await run(0);
+            await until(() => document.querySelector('#triage-bar-0 .triage-btn')?.textContent === 'Đang phân tích…');
+            await more(0, 'abuse');
+            api.release();
+            await finished(0);
+            const s = await snap(0);
+            assert.deepStrictEqual([s.stale, s.result.staleTag], ['true', true]);
+            assert.strictEqual(api.triages()[0].body.verdict.signals.some((x) => x.id === 'abuseipdb'), false, 'gửi đúng đánh giá đã hiển thị lúc bấm');
+        });
+
+        await t.test('phân tích lại: kết quả của lần sau thay cho lần trước', async () => {
+            await fresh((a) => { a.plan = (body, n) => ({ over: { summary: `Nhận định lần ${n}.`, rationale: [`Cơ sở của lần ${n}.`], caveats: [], model: `mô hình ${n}` } }); });
+            await feed(0, IOC);
+            await run(0);
+            await finished(0);
+            assert.strictEqual((await snap(0)).result.summary.text, 'Nhận định lần 1.');
+            await run(0);
+            await until(() => document.querySelector('#triage-bar-0 .triage-summary')?.textContent === 'Nhận định lần 2.');
+            const s = await snap(0);
+            assert.deepStrictEqual([s.result.rationale, s.result.model.text, s.result.caveatsShown], [['Cơ sở của lần 2.'], 'mô hình 2', false]);
         });
 
         await t.test('nội dung độc hại (từ nhà cung cấp lẫn từ mô hình) chỉ là chữ: không có phần tử, thuộc tính hay script nào được tạo', async () => {

@@ -124,6 +124,12 @@ test('slimVerdict: chữ nhiều dòng thành một dòng, chữ khác kiểu th
     assert.deepStrictEqual(slim.signals[0], { id: '', label: '7', state: '', p: 0, hard: false, text: '' });
 });
 
+test('slimVerdict: số không hữu hạn không bao giờ thành chữ ("NaN", "Infinity"); số hữu hạn thì thành chữ', () => {
+    const slim = plain(T.slimVerdict({ level: NaN, summary: Infinity, signals: [{ id: -Infinity, label: 3.5, text: NaN }] }));
+    assert.deepStrictEqual([slim.level, slim.summary], ['', '']);
+    assert.deepStrictEqual(slim.signals[0], { id: '', label: '3.5', state: '', p: 0, hard: false, text: '' });
+});
+
 test('buildRequest: IOC, loại, đánh giá, và "đã thấy trong mạng" chỉ khi đã có ghi nhận', () => {
     const none = plain(T.buildRequest('203.0.113.9', 'ip', verdict(), null));
     assert.deepStrictEqual(Object.keys(none).sort(), ['indicator', 'type', 'verdict']);
@@ -139,6 +145,14 @@ test('buildRequest: IOC, loại, đánh giá, và "đã thấy trong mạng" ch�
     assert.deepStrictEqual(seen.sightings, { count: 3, first_seen: '2027-01-01T00:00:00Z', last_seen: '2027-01-15T08:00:00Z' });
     assert.strictEqual(JSON.stringify(seen).includes('alice'), false, 'tên người ghi nhận ở lại trong Metis');
     assert.strictEqual(JSON.stringify(seen).includes('FIN-LAPTOP-12'), false, 'ghi chú ở lại trong Metis');
+});
+
+test('buildRequest: hai mốc thời gian chỉ là chữ ngắn một dòng, giá trị lạ không được chép nguyên', () => {
+    const long = plain(T.buildRequest('a', 'ip', verdict(), { count: 2, first_seen: 'x'.repeat(100), last_seen: ' 2027-01-15T08:00:00Z\n' })).sightings;
+    assert.strictEqual(long.first_seen.length, 40);
+    assert.strictEqual(long.last_seen, '2027-01-15T08:00:00Z');
+    const odd = plain(T.buildRequest('a', 'ip', verdict(), { count: 2, first_seen: { when: 1 }, last_seen: ['x'] })).sightings;
+    assert.deepStrictEqual(odd, { count: 2, first_seen: '', last_seen: '' });
 });
 
 // ── Câu trả lời ───────────────────────────────────────────────────────────────
@@ -175,6 +189,8 @@ test('cleanResult: không có nội dung thì không phải câu trả lời', (
     }
     assert.ok(T.cleanResult({ summary: 'chỉ có tóm tắt' }));
     assert.ok(T.cleanResult({ rationale: ['chỉ có cơ sở'] }));
+    // Mảng không bao giờ là câu trả lời, kể cả khi bị gắn thêm trường trông giống câu trả lời.
+    assert.strictEqual(T.cleanResult(Object.assign(['x'], { summary: 'có chữ', rationale: ['và cơ sở'] })), null);
 });
 
 test('cleanResult: giới hạn độ dài và số dòng, chỉ giữ chữ', () => {
@@ -315,4 +331,11 @@ test('giao diện mở API duy nhất và không phụ thuộc mô-đun khác đ
     }
     assert.doesNotThrow(() => win.MetisTriage.sync(null, 0, verdict()));
     assert.doesNotThrow(() => win.MetisTriage.sync({}, 0, verdict()), 'khối chưa attach thì bỏ qua');
+});
+
+test('MetisVerdict.peek ném lỗi thì coi như chưa có đánh giá: attach không ném ra ngoài làm hỏng trang kết quả', () => {
+    const win = loadModule(TRIAGE_JS);
+    win.MetisVerdict = { peek() { throw new Error('boom'); } };
+    win.authHasRole = () => true;
+    assert.doesNotThrow(() => win.MetisTriage.attach({}, 0, '203.0.113.9', 'ip'));
 });
