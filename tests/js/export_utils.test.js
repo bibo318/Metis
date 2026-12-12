@@ -790,6 +790,32 @@ test('exportStix: POST JSON tới /api/export/stix với đánh giá và TLP đ�
     assert.deepStrictEqual(JSON.parse(call.init.body), { indicators: [{ value: 'evil.example', verdict: 'suspicious' }], tlp: 'green' });
 });
 
+test('sighting chỉ đi theo gói STIX khi được yêu cầu đúng nghĩa: includeSightings === true', async () => {
+    const { api } = load({ fetchImpl: async () => response({ text: '{}' }) });
+    assert.strictEqual(api.buildStixRequest(['203.0.113.9'], { includeSightings: true }).include_sightings, true);
+    for (const off of [undefined, false, null, 0, 1, 'true', 'yes', {}]) {
+        const body = api.buildStixRequest(['203.0.113.9'], { includeSightings: off });
+        assert.ok(!('include_sightings' in body), `không gửi include_sightings cho ${JSON.stringify(off)}`);
+    }
+    assert.ok(!('include_sightings' in api.buildStixRequest(['203.0.113.9'])), 'không có tuỳ chọn thì không có khóa');
+});
+
+test('exportStix và exportCaseStix chuyển tuỳ chọn sighting lên backend', async () => {
+    const { api, fetchCalls } = load({ fetchImpl: async () => response({ text: '{}' }) });
+    await api.exportStix(['203.0.113.9'], { tlp: 'amber', includeSightings: true });
+    assert.deepStrictEqual(JSON.parse(fetchCalls[0].init.body), { indicators: [{ value: '203.0.113.9', verdict: 'unknown' }], tlp: 'amber', include_sightings: true });
+    await api.exportStix(['203.0.113.9'], { tlp: 'amber' });
+    assert.ok(!('include_sightings' in JSON.parse(fetchCalls[1].init.body)));
+    await api.exportCaseStix('c7', { includeSightings: true });
+    await api.exportCaseStix('c7', { includeSightings: 'true' });
+    await api.exportCaseStix('c7');
+    assert.deepStrictEqual(fetchCalls.slice(2).map((c) => c.url), [
+        `${ORIGIN}/api/ai/case/c7/export/stix?include_sightings=true`,
+        `${ORIGIN}/api/ai/case/c7/export/stix`,
+        `${ORIGIN}/api/ai/case/c7/export/stix`,
+    ]);
+});
+
 test('exportStix và exportCaseStix từ chối sớm khi thiếu dữ liệu, không gọi mạng', async () => {
     const { api, fetchCalls } = load({ fetchImpl: async () => response() });
     await assert.rejects(api.exportStix([]), /Không có IOC nào để xuất/);

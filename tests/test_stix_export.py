@@ -249,11 +249,12 @@ def test_unusable_rows_are_skipped_without_sinking_the_export():
         "203.0.113.1": (0, "2027-01-15T08:00:00Z", "2027-01-15T08:00:00Z"),          # không có lần nào
         "203.0.113.2": ("nhiều", "2027-01-15T08:00:00Z", "2027-01-15T08:00:00Z"),    # count không phải số
         "203.0.113.3": (2, "2027-01-16T00:00:00Z", "2027-01-15T00:00:00Z"),          # mốc cuối trước mốc đầu
-        "203.0.113.4": (2, None, "2027-01-15T00:00:00Z"),                             # thiếu mốc
+        "203.0.113.4": (2, None, "2027-01-15T00:00:00Z"),                             # thiếu mốc đầu
+        "203.0.113.6": (2, "2027-01-15T00:00:00Z", None),                             # thiếu mốc cuối
         "203.0.113.5": (2, "2027-01-15T08:00:00Z", "2027-01-15T08:00:00Z"),          # hợp lệ
     })
-    bundle = sx.iocs_to_stix_bundle([f"203.0.113.{n}" for n in range(1, 6)], sightings_lookup=lookup)
-    assert len(_indicators(bundle)) == 5
+    bundle = sx.iocs_to_stix_bundle([f"203.0.113.{n}" for n in range(1, 7)], sightings_lookup=lookup)
+    assert len(_indicators(bundle)) == 6
     refs = {s["sighting_of_ref"] for s in _sightings(bundle)}
     assert refs == {next(i["id"] for i in _indicators(bundle) if i["name"] == "203.0.113.5")}
 
@@ -284,3 +285,12 @@ def test_case_bundles_get_sightings_but_the_note_only_references_indicators():
     [note] = [o for o in bundle["objects"] if o["type"] == "note"]
     assert sighting["id"] not in note["object_refs"] and sighting["sighting_of_ref"] in note["object_refs"]
     assert _sightings(sx.case_to_stix_bundle(case, [{"iocs": ["203.0.113.9"]}])) == []
+
+
+def test_case_sightings_carry_the_tlp_marking_too():
+    case = {"title": "Case 7", "summary": "C2 tại 203.0.113.9"}
+    lookup = _seen(**{"203.0.113.9": (4, "2027-01-15T08:00:00Z", "2027-01-17T08:00:00Z")})
+    bundle = sx.case_to_stix_bundle(case, [{"iocs": ["203.0.113.9"]}], tlp="green", sightings_lookup=lookup)
+    [sighting] = _sightings(bundle)
+    marks = _indicators(bundle)[0]["object_marking_refs"]
+    assert marks and sighting["object_marking_refs"] == marks

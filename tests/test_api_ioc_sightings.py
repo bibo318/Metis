@@ -129,6 +129,14 @@ def test_listing_one_ioc_newest_first(ws, ioc_db):
     assert [r["note"] for r in ws.get(BASE, params={"value": IP, "limit": 2}).json()["sightings"]] == ["n3", "n2"]
 
 
+def test_listing_returns_up_to_fifty_rows_by_default(ws, ioc_db):
+    for n in range(12):
+        add(ws, note=f"n{n}")
+        ioc_db.advance(60)
+    page = ws.get(BASE, params={"value": IP}).json()
+    assert page["count"] == 12 and len(page["sightings"]) == 12
+
+
 @pytest.mark.parametrize("params, status", [
     ({}, 422), ({"value": "nope"}, 400), ({"value": IP, "limit": 0}, 422), ({"value": IP, "limit": 201}, 422),
     ({"value": IP, "limit": "x"}, 422), ({"value": IP, "limit": 200}, 200),
@@ -171,6 +179,34 @@ def test_a_viewer_can_read_but_not_write(client, team):
     assert client.get(BASE, params={"value": IP}, headers=team["vera"]).status_code == 200
     assert add(client, headers=team["vera"]).status_code == 403
     assert client.delete(f"{BASE}/{alice['id']}", headers=team["vera"]).status_code == 403
+
+
+def test_every_answer_marks_the_callers_own_records(client, team):
+    mine = add(client, note="của alice", headers=team["alice"]).json()["sighting"]
+    add(client, note="của bob", headers=team["bob"])
+    extra = add(client, note="alice thêm", headers=team["alice"]).json()["sighting"]
+
+    def flags(rows):
+        return {r["note"]: r["mine"] for r in rows}
+
+    expected = {"của alice": True, "của bob": False, "alice thêm": True}
+    summary = client.post(BASE + "/summary", json={"values": [IP]}, headers=team["alice"]).json()["summaries"][IP]
+    assert flags(summary["recent"]) == expected
+    assert flags(client.get(BASE, params={"value": IP}, headers=team["alice"]).json()["sightings"]) == expected
+    assert flags(add(client, note="của alice", headers=team["alice"]).json()["summary"]["recent"]) == expected   # bấm đúp
+    deleted = client.delete(f"{BASE}/{extra['id']}", headers=team["alice"]).json()
+    assert flags(deleted["summary"]["recent"]) == {"của alice": True, "của bob": False}
+    other = client.post(BASE + "/summary", json={"values": [IP]}, headers=team["bob"]).json()["summaries"][IP]
+    assert flags(other["recent"]) == {"của alice": False, "của bob": True}
+    assert mine["id"] != extra["id"]
+
+
+def test_a_demoted_author_cannot_delete_their_own_old_record(client, team):
+    import ioc_store
+    old, _ = ioc_store.record(IP, "v1", "vera", "từ lúc vera còn là analyst")    # vera đã bị hạ xuống viewer
+    resp = client.delete(f"{BASE}/{old['id']}", headers=team["vera"])
+    assert resp.status_code == 403 and resp.json()["detail"] == "Không đủ quyền hạn."
+    assert client.get(BASE, params={"value": IP}, headers=team["root"]).json()["count"] == 1
 
 
 def test_the_sighting_is_attributed_to_the_token_holder(client, team):

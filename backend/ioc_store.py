@@ -29,6 +29,7 @@ DB_PATH = os.path.join(DATA_DIR, "ioc_store.db")
 MAX_VALUE_LENGTH = 2048     # khớp giới hạn URL của STIX export
 MAX_NOTE_LENGTH = 500
 MAX_PER_VALUE = 500         # trần số lần ghi nhận cho một IOC: chặn script/lỗi lặp làm phình DB
+MAX_ID_LENGTH = 128         # mã và tên người dùng dài hơn bị cắt để cột không phình theo đầu vào
 MAX_VALUES_PER_SUMMARY = 200
 RECENT_LIMIT = 5            # số lần gần nhất kèm trong bản tóm tắt
 LIST_LIMIT_MAX = 200
@@ -190,7 +191,13 @@ def _iso(ts: float) -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts))
 
 
-def _chunks(items: List[str], size: int = _SQL_CHUNK) -> Iterator[List[str]]:
+def _uid(value: Any) -> str:
+    """Mã người dùng như được lưu và so sánh: cắt ở một chỗ duy nhất để ghi, "mine" và quyền xóa luôn khớp nhau."""
+    return str(value)[:MAX_ID_LENGTH]
+
+
+def _chunks(items: List[str], size: Optional[int] = None) -> Iterator[List[str]]:
+    size = size or _SQL_CHUNK   # đọc lúc gọi để test thu nhỏ được lô
     for start in range(0, len(items), size):
         yield items[start:start + size]
 
@@ -202,7 +209,7 @@ def _public(row: sqlite3.Row, viewer_id: Optional[str]) -> Dict[str, Any]:
         "username": row["username"],
         "note": row["note"],
         "seen_at": row["seen_at"],
-        "mine": viewer_id is not None and row["user_id"] == str(viewer_id),
+        "mine": viewer_id is not None and row["user_id"] == _uid(viewer_id),
     }
 
 
@@ -242,8 +249,8 @@ def record(value: Any, user_id: Any, username: Any, note: Any = "") -> Tuple[Dic
         raise InvalidSighting("Giá trị này không phải IOC được hỗ trợ (IP, tên miền, URL hoặc hash).")
     canonical, kind = parsed
     text = _clean_note(note)
-    uid = str(user_id)[:128]
-    name = (str(username).strip() or uid)[:128]
+    uid = _uid(user_id)
+    name = (str(username).strip() or uid)[:MAX_ID_LENGTH]
     now = _clock()
     with _session(write=True) as conn:
         cutoff = _iso(now - DEDUP_WINDOW_SECONDS)
@@ -336,7 +343,7 @@ def delete(sighting_id: int, user_id: Any, is_admin: bool = False) -> str:
         row = conn.execute("SELECT id, value, user_id FROM ioc_sightings WHERE id = ?", (sighting_id,)).fetchone()
         if row is None:
             raise NotFound("Không tìm thấy bản ghi này (có thể đã bị xóa).")
-        if not is_admin and row["user_id"] != str(user_id):
+        if not is_admin and row["user_id"] != _uid(user_id):
             raise NotAllowed("Chỉ người đã ghi nhận hoặc quản trị viên mới được xóa bản ghi này.")
         conn.execute("DELETE FROM ioc_sightings WHERE id = ?", (sighting_id,))
         return row["value"]

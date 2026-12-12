@@ -223,6 +223,8 @@ For IPs, domains, URLs and hashes, a **verdict banner** above the cards summaris
 
 The banner also uses the local [warninglists](#warninglists-known-noise-context) as context, asked from your own Metis backend only (the indicator is never sent to a third party). A `benign` match (a private address, a public DNS resolver, a top-10k domain, an empty-file hash) is added as a signal called *Warninglist · …* and lets the banner read *Có thể lành tính*; it never overrides a hard hit and a strong score is capped at *Đáng ngờ*. `info` matches (Tor exit node, AWS or DigitalOcean range, Shodan scanner, abusable platform and similar) appear as chips on a separate *Ngữ cảnh* row and never change the score or the verdict. A match that was set aside because the value sits on an abusable platform (`github.io`, `pastebin.com`) is explained under *Chi tiết tín hiệu*. If the lookup fails or the lists are not downloaded yet, the banner is built from the sources alone.
 
+Below the banner, a **seen-in-your-network bar** shows how many times analysts have recorded that the indicator turned up in your own environment (a log, an EDR alert, the mail gateway), with the first and the last time and the most recent entries. Analysts and admins press *Ghi nhận đã thấy* (optionally with a short note such as the host or the log source); viewers only read, and an indicator nobody recorded shows no bar to a viewer. Pressing the same note twice within 30 seconds counts once, an indicator keeps at most 500 entries, and you can delete your own entry (an admin can delete any). This is context about your organisation, not evidence that the indicator is malicious, so it never changes the score or the verdict. See [Sightings](#sightings-seen-in-your-network).
+
 Depending on the indicator and available sources, results may include reputation, detections, MISP event context, passive DNS, certificates, related infrastructure, malware families, sandbox observations, sightings, and other provider context. Values returned by providers can also be used as pivots for follow-up searches inside MANTIS.
 
 ### History Lookups
@@ -471,6 +473,7 @@ Settings centralizes operational configuration. **API Keys** manages provider cr
 | `backend/auth_service.py`, `backend/login_throttle.py` | Server-mode users, roles, session tokens, AES-GCM encrypted per-user API keys, and failed-login throttling. |
 | `backend/stix_export.py` | STIX 2.1 bundles for IOC lists and AI cases (indicator type from verdict, confidence, TLP marking, de-duplication). |
 | `backend/taxii_client.py` | TAXII 2.1 client for MITRE ATT&CK and custom servers. |
+| `backend/ioc_store.py` | Sightings: a small SQLite store (`backend/data/ioc_store.db`) of "seen in our network" records per IOC, with IOC normalisation, double-press protection and a per-IOC cap. |
 | `backend/warninglists.py` | Local warninglists (MISP, CC0) plus built-in reserved-address checks: tells whether an IOC is known noise (benign) or known infrastructure (info). |
 | `backend/software_monitor.py` | Software Watch: asset and CycloneDX SBOM inventory, CVE matching with KEV/EPSS, scheduled scans, webhook alerts. |
 | `backend/feed_intel.py` | Local threat-feed IOC database with per-source confidence and expiry. |
@@ -499,6 +502,7 @@ The backend exposes these main API families:
 - `/api/export/stix` and `/api/ai/case/{id}/export/stix`: STIX 2.1 bundle export for an IOC list or an AI case.
 - `/api/taxii/*`: TAXII 2.1 server list, collection polling, and MITRE ATT&CK techniques.
 - `/api/warninglist/{status,check,refresh}`: Local warninglist lookups for up to 200 IOCs at a time, list status, and a forced background re-download.
+- `/api/ioc/sightings`, `/api/ioc/sightings/summary`, `/api/ioc/sightings/{id}`: Record (analyst), list, summarise (up to 200 IOCs at a time) and delete "seen in our network" sightings.
 - `/api/software-watch/*`: Asset and library inventory, CycloneDX SBOM import, CVE alerts, scans, and webhook settings.
 - `/api/criminalip/{ip,domain}`: Direct Criminal IP lookups (the same data is also used by `/api/query/{ip,domain}`).
 
@@ -649,7 +653,7 @@ Important generated paths:
 - `backend/data/misp/`: MISP Galaxy data.
 - `backend/data/pocindex/`: Vulnerability intelligence cache.
 - `backend/data/warninglists/`: Downloaded MISP warninglists (about 4 MB) and their manifest.
-- `backend/data/*.db`: Runtime SQLite databases for AI cases, CTI, Telegram, similarity, and related features.
+- `backend/data/*.db`: Runtime SQLite databases for AI cases, CTI, Telegram, similarity, sightings, and related features.
 
 Do not commit runtime databases or downloaded/generated feeds unless you intentionally want to snapshot them.
 
@@ -675,7 +679,7 @@ Do not commit runtime databases or downloaded/generated feeds unless you intenti
     -o metis_export.stix2.json
   ```
 
-  In server mode add `-H "Authorization: Bearer <token>"`. An AI case exports through `GET /api/ai/case/{id}/export/stix`.
+  In server mode add `-H "Authorization: Bearer <token>"`. An AI case exports through `GET /api/ai/case/{id}/export/stix`. Add `"include_sightings": true` (for a case: `?include_sightings=true`) to append one summary `sighting` object for every indicator that was recorded as seen in your network (count plus first and last time; the analyst names and notes stay in Metis). Sightings are internal data, so they are off by default; the STIX export box has a checkbox for it that remembers your choice.
 - **Pull from TAXII 2.1**: `GET /api/taxii/servers` lists the built-in MITRE ATT&CK server (`attack-taxii.mitre.org`) and any custom ones. Admins add or update a server with `POST /api/taxii/servers` and remove it with `DELETE /api/taxii/servers/{id}`; servers are saved in `backend/data/taxii_servers.json` and the auth token is encrypted with `METIS_SECRET_KEY`. `POST /api/taxii/poll` reads a collection page by page and accepts `types` (for example `["attack-pattern"]`), `added_after` and `limit` (up to 500). `GET /api/taxii/mitre-attack/techniques?domain=enterprise-attack` (or `mobile-attack`, `ics-attack`) returns techniques plus a compact `summary` with ATT&CK ID, tactics and platforms; revoked and deprecated techniques are hidden unless `include_inactive=true`.
 - **Watch software from an SBOM**: `POST /api/software-watch/import/sbom` accepts a CycloneDX JSON file (up to 10 MB) and creates Software Watch assets. Alerts add KEV and EPSS context, and `/api/software-watch/settings` controls the webhook (`webhook_format`: `generic`, `slack`, `teams`, `discord`), the EPSS threshold, and the automatic scan interval.
 
@@ -697,6 +701,22 @@ curl -X POST http://127.0.0.1:9999/api/warninglist/check \
 Every result is keyed by the exact string you sent: `{"type": "ip|domain|hash|url|unknown", "matches": [{"list", "kind", "label", "text", "source"}], "suppressed": [...]}`, where `source` is `builtin` or `misp`. `GET /api/warninglist/status` lists each warninglist with its entry count, version, download time and last error, and `POST /api/warninglist/refresh` (analyst) re-downloads everything in the background (409 while another download runs).
 
 The lists are fetched in the background a few seconds after start-up and reused for seven days from `backend/data/warninglists/`. Lookups run offline from that cache; until it exists only the built-in checks answer. A failed or malformed download never replaces a good cached copy. Optional settings: `METIS_WARNINGLISTS_AUTOUPDATE=0` skips the start-up download, `METIS_WARNINGLISTS_MAX_AGE_SECONDS` changes the cache age and `METIS_WARNINGLISTS_BASE_URL` points to an internal mirror of the MISP `lists/` folder.
+
+### Sightings (seen in your network)
+
+Metis asks outside sources about an indicator; what it cannot know by itself is whether the indicator also showed up inside your own systems. A sighting is an analyst's manual record of that (a proxy log, an EDR detection, the mail gateway), kept in `backend/data/ioc_store.db` (git-ignored, separate from `users.db`). Every record holds the normalised indicator, who recorded it, when and an optional one-line note (up to 500 characters; control and formatting characters are dropped).
+
+- IPs, domains, URLs and hashes are supported. The stored value is normalised so that every spelling of an indicator shares one counter: IPs in their canonical form (zone ids such as `fe80::1%eth0` are not indicators), hashes and domains in lower case (a trailing dot on a domain is dropped), and URLs with only the scheme and host lower-cased. These keys match the indicator names of the STIX export.
+- Pressing *Ghi nhận đã thấy* twice with the same note within 30 seconds, or retrying after a network error, counts once (the API answers `200` with `created: false` instead of `201`). An indicator keeps at most 500 records (`409` after that); delete old ones to add more.
+- `POST /api/ioc/sightings` (analyst) records one, `DELETE /api/ioc/sightings/{id}` (analyst) removes your own record, or any record for an admin, `POST /api/ioc/sightings/summary` (viewer) answers for up to 200 values at once, and `GET /api/ioc/sightings?value=…&limit=…` (viewer) lists one indicator, newest first. Summaries carry the count, the first and last time and the five most recent records; they never reveal user ids, only a `mine` flag.
+
+```bash
+curl -X POST http://127.0.0.1:9999/api/ioc/sightings \
+  -H "Content-Type: application/json" \
+  -d '{"value":"203.0.113.9","note":"proxy log, host FIN-LAPTOP-12"}'
+```
+
+A sighting is context about your organisation, not evidence of malice: it is shown under the verdict banner and never changes the score or the verdict. In server mode the analyst names and notes are visible to everyone who can log in; the STIX export leaves them out and, unless asked (`include_sightings`), leaves the sightings out as well.
 
 ### AI case report
 
@@ -802,6 +822,7 @@ Comprehensive guides and technical documentation are available in the [`docs/`](
 |   |-- history-utils.js
 |   |-- history-store.js
 |   |-- warninglist.js
+|   |-- sighting.js
 |   |-- similarity.js
 |   |-- binary-lab.js
 |   |-- binary-lab.css
@@ -824,7 +845,7 @@ python -m pytest
 ruff check .
 ```
 
-- `python -m pytest` runs the unit, API and frontend tests in `tests/`. The JavaScript tests need Node.js 20 or newer and are skipped without it; API tests are skipped when FastAPI/httpx are not installed. `tests/js/history_store.test.js` also needs Playwright with Chromium and skips itself without them (run it on its own with `NODE_PATH` pointing at a `node_modules` that has `playwright`).
+- `python -m pytest` runs the unit, API and frontend tests in `tests/`. The JavaScript tests need Node.js 20 or newer and are skipped without it; API tests are skipped when FastAPI/httpx are not installed. `tests/js/history_store.test.js` and `tests/js/sighting_ui.test.js` also need Playwright with Chromium and skip themselves without them (run one on its own with `NODE_PATH` pointing at a `node_modules` that has `playwright`).
 - Tests never read your `.env` (`tests/conftest.py` sets `METIS_SKIP_DOTENV=1`). Importing `backend/main.py` creates SQLite files under `backend/data/`, which git ignores.
 - `ruff check .` uses the rules in `pyproject.toml`: syntax errors, undefined names and redefined imports only. `tests/test_lint.py` runs it too, so a new `NameError` fails the test suite.
 - Provider adapters are tested with fake HTTP responses; the TAXII client is tested against a local TAXII 2.1 mock server.
@@ -836,6 +857,7 @@ ruff check .
 - `frontend/similarity.js` owns the Similarity module.
 - `frontend/history-store.js` is the IndexedDB layer of History Lookups (`MantisHistoryDB`, store `history`, version 2). Its `list` index has the compound key `[type, t, q, size, vlevel, vscore]`, so listing, duplicate detection and trimming run on a key cursor and never load `data` (the full result of every source, often hundreds of KB per entry); only *Xem* reads one full record. Records from version 1 lack some of those key parts and would be invisible to the index, so the upgrade fills in `size`, `vlevel`, `vscore` and `verdict` in place and never deletes anything. `frontend/history-utils.js` holds the pure parts (the 200-entry and size limits, `planSave`, the verdict snapshot, the filter) and is unit-tested in `tests/js/history_utils.test.js`; `tests/js/history_store.test.js` runs the store against the real IndexedDB of Chromium, including an upgrade of legacy v1 records. `MetisVerdict.peek()` gives the same verdict as the banner without touching the DOM, which is what `performSearch` saves with the entry.
 - `frontend/verdict.js` builds the IOC verdict banner: `compute()` is a pure function (unit-tested in `tests/js/verdict.test.js`, which also checks the field names it reads against `backend/intel_query.py`) and the DOM part only uses `textContent`. `frontend/warninglist.js` asks `POST /api/warninglist/check` for the indicator of every result (calls are batched per tick, answers are cached for the page session, every failure is swallowed) and hands the answer to the banner through `MetisVerdict.setContext()`; its tests live in `tests/js/warninglist_client.test.js`. `frontend/export-utils.js` owns the STIX export box, the token-aware file downloads and the opening of API content in a new tab. A new tab sends no `Authorization` header, so a plain link to an `/api/` route gets a 401 in server mode; a document-level click handler therefore takes every `<a target="_blank">` or `<a download>` that points at `/api/` and fetches it with the token (`window.open()` on an `/api/` route is still wrong). `MetisExport.openPage()` shows untrusted artifacts (Binary Lab reports built from malware samples) safely: HTML goes into an iframe with an empty `sandbox` (no scripts, opaque origin, no token) under the CSP the server sent, PDF, plain text, JSON and raster images open as Blobs with their own MIME type, and every other type (ZIP, SVG, binaries) is downloaded, because a Blob URL shares Metis's origin. `MetisExport.openHtml()` and `MetisExport.openReport()` open AI reports, which need their own script, so they are not given the empty sandbox: the report goes into an iframe whose `sandbox` has `allow-scripts` but never `allow-same-origin` (opaque origin, so the script cannot read the login token or the API keys in `localStorage`, nor reach the Metis page), under a CSP that blocks every outgoing connection (`connect-src 'none'`, images from `data:` only, stylesheets and fonts only from cdnjs). The backend sends the same policy as a header when an AI report is opened directly (`AI_REPORT_HEADERS` in `backend/main.py`, kept in step with `REPORT_SANDBOX` / `REPORT_CSP` in `frontend/export-utils.js`; a test compares the two). Never open the HTML of a report straight from a Blob URL.
+- `frontend/sighting.js` builds the seen-in-your-network bar. It follows `warninglist.js` (`attach()` returns a promise that never rejects, the calls of one tick are batched into one `POST /api/ioc/sightings/summary`, every failure is swallowed) but never caches an answer, because the numbers change whenever someone records a sighting. The bar sits directly under the verdict banner (or under the result header when there is no banner yet), so `rebuildResultSubNav()` in `app.js` puts the source tabs after the bar as well. The same indicator shown in several result blocks is refreshed together through a registry keyed by the normalised value (blocks that left the page are dropped); a result block that is reused for another indicator ignores late answers for the old one. Server text only ever goes through `textContent`. The role checks (`window.authHasRole`) only decide what is drawn; the API enforces the roles. Tests: `tests/js/sighting_client.test.js` (pure functions, batching, wiring) and `tests/js/sighting_ui.test.js` (a real Chromium against a fake backend, including a narrow screen and the STIX export box).
 - The AI case HTML report (`generate_case_html_report` in `backend/ai_case_service.py`) opens on the same origin as the app, and everything in it comes from the case database, the AI model or external providers, so every value is untrusted. Escape each one with `html_lib.escape()` where it is interpolated, and never build JavaScript from data: the Copy button reads the `data-raw` attribute of its cell instead of `onclick="copyText('...')"`, because the browser decodes `&#x27;` back to a quote before it runs the handler. The per-source summaries in `_build_source_breakdown_html` also go through `_sanitize_summary_html()`, which keeps only the exact formatting tags the code itself emits. `tests/test_ai_report_xss.py` fills every column, typed row, AI JSON field and provider key with attack strings and checks the parsed HTML for foreign tags, `on*` attributes and script text; run it after touching either function. Escaping is the first layer; the browser isolation above is the second, so a missed escape cannot steal the login token. `tests/test_ai_report_headers.py` checks the headers of the three report routes and `tests/js/export_utils.test.js` checks the sandbox and CSP on the frontend.
 - `backend/main.py` is intentionally large because it exposes the API surface directly.
 - For new intelligence sources, update `SOURCE_CAPABILITIES`, add adapter/normalizer logic, expose lazy detail routes if needed, and wire frontend source rendering.

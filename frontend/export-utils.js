@@ -12,6 +12,7 @@
 
     const API_BASE = window.location.protocol === 'file:' ? 'http://127.0.0.1:9999' : window.location.origin;
     const TLP_KEY = 'metis_stix_tlp';
+    const SIGHTINGS_KEY = 'metis_stix_sightings';
     const VERDICTS = ['unknown', 'suspicious', 'malicious', 'benign'];
     const TLP_LEVELS = ['', 'white', 'green', 'amber', 'red'];
     const STIX_MAX_ITEMS = 500; // backend cắt danh sách ở 500 mục
@@ -102,6 +103,8 @@
         }
         const body = { indicators: items, tlp: normalizeTlp(opts.tlp) };
         if (opts.sourceName) body.source_name = String(opts.sourceName).slice(0, 120);
+        // Dữ liệu "đã thấy trong mạng" là của riêng tổ chức nên chỉ kèm khi được yêu cầu rõ ràng.
+        if (opts.includeSightings === true) body.include_sightings = true;
         return body;
     }
 
@@ -356,10 +359,11 @@
         }, 'metis_export.stix2.json');
     }
 
-    function exportCaseStix(caseId) {
+    function exportCaseStix(caseId, options) {
         const id = String(caseId || '').trim();
         if (!id) return Promise.reject(new Error('Chưa có case để xuất.'));
-        return download(`/api/ai/case/${encodeURIComponent(id)}/export/stix`, { method: 'GET' }, `metis_case_${id}.stix2.json`);
+        const query = options && options.includeSightings === true ? '?include_sightings=true' : '';
+        return download(`/api/ai/case/${encodeURIComponent(id)}/export/stix${query}`, { method: 'GET' }, `metis_case_${id}.stix2.json`);
     }
 
     // ── Hộp chọn xuất STIX cho một IOC ───────────────────────────────────────
@@ -374,6 +378,14 @@
 
     function setTlpPreference(value) {
         try { localStorage.setItem(TLP_KEY, normalizeTlp(value)); } catch (_) { /* trình duyệt chặn lưu trữ */ }
+    }
+
+    function getSightingsPreference() {
+        try { return localStorage.getItem(SIGHTINGS_KEY) === '1'; } catch (_) { return false; }
+    }
+
+    function setSightingsPreference(on) {
+        try { localStorage.setItem(SIGHTINGS_KEY, on ? '1' : '0'); } catch (_) { /* trình duyệt chặn lưu trữ */ }
     }
 
     let openMenu = null; // { el, anchor, off }
@@ -398,6 +410,19 @@
         }
         select.value = selected;
         return select;
+    }
+
+    function makeCheck(label, checked, hint) {
+        const wrap = document.createElement('label');
+        wrap.className = 'stix-menu-check';
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.checked = !!checked;
+        const text = document.createElement('span');
+        text.textContent = label;
+        wrap.title = hint;
+        wrap.append(box, text);
+        return { wrap, box };
     }
 
     function makeField(label, control) {
@@ -441,9 +466,14 @@
             ['red', 'TLP:RED'],
         ], getTlpPreference());
 
+        const sightings = makeCheck(
+            'Kèm sighting "đã thấy trong mạng"', getSightingsPreference(),
+            'Chỉ xuất số lần và mốc đầu/cuối của IOC đã được ghi nhận trong Metis; không kèm người ghi nhận hay ghi chú.');
+
         const hint = document.createElement('p');
         hint.className = 'stix-menu-hint';
-        hint.textContent = 'Metis không tự kết luận độc hại thay bạn: mặc định là "Chưa xác định".';
+        hint.textContent = 'Metis không tự kết luận độc hại thay bạn: mặc định là "Chưa xác định". '
+            + 'Sighting là dữ liệu nội bộ của tổ chức nên mặc định tắt.';
         const status = document.createElement('div');
         status.className = 'stix-menu-status';
         status.setAttribute('role', 'status');
@@ -460,7 +490,7 @@
         buttons.className = 'stix-menu-buttons';
         buttons.append(cancel, submit);
 
-        menu.append(title, valueLine, makeField('Đánh giá', verdictSelect), makeField('TLP', tlpSelect), hint, status, buttons);
+        menu.append(title, valueLine, makeField('Đánh giá', verdictSelect), makeField('TLP', tlpSelect), sightings.wrap, hint, status, buttons);
 
         const host = (anchor.closest && anchor.closest('.result-entry-actions')) || anchor.parentElement || document.body;
         host.appendChild(menu);
@@ -492,9 +522,11 @@
             status.dataset.state = 'busy';
             status.textContent = 'Đang tạo tệp STIX…';
             const tlp = normalizeTlp(tlpSelect.value);
+            const includeSightings = sightings.box.checked === true;
             setTlpPreference(tlp);
+            setSightingsPreference(includeSightings);
             try {
-                const name = await exportStix([{ value, verdict: verdictSelect.value }], { tlp });
+                const name = await exportStix([{ value, verdict: verdictSelect.value }], { tlp, includeSightings });
                 if (openMenu && openMenu.el === menu) closeStixMenu();
                 notify(`Đã xuất STIX: ${name}`);
             } catch (err) {

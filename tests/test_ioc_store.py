@@ -1,7 +1,10 @@
 """Kho sighting (ioc_store): chuẩn hóa IOC, ghi nhận, tóm tắt, xóa, giới hạn và truy cập đồng thời."""
+import ipaddress
 import os
+import sqlite3
 import subprocess
 import threading
+import time
 
 import pytest
 
@@ -11,6 +14,15 @@ import stix_export
 
 def sight(value="203.0.113.9", user="u1", name="alice", note=""):
     return store.record(value, user, name, note)
+
+
+def stored_rows(sql="SELECT * FROM ioc_sightings ORDER BY id"):
+    """Đọc thẳng bảng (kiểm tra thứ mà API không trả ra: user_id và type)."""
+    conn = store.connect()
+    try:
+        return [dict(row) for row in conn.execute(sql)]
+    finally:
+        conn.close()
 
 
 # ── Chuẩn hóa ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -52,6 +64,48 @@ def test_normalize_rejects_everything_else(raw):
     assert store.normalize(raw) is None
 
 
+def long_domain(total):
+    """Tên miền dài đúng `total` ký tự: ba nhãn 63 ký tự, một nhãn đệm rồi ".com"."""
+    head = ".".join(["a" * 63] * 3)
+    return f"{head}.{'b' * (total - len(head) - len('.') - len('.com'))}.com"
+
+
+def test_name_and_url_length_limits_are_exact():
+    assert len(long_domain(253)) == 253 and len(long_domain(254)) == 254
+    assert store.normalize(long_domain(253)) == (long_domain(253), "domain")
+    assert store.normalize(long_domain(254)) is None
+    prefix = "https://example.com/"
+    url = prefix + "x" * (2048 - len(prefix))
+    assert len(url) == 2048
+    assert store.normalize(url) == (url, "url")
+    assert store.normalize(url + "x") is None
+
+
+@pytest.mark.parametrize("host, ok", [
+    ("a" * 63 + ".com", True), ("a" * 64 + ".com", False),               # nhãn tối đa 63 ký tự
+    ("example." + "a" * 63, True), ("example." + "a" * 64, False),       # TLD chữ cái tối đa 63
+    ("example.co", True), ("example.c", False), ("example.1", False),    # TLD tối thiểu 2 chữ cái, không phải số
+    ("example.xn--p1ai", True), ("example.xn--", False),                 # TLD punycode
+    ("example.xn--" + "a" * 59, True), ("example.xn--" + "a" * 60, False),
+    ("-bad.example", False), ("bad-.example", False), ("ok-1.example", True),
+])
+def test_domain_label_and_tld_rules_match_the_stix_indicator_rules(host, ok):
+    assert (store.normalize(host) is not None) == ok, host
+    assert (stix_export._classify(host) is not None) == ok, host   # cùng quy tắc với indicator STIX
+
+
+@pytest.mark.parametrize("raw", [
+    "http://evil.example/a\u200bb",          # ký tự rộng bằng không (định dạng) trong đường dẫn
+    "http://evil.example/\u202eexe.txt",     # đảo chiều chữ
+    "http://evil.example/\ufeffx",           # BOM
+    "http://evil\u200b.example/",            # trong tên máy chủ
+    "a" + "g" * 31, "0" * 31 + "g", "0" * 32 + "g" * 8,           # hex ở đầu nhưng không phải hash
+    ipaddress.ip_address("203.0.113.9"), ipaddress.ip_address("2001:db8::1"),   # đối tượng, không phải chuỗi
+])
+def test_normalize_rejects_hidden_characters_partial_hex_and_non_strings(raw):
+    assert store.normalize(raw) is None
+
+
 @pytest.mark.parametrize("raw", [
     "203.0.113.9", "2001:DB8::1", "d41d8cd98f00b204e9800998ecf8427e", "Evil.Example.COM.", "evil.example",
     "HTTP://Evil.Example/Path?q=1", "[2001:db8::1]",
@@ -70,6 +124,17 @@ def test_sighting_key_matches_the_stix_indicator_name(raw):
     classified = stix_export._classify(raw)
     assert classified is not None, raw
     assert store.normalize(classified[0]) == store.normalize(raw)
+
+
+def test_documented_limits_are_pinned():
+    """README, sighting.js và các test API nêu đúng những con số này; đổi một con số là phải sửa cả ba chỗ."""
+    assert store.MAX_PER_VALUE == 500
+    assert store.MAX_NOTE_LENGTH == 500
+    assert store.MAX_VALUE_LENGTH == 2048
+    assert store.MAX_VALUES_PER_SUMMARY == 200
+    assert store.LIST_LIMIT_MAX == 200
+    assert store.RECENT_LIMIT == 5
+    assert store.DEDUP_WINDOW_SECONDS == 30
 
 
 # ── Ghi nhận và tóm tắt ─────────────────────────────────────────────────────────────────────────────────────
@@ -180,6 +245,75 @@ def test_a_missing_username_falls_back_to_the_user_id(ioc_db):
     assert store.record("203.0.113.9", "u7", "  ")[0]["username"] == "u7"
 
 
+def test_the_stored_row_holds_the_canonical_value_and_type(ioc_db):
+    sight("HTTP://Evil.Example/Path", note="a")
+    sight("D41D8CD98F00B204E9800998ECF8427E", note="b")
+    sight("Evil.Example.COM.", note="c")
+    sight("2001:DB8:0:0:0:0:0:1", note="d")
+    assert [(r["value"], r["type"]) for r in stored_rows()] == [
+        ("http://evil.example/Path", "url"), ("d41d8cd98f00b204e9800998ecf8427e", "hash"),
+        ("evil.example.com", "domain"), ("2001:db8::1", "ip"),
+    ]
+
+
+def test_long_names_are_cut_and_long_user_ids_still_match_their_owner(ioc_db):
+    assert store.record("203.0.113.9", "u1", "n" * 300)[0]["username"] == "n" * 128
+    long_id = "u" * 300
+    row, _ = store.record("203.0.113.9", long_id, "alice", "x")
+    assert row["mine"] is True
+    assert max(len(r["user_id"]) for r in stored_rows()) == 128    # cột không phình theo đầu vào
+    assert store.summarize(["203.0.113.9"], long_id)["203.0.113.9"]["recent"][0]["mine"] is True
+    assert store.list_for("203.0.113.9", viewer_id=long_id)["sightings"][0]["mine"] is True
+    assert store.record("203.0.113.9", long_id, "alice", "x")[1] is False      # bấm đúp vẫn nhận ra cùng một người
+    assert store.delete(row["id"], long_id) == "203.0.113.9"                   # chủ bản ghi vẫn xóa được
+
+
+def test_chunks_cover_every_item_exactly_once():
+    items = [str(n) for n in range(10)]
+    for size in (1, 2, 3, 5, 10, 11):
+        chunks = list(store._chunks(items, size))
+        assert [item for chunk in chunks for item in chunk] == items, size
+        assert all(chunks) and all(len(chunk) <= size for chunk in chunks), size
+    assert list(store._chunks([], 3)) == []
+
+
+def test_every_value_is_answered_when_the_batch_spans_several_sql_chunks(ioc_db, monkeypatch):
+    monkeypatch.setattr(store, "_SQL_CHUNK", 3)
+    hits = [f"203.0.113.{n}" for n in range(1, 11)]
+    for n, hit in enumerate(hits):
+        for _ in range(n + 1):
+            sight(hit, note=f"n{_}")
+    out = store.summarize(hits)
+    assert {hit: out[hit]["count"] for hit in hits} == {hit: n + 1 for n, hit in enumerate(hits)}
+    assert {hit: row["count"] for hit, row in store.totals(hits).items()} == {hit: n + 1 for n, hit in enumerate(hits)}
+
+
+def test_lookups_by_value_use_the_index(ioc_db):
+    sight()
+    conn = store.connect()
+    try:
+        plan = " ".join(str(row["detail"]) for row in conn.execute(
+            "EXPLAIN QUERY PLAN SELECT * FROM ioc_sightings WHERE value = ? ORDER BY seen_at DESC, id DESC LIMIT 5", ("x",)))
+    finally:
+        conn.close()
+    assert "idx_ioc_sightings_value" in plan and "TEMP B-TREE" not in plan.upper(), plan
+
+
+def test_reads_are_not_blocked_by_a_writer(ioc_db):
+    sight(note="x")
+    writer = sqlite3.connect(store.DB_PATH, timeout=1, isolation_level=None)
+    writer.execute("BEGIN IMMEDIATE")      # một lần ghi đang giữ khóa ghi
+    try:
+        started = time.monotonic()
+        assert store.summarize(["203.0.113.9"])["203.0.113.9"]["count"] == 1
+        assert store.totals(["203.0.113.9"])["203.0.113.9"]["count"] == 1
+        assert store.list_for("203.0.113.9")["count"] == 1
+        assert time.monotonic() - started < 2, "đọc phải chạy ngay (WAL), không chờ khóa ghi"
+    finally:
+        writer.execute("ROLLBACK")
+        writer.close()
+
+
 # ── Trùng lặp và trần ───────────────────────────────────────────────────────────────────────────────────────
 
 def test_the_same_person_pressing_twice_counts_once(ioc_db):
@@ -196,6 +330,14 @@ def test_after_the_window_a_new_sighting_is_recorded(ioc_db):
     ioc_db.advance(store.DEDUP_WINDOW_SECONDS + 1)
     assert sight(note="x")[1] is True
     assert store.summarize(["203.0.113.9"])["203.0.113.9"]["count"] == 2
+
+
+def test_the_double_press_window_is_thirty_seconds(ioc_db):
+    sight(note="x")
+    ioc_db.advance(29)
+    assert sight(note="x")[1] is False        # 29 giây: vẫn là bấm đúp
+    ioc_db.advance(2)
+    assert sight(note="x")[1] is True         # 31 giây sau lần ghi đầu: lần ghi mới
 
 
 def test_other_people_other_notes_and_other_iocs_are_never_duplicates(ioc_db):
@@ -244,11 +386,14 @@ def test_list_for_returns_everything_newest_first(ioc_db):
     assert [r["mine"] for r in page["sightings"]] == [False, True] * 4
 
 
-@pytest.mark.parametrize("limit, expected", [(0, 1), (-5, 1), (3, 3), (10 ** 6, 8)])
-def test_list_for_clamps_the_limit(ioc_db, limit, expected):
+@pytest.mark.parametrize("limit, expected", [(0, 1), (-5, 1), (3, 3), (5, 5), (10 ** 6, 5)])
+def test_list_for_clamps_the_limit(ioc_db, monkeypatch, limit, expected):
+    monkeypatch.setattr(store, "LIST_LIMIT_MAX", 5)   # thấp hơn số dòng để thấy trần có tác dụng
     for n in range(8):
         sight(note=f"n{n}")
-    assert len(store.list_for("203.0.113.9", limit=limit)["sightings"]) == expected
+    page = store.list_for("203.0.113.9", limit=limit)
+    assert len(page["sightings"]) == expected
+    assert page["count"] == 8     # tổng số lần ghi nhận, không phải số dòng đang trả về
 
 
 def test_list_for_an_unseen_or_invalid_ioc(ioc_db):

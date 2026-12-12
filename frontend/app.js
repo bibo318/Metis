@@ -37832,7 +37832,8 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-            if (header?.nextSibling) wrapper.insertBefore(inlineTabs, header.nextSibling);
+            const lead = wrapper.querySelector(':scope > .sighting-bar') || wrapper.querySelector(':scope > .verdict-banner') || header;
+            if (lead?.nextSibling) wrapper.insertBefore(inlineTabs, lead.nextSibling);
 
 
 
@@ -53434,6 +53435,7 @@ const renderVtExtendedInfo = (data) => {
         // Banner verdict (verdict.js) tổng hợp từ kết quả của mọi nguồn đã trả lời cho IOC này; mỗi lần gọi chỉ mang một nguồn.
         window.MetisVerdict?.record(wrapper, data);
         window.MetisWarninglist?.attach(wrapper, index, data?.indicator, data?.type);
+        window.MetisSighting?.attach(wrapper, index, data?.indicator, data?.type);
 
 
 
@@ -56222,6 +56224,7 @@ if (data.misp) {
 
                 ensureResultNavGroup(i, { indicator: requestIndicator, type: actualType }, 'loading');
                 const warninglistReady = window.MetisWarninglist?.attach(wrapper, i, requestIndicator, actualType);
+                window.MetisSighting?.attach(wrapper, i, requestIndicator, actualType);
 
 
 
