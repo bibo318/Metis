@@ -35,6 +35,8 @@
     const URLHAUS_OFFLINE_P = 0.75;
     const GREYNOISE_MALICIOUS_P = 0.6;
     const GREYNOISE_NOISE_P = 0.15;
+    const CIRCL_FLAG_P = 0.1; // KnownMalicious chỉ cho biết hash cũng có trong nguồn đó (ví dụ malshare.com); tệp lành tính phổ biến cũng mang cờ này
+    const CIRCL_NEUTRAL_TRUST = 50; // hashlookup:trust = 50 nghĩa là CIRCL "chưa có ý kiến" (ví dụ chỉ có trong NSRL)
 
     const SUPPORTED_TYPES = ['ip', 'domain', 'url', 'hash'];
 
@@ -187,6 +189,25 @@
         return { state: 'unknown', text: 'Phản hồi không rõ' };
     }
 
+    // CIRCL hashlookup (hash, đã chuẩn hóa ở backend): { found, trust 0-100|null, known_malicious, package_count }.
+    // Chính dịch vụ nói một lần khớp không cho biết tệp có độc hại hay không, nên chỉ trust > 50 (nhiều nguồn tệp đã biết cùng có tệp) mới là tín hiệu
+    // lành tính. Không có bản ghi, hoặc trust <= 50, KHÔNG phải bằng chứng gì: trả 'unknown' để không tính vào số nguồn đã quan sát.
+    // KnownMalicious (ví dụ "malshare.com") chỉ cho biết hash cũng có trong nguồn đó và gắn cả vào tệp phổ biến lành tính (ảnh 1x1.gif, uptime.txt),
+    // nên chỉ là tín hiệu yếu và chỉ khi tệp không phổ biến. Tên tệp và sản phẩm CIRCL trả về chỉ là một bản ghi ví dụ, nên không đưa vào tóm tắt.
+    function readCirclHashlookup(raw) {
+        if (raw.found === false) return { state: 'unknown', text: 'Không có trong CSDL tệp đã biết của CIRCL' };
+        if (raw.found !== true) return { state: 'unknown', text: 'Phản hồi không rõ' };
+        const flag = typeof raw.known_malicious === 'string' ? short(raw.known_malicious, 40) : '';
+        const trust = toNumber(raw.trust);
+        if (trust !== null && trust > CIRCL_NEUTRAL_TRUST) {
+            const packages = Math.round(toNumber(raw.package_count) || 0);
+            const detail = `Tệp đã biết, có ở nhiều nguồn, độ tin cậy ${Math.round(clamp(trust, 0, 100))}/100${packages > 1 ? `, nằm trong ${packages} gói` : ''}`;
+            return { state: 'benign', p: 0, text: flag ? `${detail}; CIRCL ghi KnownMalicious: ${flag} (chỉ là tham chiếu)` : detail };
+        }
+        if (flag) return { state: 'hit', p: CIRCL_FLAG_P, text: `CIRCL ghi KnownMalicious: ${flag} (chỉ là tham chiếu tới nguồn đó)` };
+        return { state: 'unknown', text: 'Có trong CSDL tệp đã biết nhưng CIRCL chưa có ý kiến' };
+    }
+
     // Thứ tự ở đây là thứ tự tie-break khi hiển thị.
     const PROVIDERS = [
         { id: 'feodotracker', label: 'Feodo Tracker', types: ['ip'], read: readFeodo },
@@ -194,6 +215,7 @@
         { id: 'urlhaus', label: 'URLhaus', types: ['url'], read: readUrlhaus },
         { id: 'threatfox', label: 'ThreatFox', types: ['ip', 'domain', 'url', 'hash'], read: readThreatFox },
         { id: 'virustotal', label: 'VirusTotal', types: ['ip', 'domain', 'url', 'hash'], read: readVirusTotal },
+        { id: 'circl_hashlookup', label: 'CIRCL hashlookup', types: ['hash'], read: readCirclHashlookup },
         { id: 'abuseipdb', label: 'AbuseIPDB', types: ['ip'], read: readAbuseIpdb },
         { id: 'greynoise', label: 'GreyNoise', types: ['ip'], read: readGreyNoise },
         { id: 'criminalip', label: 'Criminal IP', types: ['ip', 'domain'], read: readCriminalIp },

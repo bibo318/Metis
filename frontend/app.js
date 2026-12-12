@@ -3455,6 +3455,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
             { id: 'yaraify', label: 'YARAify', icon: 'fa-solid fa-code', key: 'abusech' },
+            { id: 'circl_hashlookup', label: 'CIRCL hashlookup', icon: 'fa-solid fa-file-circle-check', key: null },
 
 
 
@@ -4444,6 +4445,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
         circl: 'hash',
+        circl_hashlookup: 'known_files',
 
 
 
@@ -36731,7 +36733,7 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-        'MalShare', 'Malware.News', 'GitHub Code Search', 'GitHub Threat Intel Repos',
+        'MalShare', 'CIRCL hashlookup', 'Malware.News', 'GitHub Code Search', 'GitHub Threat Intel Repos',
 
 
 
@@ -37111,7 +37113,7 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-        if (titleText.startsWith('CIRCL Hashlookup') || lower.includes('circl hashlookup')) return 'CIRCL Hashlookup';
+        if (titleText.startsWith('CIRCL hashlookup') || lower.includes('circl hashlookup')) return 'CIRCL hashlookup';
 
 
 
@@ -38224,6 +38226,7 @@ const renderVtExtendedInfo = (data) => {
 
 
         'Censys': ['censys'],
+        'CIRCL hashlookup': ['circl_hashlookup'],
 
 
 
@@ -45206,6 +45209,80 @@ const renderVtExtendedInfo = (data) => {
             ${data.first_seen ? `<div class="vt-engine-row"><span>Lần đầu thấy</span><span style="font-family:var(--font-mono);">${esc(data.first_seen)}</span></div>` : ''}
             ${data.last_online ? `<div class="vt-engine-row"><span>Lần cuối online</span><span style="font-family:var(--font-mono);">${esc(data.last_online)}</span></div>` : ''}
             <div style="font-size:0.72rem;color:var(--text-muted);margin-top:2px;">Nguồn: <a href="https://feodotracker.abuse.ch/" target="_blank" rel="noopener" style="color:var(--accent);">Feodo Tracker (abuse.ch)</a> — C2 botnet IP blocklist, cập nhật theo thời gian thực.</div>
+        </div>`;
+    };
+
+    // CIRCL hashlookup: CSDL các tệp đã biết (NSRL, bản phân phối hệ điều hành...). Khớp chỉ là ngữ cảnh, KHÔNG phải kết luận lành tính hay độc hại.
+    // `trust` (0-100): 50 là "chưa có ý kiến" (ví dụ chỉ có trong NSRL), trên 50 là có ở nhiều nguồn.
+    // Tên tệp và sản phẩm chỉ là MỘT bản ghi ví dụ (cùng một hash có thể nằm trong hàng trăm nghìn gói). KnownMalicious (ví dụ "malshare.com")
+    // chỉ cho biết hash cũng có trong nguồn đó và gắn cả vào tệp phổ biến lành tính, nên hiện như ghi chú chứ không phải nhãn độc hại.
+    const renderCirclHashlookup = (data) => {
+        if (!data) return renderNoData('Không có dữ liệu CIRCL hashlookup');
+        if (data.error) return renderError(data.error);
+        const credit = `<div style="font-size:0.72rem;color:var(--text-muted);margin-top:2px;">Nguồn: <a href="https://www.circl.lu/services/hashlookup/" target="_blank" rel="noopener" style="color:var(--accent);">CIRCL hashlookup</a> — CSDL các tệp đã biết (NSRL, bản phân phối hệ điều hành...), dữ liệu theo giấy phép CC-BY. Một lần khớp không cho biết tệp lành tính hay độc hại.</div>`;
+        if (data.found === false) {
+            return `<div style="display:flex;flex-direction:column;gap:8px;">
+                <div class="hash-intel-empty" style="display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-circle-info" style="color:#94a3b8;"></i><span>Hash này không có trong CIRCL hashlookup. Chưa nằm trong CSDL tệp đã biết không có nghĩa là tệp độc hại.</span></div>
+                ${credit}
+            </div>`;
+        }
+        if (data.found !== true) return renderNoData('Không có dữ liệu CIRCL hashlookup');
+
+        const mono = 'font-family:var(--font-mono);';
+        const num = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+        const trust = num(data.trust) === null ? null : Math.max(0, Math.min(100, Math.round(num(data.trust))));
+        const flag = typeof data.known_malicious === 'string' ? data.known_malicious.trim() : '';
+        const formatSize = (n) => {
+            if (n === null || n < 0) return '';
+            if (n < 1024) return `${n} B`;
+            const units = ['KB', 'MB', 'GB', 'TB'];
+            let v = n / 1024;
+            let i = 0;
+            while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+            return `${v.toFixed(v >= 100 ? 0 : 1)} ${units[i]}`;
+        };
+
+        let tone = '#94a3b8';
+        let badge = 'Tệp đã biết · chưa có ý kiến';
+        let icon = 'fa-circle-info';
+        const notes = [];
+        if (trust !== null && trust > 50) {
+            tone = '#34d399';
+            badge = 'Tệp đã biết · có ở nhiều nguồn';
+            icon = 'fa-file-circle-check';
+            notes.push('Tệp có ở nhiều CSDL tệp đã biết nên nhiều khả năng là phần mềm phổ biến. Tệp hợp lệ bị lạm dụng (công cụ quản trị, công cụ kiểm thử) cũng có thể nằm trong CSDL này, hãy đối chiếu với các nguồn khác.');
+        } else if (flag) {
+            tone = '#f59e0b';
+            badge = 'Tệp đã biết · có cờ KnownMalicious';
+            icon = 'fa-triangle-exclamation';
+        } else {
+            notes.push('CIRCL chưa có ý kiến về tệp này (độ tin cậy 50 nghĩa là chỉ có trong một CSDL như NSRL). Đây không phải bằng chứng lành tính.');
+        }
+
+        const hashLabel = ({ md5: 'MD5', sha1: 'SHA-1', sha256: 'SHA-256' })[data.hash_type] || '';
+        const cells = [];
+        if (data.file_name) cells.push(['Tên tệp (ví dụ)', esc(data.file_name)]);
+        const size = formatSize(num(data.file_size));
+        if (size) cells.push(['Kích thước', esc(size)]);
+        if (data.mime_type) cells.push(['Loại MIME', esc(data.mime_type)]);
+        if (data.product) cells.push(['Sản phẩm (ví dụ)', esc(data.product)]);
+        const packages = num(data.package_count);
+        if (packages) cells.push(['Nằm trong gói', esc(String(packages))]);
+        if (trust !== null) cells.push(['Độ tin cậy', `${trust}/100`]);
+        if (data.file_name || data.product) notes.push('Tên tệp và sản phẩm lấy từ một bản ghi trong CSDL; cùng một hash có thể nằm trong nhiều gói và sản phẩm khác nhau.');
+        const knownIn = (Array.isArray(data.known_in) ? data.known_in : []).filter(t => typeof t === 'string' && t.trim()).slice(0, 6);
+
+        return `<div style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <span style="${mono}font-size:0.85rem;font-weight:700;color:var(--text-main);word-break:break-all;">${esc(data.hash || '')}</span>
+                ${hashLabel ? `<span style="font-size:0.7rem;color:var(--text-muted);border:1px solid rgba(255,255,255,0.12);border-radius:10px;padding:1px 7px;">${hashLabel}</span>` : ''}
+                <span style="background:${tone}22;border:1px solid ${tone}66;color:${tone};padding:3px 12px;border-radius:20px;font-size:0.78rem;font-weight:700;"><i class="fa-solid ${icon}" style="margin-right:4px;"></i>${badge}</span>
+            </div>
+            ${flag ? `<div style="background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.35);border-radius:6px;padding:10px;font-size:0.82rem;"><strong style="color:#f59e0b;">KnownMalicious:</strong> ${esc(flag)}<div style="font-size:0.75rem;color:var(--text-muted);margin-top:4px;">Cờ này chỉ cho biết hash cũng có trong nguồn đó (ví dụ một kho mẫu). Nhiều tệp phổ biến và lành tính cũng mang cờ này, nên đây không phải bằng chứng độc hại.</div></div>` : ''}
+            ${cells.length ? `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;">${cells.map(([name, val]) => `<div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:6px;padding:10px;"><div style="font-size:0.68rem;color:var(--text-muted);text-transform:uppercase;margin-bottom:3px;">${name}</div><div style="font-weight:600;font-size:0.85rem;word-break:break-all;">${val}</div></div>`).join('')}</div>` : ''}
+            ${knownIn.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px;">${knownIn.map(t => `<span style="background:rgba(148,163,184,0.12);border:1px solid rgba(148,163,184,0.3);color:#cbd5e1;padding:2px 8px;border-radius:12px;font-size:0.72rem;">${esc(t)}</span>`).join('')}</div>` : ''}
+            ${notes.map(t => `<div style="font-size:0.78rem;color:var(--text-muted);">${t}</div>`).join('')}
+            ${credit}
         </div>`;
     };
 
@@ -53878,6 +53955,11 @@ const renderVtExtendedInfo = (data) => {
 
 
 
+        }
+
+        if (data.circl_hashlookup) {
+            hasData = true;
+            wrapper.appendChild(createIntelCard('CIRCL hashlookup', 'fa-solid fa-file-circle-check', renderCirclHashlookup(data.circl_hashlookup)));
         }
 
 

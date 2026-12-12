@@ -246,6 +246,94 @@ test('MalwareBazaar và URLhaus: có trong kho mã độc là tín hiệu cứng
     assert.strictEqual(signalOf(V.compute({ type: 'url', urlhaus: { source: 'URLhaus', url: 'x', data: [], note: 'No URLhaus record' } }), 'urlhaus').state, 'nohit');
 });
 
+test('CIRCL hashlookup: chỉ trust > 50 là tín hiệu lành tính; vắng mặt, trust 50 và lỗi không phải bằng chứng gì', () => {
+    const known = (extra = {}) => Object.assign({ source: 'CIRCL hashlookup', hash: 'a'.repeat(64), hash_type: 'sha256', found: true, trust: 100,
+        file_name: 'kernel32.dll', file_size: 1024, mime_type: 'application/x-dosexec', product: 'Windows 11', known_in: ['NSRL'], package_count: 12, known_malicious: '' }, extra);
+    const circl = (raw, more = {}) => V.compute(Object.assign({ type: 'hash', circl_hashlookup: raw }, more));
+    const read = (raw) => signalOf(circl(raw), 'circl_hashlookup');
+
+    // nhiều nguồn tệp đã biết → lành tính; tóm tắt nêu độ tin cậy và số gói, KHÔNG nêu tên tệp hay sản phẩm (CIRCL chỉ trả một bản ghi ví dụ)
+    const benign = read(known());
+    assert.strictEqual(benign.state, 'benign');
+    assert.strictEqual(benign.p, 0);
+    assert.strictEqual(benign.text, 'Tệp đã biết, có ở nhiều nguồn, độ tin cậy 100/100, nằm trong 12 gói');
+    for (const leaked of ['kernel32', 'Windows 11']) assert.ok(!benign.text.includes(leaked), `tên ví dụ không được vào tóm tắt: ${leaked}`);
+    assert.strictEqual(circl(known()).level, 'benign_likely', 'một mình CIRCL trust 100 → "có thể lành tính", không phải "lành tính"');
+    assert.strictEqual(read(known({ package_count: 1 })).text, 'Tệp đã biết, có ở nhiều nguồn, độ tin cậy 100/100', 'một gói thì không cần nêu');
+    assert.strictEqual(read(known({ package_count: null })).text, 'Tệp đã biết, có ở nhiều nguồn, độ tin cậy 100/100');
+    assert.strictEqual(read(known({ trust: 51 })).state, 'benign', 'ranh giới: 51 > 50');
+
+    // trust 50 (NSRL chưa có ý kiến), thiếu trust, trust rác: không phải bằng chứng, không tính vào số nguồn đã quan sát
+    for (const trust of [50, 0, 30, null, undefined, 'abc', {}, [], true]) {
+        const verdict = circl(known({ trust }));
+        assert.strictEqual(signalOf(verdict, 'circl_hashlookup').state, 'unknown', `trust ${JSON.stringify(trust)}`);
+        assert.strictEqual(verdict.observed, 0, 'tệp đã biết nhưng chưa có ý kiến không phải một nguồn đã trả lời');
+        assert.strictEqual(verdict.level, 'insufficient');
+    }
+    assert.match(read(known({ trust: 50 })).text, /chưa có ý kiến/);
+    assert.strictEqual(read(known({ trust: '75' })).state, 'benign', 'backend có thể trả số dạng chuỗi');
+    assert.match(read(known({ trust: 1e9 })).text, /100\/100/, 'kẹp trong 0-100');
+
+    // không có bản ghi: im lặng, không phải "sạch" cũng không phải "độc hại"
+    const miss = circl({ source: 'CIRCL hashlookup', hash: 'b'.repeat(32), hash_type: 'md5', found: false, message: 'Hash not found' });
+    assert.strictEqual(signalOf(miss, 'circl_hashlookup').state, 'unknown');
+    assert.strictEqual(miss.observed, 0);
+    assert.strictEqual(miss.level, 'insufficient');
+    assert.strictEqual(read({ source: 'CIRCL hashlookup' }).state, 'unknown', 'thiếu found');
+    assert.strictEqual(read({ found: 'yes', trust: 100 }).state, 'unknown', 'found phải đúng là true');
+
+    // KnownMalicious (ví dụ "malshare.com") chỉ cho biết hash cũng có trong nguồn đó và gắn cả vào tệp phổ biến lành tính:
+    // tệp phổ biến (trust > 50) vẫn là "đã biết", cờ chỉ được nêu trong tóm tắt; tệp hiếm thì chỉ là tín hiệu yếu, không bao giờ "đáng ngờ" một mình.
+    const popular = read(known({ known_malicious: 'malshare.com' }));
+    assert.strictEqual(popular.state, 'benign', 'ảnh 1x1.gif: 265 gói, trust 100, vẫn mang cờ malshare.com');
+    assert.match(popular.text, /CIRCL ghi KnownMalicious: malshare\.com \(chỉ là tham chiếu\)$/);
+    assert.strictEqual(circl(known({ known_malicious: 'malshare.com' })).level, 'benign_likely');
+    const rare = circl(known({ trust: 30, known_malicious: 'malshare.com', package_count: null }));
+    assert.strictEqual(signalOf(rare, 'circl_hashlookup').state, 'hit');
+    near(signalOf(rare, 'circl_hashlookup').p, 0.1);
+    assert.strictEqual(signalOf(rare, 'circl_hashlookup').hard, false);
+    assert.match(signalOf(rare, 'circl_hashlookup').text, /KnownMalicious: malshare\.com \(chỉ là tham chiếu tới nguồn đó\)/);
+    assert.strictEqual(rare.level, 'weak', '0,10: tín hiệu yếu, không phải đáng ngờ');
+    assert.strictEqual(rare.score, 0.1);
+    assert.strictEqual(V.compute({ type: 'hash', circl_hashlookup: known({ trust: 30, known_malicious: 'x' }), virustotal: vt(12) }).level, 'malicious', 'VirusTotal quyết định, CIRCL không làm loãng');
+    for (const flag of ['', '   ', null, undefined, {}, [], 7, true]) {
+        assert.strictEqual(read(known({ trust: 30, known_malicious: flag })).state, 'unknown', `cờ ${JSON.stringify(flag)} không phải KnownMalicious`);
+    }
+
+    // kết hợp với các nguồn khác
+    const withClean = V.compute({ type: 'hash', virustotal: vt(0), circl_hashlookup: known() });
+    assert.strictEqual(withClean.level, 'benign_likely');
+    assert.strictEqual(withClean.observed, 2);
+    const conflicted = V.compute({ type: 'hash', virustotal: vt(12), circl_hashlookup: known() });
+    assert.strictEqual(conflicted.level, 'suspicious', 'nhiều engine báo độc hại: ngữ cảnh lành tính không che được');
+    assert.strictEqual(conflicted.conflict, true);
+    assert.match(conflicted.summary, /Trái chiều: CIRCL hashlookup: Tệp đã biết/);
+    const hard = V.compute({ type: 'hash', malwarebazaar: { query_status: 'ok', data: [{ signature: 'AgentTesla' }] }, circl_hashlookup: known() });
+    assert.strictEqual(hard.level, 'malicious', 'tín hiệu cứng của MalwareBazaar thắng');
+    assert.strictEqual(hard.conflict, true);
+
+    // lỗi hạ tầng của nguồn không phải tín hiệu; chỉ dành cho hash
+    assert.strictEqual(read({ error: 'CIRCL hashlookup: timed out' }).state, 'error');
+    assert.strictEqual(circl({ error: 'CIRCL hashlookup: timed out' }).observed, 0);
+    assert.strictEqual(read({ error: 'CIRCL hashlookup: only MD5, SHA-1 and SHA-256 hashes are supported.' }).state, 'error');
+    for (const type of ['ip', 'domain', 'url']) {
+        assert.deepStrictEqual(ids(V.compute({ type, virustotal: vt(0), circl_hashlookup: known() })), ['virustotal'], `${type}: CIRCL chỉ cho hash`);
+    }
+});
+
+test('CIRCL hashlookup: văn bản từ nguồn bị cắt ngắn và dữ liệu sai hình dạng không làm compute ném lỗi', () => {
+    const long = 'x'.repeat(5000);
+    const flagged = V.compute({ type: 'hash', circl_hashlookup: { found: true, trust: 30, known_malicious: long } });
+    assert.ok(signalOf(flagged, 'circl_hashlookup').text.length <= 140);
+    assert.ok(!signalOf(flagged, 'circl_hashlookup').text.includes('x'.repeat(60)), 'cờ bị cắt ở 40 ký tự');
+    const popular = V.compute({ type: 'hash', circl_hashlookup: { found: true, trust: 100, package_count: 7, known_malicious: long } });
+    assert.ok(signalOf(popular, 'circl_hashlookup').text.length <= 140);
+    for (const raw of [[], 'x', 7, true, { found: true, known_malicious: { a: 1 } }, { found: true, product: { a: 1 }, trust: 90 },
+        { found: true, trust: Infinity }, { found: true, trust: 90, package_count: {} }, { found: true, trust: 90, package_count: 'x' }]) {
+        assert.doesNotThrow(() => V.compute({ type: 'hash', circl_hashlookup: raw }), JSON.stringify(raw));
+    }
+});
+
 // ── Kết hợp tín hiệu ──────────────────────────────────────────────────────────
 
 test('noisy-OR: nhiều nguồn cùng báo thì tăng, nguồn im lặng hay bị lỗi không kéo điểm xuống', () => {
@@ -696,6 +784,8 @@ test('tên trường đọc ở verdict.js có thật trong backend (chống l�
     };
     const feodoSrc = fn('query_feodotracker_ip');
     for (const field of ['"found": True', '"found": False', '"malware"', '"status"', '"port"']) assert.ok(feodoSrc.includes(field), `Feodo thiếu ${field}`);
+    const circlSrc = fn('query_circl_hashlookup');
+    for (const field of ['"found": True', '"found": False', '"trust"', '"known_malicious"', '"file_name"', '"product"']) assert.ok(circlSrc.includes(field), `CIRCL hashlookup thiếu ${field}`);
     const gnSrc = fn('query_greynoise');
     for (const field of ['"noise"', '"riot"', '"classification"', '"name"', '"note"']) assert.ok(gnSrc.includes(field), `GreyNoise thiếu ${field}`);
     const abuseSrc = fn('normalize_abuseipdb_check');
@@ -723,7 +813,7 @@ test('khóa nhà cung cấp trong verdict.js trùng với khóa mà do_*_intel �
         ip: ['feodotracker', 'threatfox', 'virustotal', 'abuseipdb', 'greynoise', 'criminalip'],
         domain: ['threatfox', 'virustotal', 'criminalip'],
         url: ['urlhaus', 'threatfox', 'virustotal'],
-        hash: ['malwarebazaar', 'threatfox', 'virustotal'],
+        hash: ['malwarebazaar', 'threatfox', 'virustotal', 'circl_hashlookup'],
     };
     for (const [type, providers] of Object.entries(expected)) {
         const results = { type };
@@ -740,7 +830,7 @@ test('providers: bảng nhà cung cấp công khai khớp với những gì comp
         ip: ['feodotracker', 'threatfox', 'virustotal', 'abuseipdb', 'greynoise', 'criminalip'],
         domain: ['threatfox', 'virustotal', 'criminalip'],
         url: ['urlhaus', 'threatfox', 'virustotal'],
-        hash: ['malwarebazaar', 'threatfox', 'virustotal'],
+        hash: ['malwarebazaar', 'threatfox', 'virustotal', 'circl_hashlookup'],
     };
     const table = Array.from(V.providers);
     for (const [type, list] of Object.entries(expected)) {
@@ -758,6 +848,7 @@ test('providers: bảng nhà cung cấp công khai khớp với những gì comp
     assert.deepStrictEqual(Object.fromEntries(table.map((p) => [p.id, p.label])), {
         feodotracker: 'Feodo Tracker', malwarebazaar: 'MalwareBazaar', urlhaus: 'URLhaus', threatfox: 'ThreatFox',
         virustotal: 'VirusTotal', abuseipdb: 'AbuseIPDB', greynoise: 'GreyNoise', criminalip: 'Criminal IP',
+        circl_hashlookup: 'CIRCL hashlookup',
     }, 'nhãn hiển thị là tên nguồn, không phải mã nội bộ');
 });
 

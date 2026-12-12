@@ -9,6 +9,7 @@ Where a feature has an API route, the route is named so that you can call it wit
 - [History lookups](#history-lookups)
 - [Local reputation feeds: age and confidence](#local-reputation-feeds-age-and-confidence)
 - [Warninglists (known-noise context)](#warninglists-known-noise-context)
+- [Known files (CIRCL hashlookup)](#known-files-circl-hashlookup)
 - [Sightings (seen in your network)](#sightings-seen-in-your-network)
 - [Bulk lookup](#bulk-lookup)
 - [AI triage of one indicator](#ai-triage-of-one-indicator)
@@ -22,7 +23,7 @@ Before running a lookup, analysts can choose which intelligence providers to que
 
 ![IOC Search: indicator type tabs, source selector and the lookup box](screenshots/ioc-search.png)
 
-For IPs, domains, URLs and hashes, a **verdict banner** above the cards summarises what the answering sources reported (Feodo Tracker, ThreatFox, VirusTotal, AbuseIPDB, GreyNoise, Criminal IP, MalwareBazaar and URLhaus, each only for the indicator types it supports). It is a transparent heuristic, not a provider conclusion: every signal is listed under *Chi tiết tín hiệu* with its own weight, independent sources combine as `1 - Π(1 - p)` so a silent or failed source never dilutes a strong hit, and a listing on a hard source (a Feodo C2, a ThreatFox match at 75% confidence or more, MalwareBazaar, an online URLhaus entry) is enough for *Độc hại*. *Chưa thấy dấu hiệu* needs at least two answering sources and is never presented as benign. The score is capped at 0.99, failed sources are shown but not counted, and the banner pre-selects the verdict in the STIX export box (you can still change it).
+For IPs, domains, URLs and hashes, a **verdict banner** above the cards summarises what the answering sources reported (Feodo Tracker, ThreatFox, VirusTotal, AbuseIPDB, GreyNoise, Criminal IP, MalwareBazaar, URLhaus and CIRCL hashlookup, each only for the indicator types it supports). It is a transparent heuristic, not a provider conclusion: every signal is listed under *Chi tiết tín hiệu* with its own weight, independent sources combine as `1 - Π(1 - p)` so a silent or failed source never dilutes a strong hit, and a listing on a hard source (a Feodo C2, a ThreatFox match at 75% confidence or more, MalwareBazaar, an online URLhaus entry) is enough for *Độc hại*. *Chưa thấy dấu hiệu* needs at least two answering sources and is never presented as benign. The score is capped at 0.99, failed sources are shown but not counted, and the banner pre-selects the verdict in the STIX export box (you can still change it).
 
 ![Verdict banner, seen-in-your-network bar and AI analysis bar for a documentation IP address](screenshots/ioc-verdict.png)
 
@@ -85,6 +86,19 @@ curl -X POST http://127.0.0.1:9999/api/warninglist/check \
 Every result is keyed by the exact string you sent: `{"type": "ip|domain|hash|url|unknown", "matches": [{"list", "kind", "label", "text", "source"}], "suppressed": [...]}`, where `source` is `builtin` or `misp`. `GET /api/warninglist/status` lists each warninglist with its entry count, version, download time and last error, and `POST /api/warninglist/refresh` (analyst) re-downloads everything in the background (409 while another download runs).
 
 The lists are fetched in the background a few seconds after start-up and reused for seven days from `backend/data/warninglists/`. Lookups run offline from that cache; until it exists only the built-in checks answer. A failed or malformed download never replaces a good cached copy. Optional settings: `METIS_WARNINGLISTS_AUTOUPDATE=0` skips the start-up download, `METIS_WARNINGLISTS_MAX_AGE_SECONDS` changes the cache age and `METIS_WARNINGLISTS_BASE_URL` points to an internal mirror of the MISP `lists/` folder.
+
+## Known files (CIRCL hashlookup)
+
+For MD5, SHA-1 and SHA-256 hashes, the *CIRCL hashlookup* source asks the public [CIRCL hashlookup](https://www.circl.lu/services/hashlookup/) service whether the file is a known one (NSRL, operating-system and package databases, CDNJS and others). It needs no API key and is listed with the other hash sources, so you pick it on the search page like any of them. SHA-512 and SHA3-384 hashes are skipped because the service does not index them. Only the hash is sent (never a file), to `hashlookup.circl.lu`; the data is published under CC-BY, and the card links to the service as attribution. Answers are cached in memory for a day (a missing record for 30 minutes) and errors are never cached.
+
+A match is context, not a verdict: CIRCL itself says that a match does not tell you whether a file is malicious. The card shows an example file name and product, the size, the MIME type, how many packages contain the hash, the databases that know it and CIRCL's own trust value (0-100). The file name and the product come from a single record: the hash of an empty file sits in hundreds of thousands of packages, so they are labelled *(ví dụ)* and never used in the banner. The verdict banner reads the answer conservatively:
+
+- **Trust above 50** (several sources know the file): a `benign` signal, so the banner can read *Có thể lành tính*. Strong bad evidence still wins: a hard hit stays *Độc hại*, and a high score from other sources caps the label at *Đáng ngờ* and is reported as conflicting.
+- **Trust of 50 or less, or missing** (typically a file that only NSRL lists): CIRCL has no opinion. The card says so, and the banner does not count the source as having answered.
+- **No record**: the hash is not in the known-file databases. It is never read as malicious, and never as clean.
+- **A `KnownMalicious` entry** (for example `malshare.com`): it only says the hash also appears in that source, and ordinary files carry it too (a 1x1 GIF, a plain text file). On a file with trust above 50 it is shown on the card and in the signal text, and the file still counts as known. On a file with lower trust it is a weak signal of weight 0.1 (*Tín hiệu yếu*); it never makes *Đáng ngờ* or *Độc hại* on its own.
+
+Legitimate tools that attackers abuse (administration and penetration-testing tools) can also sit in known-file databases, so treat a known file as a reason to look at the other sources, not as a green light.
 
 ## Sightings (seen in your network)
 

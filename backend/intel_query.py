@@ -222,6 +222,7 @@ SOURCE_CAPABILITIES = {
                    "category": "ip_intelligence", "hash": False, "domain": True, "ip": True,
                    "url": False, "keyword": False, "infra": False, "passive_only": True, "submission": False},
     "feodotracker": {"label": "Feodo Tracker", "key": None, "icon": "fa-solid fa-spider", "category": "botnet_c2", "requires_api_key": False, "optional_api_key": False, "hash": False, "domain": False, "ip": True, "url": False, "keyword": False, "threat_actor": False, "infra": False, "passive_only": True, "submission": False},
+    "circl_hashlookup": {"label": "CIRCL hashlookup", "key": None, "icon": "fa-solid fa-file-circle-check", "category": "known_files", "requires_api_key": False, "optional_api_key": False, "hash": True, "domain": False, "ip": False, "url": False, "keyword": False, "threat_actor": False, "infra": False, "passive_only": True, "submission": False},
     "yara_forge": {"label": "Local Yara Rules", "key": None, "icon": "fa-solid fa-code", "category": "local_rules", "hash": True, "domain": False, "ip": False, "url": False, "keyword": True, "infra": False},
     "ransomlook": {"label": "RansomLook.io", "key": None, "icon": "fa-solid fa-magnifying-glass-dollar", "category": "ransomware", "hash": False, "domain": False, "ip": False, "url": False, "keyword": True, "threat_actor": True, "ransomware_group": True, "ransomware_victim": True, "infra": False},
     "rwlive": {"label": "Ransomware.live", "key": "rwlive", "icon": "fa-solid fa-heart-pulse", "category": "ransomware", "hash": False, "domain": True, "ip": False, "url": False, "keyword": True, "threat_actor": True, "ransomware_group": True, "ransomware_victim": True, "country": True, "sector": True, "yara": True, "kql": False, "infra": False, "api_pro": True, "victim_details": True, "iocs": True, "ransom_notes": True, "negotiations": True, "statistics": True},
@@ -11175,6 +11176,8 @@ def do_hash_intel(file_hash: str, vt_key: str = "", abusech_key: str = "", otx_k
         if inc("urlhaus") and abusech_key and get_hash_type(file_hash) == "sha256": futures["urlhaus"] = executor.submit(query_urlhaus_payload, file_hash, abusech_key)
         if inc("tweetfeed"): futures["tweetfeed"] = executor.submit(query_tweetfeed_ioc, file_hash)
         if inc("misp"): futures["misp"] = executor.submit(query_misp_ioc, file_hash, "hash", misp_url, misp_key, misp_verify_ssl)
+        # CIRCL hashlookup chỉ có MD5, SHA-1 và SHA-256: các thuật toán khác bỏ qua thay vì hiện một thẻ lỗi.
+        if inc("circl_hashlookup") and hash_algorithm in {"md5", "sha1", "sha256"}: futures["circl_hashlookup"] = executor.submit(query_circl_hashlookup, file_hash)
 
         res.update(_collect_futures(futures))
 
@@ -14413,6 +14416,102 @@ def query_feodotracker_ip(ip: str) -> Dict[str, Any]:
         "last_online": entry.get("last_online", ""),
         "entry": entry,
     }
+
+
+# ---------------------------------------------------------------------------
+# CIRCL hashlookup — known-file database (NSRL, Windows/Linux distributions, CDNJS...)
+# Không cần khóa. Khớp chỉ là NGỮ CẢNH ("đây là tệp đã biết"), không phải kết luận: chính dịch vụ nói một lần khớp không cho biết tệp có độc hại
+# hay không. `hashlookup:trust` (0-100) cho biết tệp xuất hiện rộng đến đâu: 50 là "chưa có ý kiến", trên 50 là có ở nhiều nguồn.
+# Dữ liệu theo giấy phép CC-BY: thẻ kết quả dẫn tới trang dịch vụ để ghi công.
+# Lưu ý đã quan sát trên dữ liệu thật: (1) FileName/ProductCode là MỘT bản ghi ví dụ, không phải danh tính của tệp (hash của tệp rỗng nằm trong
+# hơn 600 nghìn gói và trả về tên một gói Python lẫn sản phẩm Adobe Photoshop); (2) KnownMalicious (ví dụ "malshare.com") chỉ cho biết hash có
+# trong nguồn đó, và gắn cả vào tệp phổ biến lành tính (ảnh 1x1.gif, uptime.txt) nên không phải bằng chứng độc hại; (3) `source` có thể là
+# mã không đọc được kiểu "snap:drNKnccj3BjVCUKrE8sexEX8zULMyPmi_2".
+# ---------------------------------------------------------------------------
+CIRCL_HASHLOOKUP_BASE = "https://hashlookup.circl.lu/lookup/"
+CIRCL_HASHLOOKUP_PAGE = "https://www.circl.lu/services/hashlookup/"
+_CIRCL_HASHLOOKUP_KINDS = {32: "md5", 40: "sha1", 64: "sha256"}
+
+
+def _circl_text(value: Any, limit: int = 200) -> str:
+    """Chuỗi ngắn, an toàn để hiển thị; số, danh sách hay đối tượng lạ không làm hỏng kết quả."""
+    if isinstance(value, (list, tuple)):
+        value = ", ".join(str(v) for v in value if isinstance(v, (str, int, float)) and str(v).strip())
+    if not isinstance(value, (str, int, float)) or isinstance(value, bool):
+        return ""
+    return str(value).strip()[:limit]
+
+
+def _circl_source_label(value: Any) -> str:
+    """Tên nguồn để hiển thị: bỏ phần mã không đọc được ở cuối (\"snap:drNKnccj3BjVCUKrE8sexEX8zULMyPmi_2\" -> \"snap\")."""
+    return re.sub(r":[A-Za-z0-9_-]{16,}$", "", _circl_text(value, 80))
+
+
+def _circl_number(value: Any) -> Optional[int]:
+    """Số nguyên không âm từ số hoặc chuỗi số (FileSize và hashlookup:trust có thể là chuỗi); None khi không đọc được."""
+    if isinstance(value, bool):
+        return None
+    try:
+        number = int(float(str(value).strip()))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if number >= 0 else None
+
+
+def query_circl_hashlookup(file_hash: str) -> Dict[str, Any]:
+    """Tra MD5, SHA-1 hoặc SHA-256 trong CIRCL hashlookup (tệp đã biết). Kết quả đã chuẩn hóa; không có bản ghi (HTTP 404) là found=False."""
+    label = "CIRCL hashlookup"
+    value = (file_hash or "").strip().lower()
+    kind = _CIRCL_HASHLOOKUP_KINDS.get(len(value))
+    if not kind or not re.fullmatch(r"[0-9a-f]+", value):
+        return {"error": f"{label}: only MD5, SHA-1 and SHA-256 hashes are supported."}
+    cache_key = f"circl-hl:{kind}:{value}"
+    cached = _b3_get(cache_key)
+    if cached is not None:
+        return cached
+    try:
+        resp = requests.get(f"{CIRCL_HASHLOOKUP_BASE}{kind}/{value}", timeout=15,
+                            headers={"User-Agent": "Metis-CIRCLHashlookup/1.0", "Accept": "application/json"})
+    except requests.exceptions.Timeout:
+        return {"error": f"{label}: timed out"}
+    except Exception as e:
+        return {"error": f"{label}: request failed ({type(e).__name__})"}
+    base = {"source": label, "hash": value, "hash_type": kind, "service_url": CIRCL_HASHLOOKUP_PAGE}
+    if resp.status_code == 404:
+        out = {**base, "found": False,
+               "message": "Hash not found in CIRCL hashlookup (known-file databases). That does not make the file malicious."}
+        _b3_set(cache_key, out, B3_TTL["miss"])
+        return out
+    if resp.status_code != 200:
+        return _b3_http_error(label, resp.status_code)
+    try:
+        raw = resp.json()
+    except ValueError:
+        return {"error": f"{label}: malformed response"}
+    if not isinstance(raw, dict):
+        return {"error": f"{label}: unexpected response shape"}
+    known_in: List[str] = []
+    for key in ("source", "db"):
+        text = _circl_source_label(raw.get(key))
+        if text and text not in known_in:
+            known_in.append(text)
+    product = raw.get("ProductCode")
+    parent_total = _circl_number(raw.get("hashlookup:parent-total"))
+    trust = _circl_number(raw.get("hashlookup:trust"))
+    out = {
+        **base,
+        "found": True,
+        "trust": min(trust, 100) if trust is not None else None,
+        "file_name": _circl_text(raw.get("FileName")),
+        "file_size": _circl_number(raw.get("FileSize")),
+        "mime_type": _circl_text(raw.get("mimetype"), 80),
+        "product": _circl_text(product.get("ProductName") if isinstance(product, dict) else "", 120),
+        "known_in": known_in,
+        "package_count": parent_total,
+        "known_malicious": _circl_text(raw.get("KnownMalicious"), 120),
+    }
+    _b3_set(cache_key, out, B3_TTL["long"])
+    return out
 
 
 
