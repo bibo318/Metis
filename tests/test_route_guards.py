@@ -113,6 +113,25 @@ def test_a_viewer_can_still_read_metadata(client, server_mode, monkeypatch):
     assert resp.status_code == 200 and resp.json()
 
 
+def test_session_401_carries_a_bearer_challenge_but_a_missing_role_is_a_plain_403(client, server_mode, monkeypatch):
+    """Giao diện dựa vào thử thách Bearer để phân biệt phiên hết hạn/bị thu hồi với 401 của nhà cung cấp (khóa VirusTotal sai...)."""
+    for headers in (None, {"Authorization": "Bearer nope"}):
+        resp = client.get("/api/meta/sources", headers=headers)
+        assert resp.status_code == 401, headers
+        assert resp.headers.get("www-authenticate", "").lower() == "bearer", headers
+    forbidden = client.post("/api/misp-galaxy/refresh", json={}, headers=_as(monkeypatch, "viewer"))
+    assert forbidden.status_code == 403
+    assert "www-authenticate" not in forbidden.headers, "thiếu quyền không phải phiên hết hạn: không được bắt đăng nhập lại"
+
+
+def test_only_the_session_check_sends_the_bearer_challenge():
+    """401 do khóa nhà cung cấp (VirusTotal từ chối key, tải mẫu Triage...) tuyệt đối không mang dấu này, nếu không giao diện sẽ đăng xuất người dùng."""
+    with open(os.path.join(BACKEND, "main.py"), encoding="utf-8") as handle:
+        source = handle.read()
+    assert source.count("WWW-Authenticate") == 1
+    assert 'detail="Chưa xác thực — vui lòng đăng nhập.", headers={"WWW-Authenticate": "Bearer"}' in source
+
+
 def test_public_routes_stay_open_in_server_mode(client, server_mode):
     assert client.get("/api/meta/startup-status").status_code == 200
     assert client.get("/api/meta/startup-progress").status_code == 200

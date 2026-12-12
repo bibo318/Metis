@@ -28,14 +28,18 @@ function menuMarkup() {
 
 // ── Nối dây trong auth.js và auth.css ───────────────────────────────────────
 
-test('auth.js đặt lớp has-user-menu ngay khi dựng menu và gỡ khi đăng xuất', () => {
+test('auth.js đặt lớp has-user-menu ngay khi dựng menu và gỡ cùng lúc với menu (đăng xuất, đổi mật khẩu, phiên hết hạn)', () => {
     const from = AUTH_JS.indexOf('function _renderUserMenu()');
     const to = AUTH_JS.indexOf('async function doLogout()');
     assert.ok(from > 0 && to > from, 'không thấy _renderUserMenu/doLogout');
     assert.match(AUTH_JS.slice(from, to), /document\.body\.appendChild\(wrap\);\s*document\.body\.classList\.add\('has-user-menu'\);/);
-    const end = AUTH_JS.indexOf('// --- Change password modal ---');
-    assert.ok(end > to, 'không thấy mốc kết thúc doLogout');
-    assert.match(AUTH_JS.slice(to, end), /menu\.remove\(\);\s*document\.body\.classList\.remove\('has-user-menu'\);/);
+    const removal = AUTH_JS.match(/function _removeUserMenu\(\) \{([\s\S]*?)\n    \}\n/);
+    assert.ok(removal, 'không thấy _removeUserMenu');
+    assert.match(removal[1], /menu\.remove\(\);\s*document\.body\.classList\.remove\('has-user-menu'\);/);
+    // Mọi nơi bỏ phiên rồi hiện trang đăng nhập đều phải gỡ menu của phiên cũ; hành vi thật được đo ở auth_session_ui.test.js.
+    const dropped = [...AUTH_JS.matchAll(/clearSession\(\);([^\n]*\n\s*){0,2}?[^\n]*renderLoginPage\(/g)];
+    assert.ok(dropped.length >= 2, 'đăng xuất và đổi mật khẩu đều gọi clearSession rồi renderLoginPage');
+    for (const m of dropped) assert.ok(/_removeUserMenu\(\)/.test(m[0]), `thiếu _removeUserMenu giữa clearSession và renderLoginPage: ${m[0]}`);
 });
 
 test('auth.css chừa dải trống đủ cao cho menu cố định (cao 34 px, cách mép trên 10 px) ở đầu vùng nội dung', () => {

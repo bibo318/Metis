@@ -652,6 +652,7 @@ By default MANTIS runs as a single-user workstation: there is no login and every
 For a shared host set `METIS_SERVER_MODE=1` (see `.env.example`). In server mode:
 
 - Every API route needs a session token (`Authorization: Bearer <token>` from `POST /api/auth/login`), except the page itself, the login route, and the two startup-status endpoints. The browser attaches the token automatically, and only to requests for its own origin.
+- A session token lasts 7 days. When one expires or is revoked while the page is open (an administrator disabled the account, the secret key changed), the API answers `401` with `WWW-Authenticate: Bearer`, which only the session check sends. `frontend/auth.js` recognises exactly that answer, and only for a request that carried the current token: it clears the session, removes the user menu, closes any open dialog, shows the login page with the reason, and fires a `metis:session-expired` event on `window`. A `401` without that challenge (a wrong VirusTotal key, a rejected Triage sample download) never logs anyone out, and neither does an answer that arrives after a new login. After the next login `metis:login` fires so the app can reload what failed.
 - Roles are `viewer` (read data and run lookups), `analyst` (also change data, import, scan and poll TAXII) and `admin` (users, feed toggles and TAXII servers).
 - The first administrator is created at startup. Set `METIS_ADMIN_USER` and `METIS_ADMIN_PASSWORD` (at least 8 characters) to choose the credentials. Without a password a random one is printed once in the server console.
 - Repeated failed logins are throttled per user and per IP address (`METIS_LOGIN_MAX_FAILURES`, `METIS_LOGIN_WINDOW_S`).
@@ -909,7 +910,7 @@ python -m pytest
 ruff check .
 ```
 
-- `python -m pytest` runs the unit, API and frontend tests in `tests/`. The JavaScript tests need Node.js 20 or newer and are skipped without it; API tests are skipped when FastAPI/httpx are not installed. `tests/js/history_store.test.js`, `tests/js/sighting_ui.test.js`, `tests/js/triage_ui.test.js`, `tests/js/auth_menu_ui.test.js` and `tests/js/bulk_ui.test.js` also need Playwright with Chromium and skip themselves without them (run one on its own with `NODE_PATH` pointing at a `node_modules` that has `playwright`).
+- `python -m pytest` runs the unit, API and frontend tests in `tests/`. The JavaScript tests need Node.js 20 or newer and are skipped without it; API tests are skipped when FastAPI/httpx are not installed. `tests/js/history_store.test.js`, `tests/js/sighting_ui.test.js`, `tests/js/triage_ui.test.js`, `tests/js/auth_menu_ui.test.js`, `tests/js/auth_session_ui.test.js` and `tests/js/bulk_ui.test.js` also need Playwright with Chromium and skip themselves without them (run one on its own with `NODE_PATH` pointing at a `node_modules` that has `playwright`).
 - Tests never read your `.env` (`tests/conftest.py` sets `METIS_SKIP_DOTENV=1`). Importing `backend/main.py` creates SQLite files under `backend/data/`, which git ignores.
 - `ruff check .` uses the rules in `pyproject.toml`: syntax errors, undefined names and redefined imports only. `tests/test_lint.py` runs it too, so a new `NameError` fails the test suite.
 - Provider adapters are tested with fake HTTP responses; the TAXII client is tested against a local TAXII 2.1 mock server.

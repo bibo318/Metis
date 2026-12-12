@@ -527,7 +527,9 @@ def require_role(min_role: str = "viewer"):
         if not auth_mod._is_server_mode():
             return {"id": "workstation_user", "username": "local_analyst", "role": "admin"}
         if not user:
-            raise HTTPException(status_code=401, detail="Chưa xác thực — vui lòng đăng nhập.")
+            # Thử thách Bearer chỉ có ở lỗi xác thực phiên: giao diện dựa vào đó để biết phiên đã hết hạn/bị thu hồi, còn 401 do khóa nhà cung
+            # cấp (VirusTotal từ chối key, tải mẫu Triage...) thì không có dấu này và không được làm người dùng bị đăng xuất.
+            raise HTTPException(status_code=401, detail="Chưa xác thực — vui lòng đăng nhập.", headers={"WWW-Authenticate": "Bearer"})
         if ROLE_WEIGHTS.get(user.get("role", "viewer"), 0) < ROLE_WEIGHTS.get(min_role, 1):
             raise HTTPException(status_code=403, detail="Không đủ quyền hạn.")
         return user

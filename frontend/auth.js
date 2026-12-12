@@ -91,23 +91,59 @@
         } catch (_) { return false; }
     }
 
-    // Inject Authorization header vào mọi fetch cùng origin
+    // Phiên hết hạn hoặc bị thu hồi giữa chừng. Chỉ lỗi 401 của chính việc xác thực phiên (require_role ở backend/main.py) mới kèm thử
+    // thách "WWW-Authenticate: Bearer"; 401 do khóa nhà cung cấp sai (VirusTotal từ chối key, tải mẫu Triage...) không có dấu này nên
+    // không được làm người dùng bị đăng xuất.
+    function _isSessionChallenge(resp) {
+        try {
+            return !!resp && resp.status === 401 && !!resp.headers && typeof resp.headers.get === 'function'
+                && /\bbearer\b/i.test(resp.headers.get('WWW-Authenticate') || '');
+        } catch (_) { return false; }
+    }
+
+    function _handleSessionExpired(usedToken) {
+        // Đã đăng xuất, hoặc đây là phản hồi muộn của phiên cũ trong khi đã đăng nhập lại: không động tới phiên hiện tại.
+        if (!usedToken || usedToken !== getToken()) return;
+        clearSession();
+        _removeUserMenu();
+        // Hộp thoại modal nằm ở lớp trên cùng và làm phần còn lại của trang không thao tác được: đóng đi để dùng được biểu mẫu đăng nhập.
+        document.querySelectorAll('dialog[open]').forEach((dialog) => {
+            try { dialog.close(); } catch (_) { /* một hộp thoại không đóng được thì trang đăng nhập bên dưới vẫn phải hiện ra */ }
+        });
+        if (!document.getElementById('auth-login-overlay')) renderLoginPage('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.');
+        window.dispatchEvent(new CustomEvent('metis:session-expired'));
+    }
+
+    // Inject Authorization header vào mọi fetch cùng origin; phiên hết hạn giữa chừng thì đưa người dùng về trang đăng nhập.
     const _origFetch = window.fetch;
     window.fetch = function (input, init) {
         const token = getToken();
+        let sentOurs = false;
         if (token && _isSameOrigin(input)) {
             init = init || {};
             init.headers = new Headers(init.headers || {});
             if (!init.headers.has('Authorization')) {
                 init.headers.set('Authorization', 'Bearer ' + token);
             }
+            sentOurs = init.headers.get('Authorization') === 'Bearer ' + token; // không phải Authorization do nơi gọi tự đặt cho việc khác
         }
-        return _origFetch(input, init);
+        const pending = _origFetch(input, init);
+        if (!sentOurs || !pending || typeof pending.then !== 'function') return pending;
+        return pending.then((resp) => {
+            if (_isSessionChallenge(resp)) {
+                try { _handleSessionExpired(token); } catch (_) { /* lỗi xử lý phiên không được làm hỏng lời gọi gốc */ }
+            }
+            return resp;
+        });
     };
 
     // --- Login page ---
 
-    function renderLoginPage() {
+    // `message` (tùy chọn): thông báo hiện sẵn trên trang, ví dụ lý do phải đăng nhập lại.
+    function renderLoginPage(message) {
+        // Luôn chỉ có một trang đăng nhập: bản thứ hai làm trùng id biểu mẫu, và sau khi đăng nhập chỉ gỡ được bản trên cùng, bản dưới ở lại che trang.
+        const previous = document.getElementById('auth-login-overlay');
+        if (previous) previous.remove();
         const overlay = document.createElement('div');
         overlay.id = 'auth-login-overlay';
         overlay.className = 'auth-overlay';
@@ -143,6 +179,7 @@
             errDiv.textContent = msg;
             errDiv.classList.add('visible');
         }
+        if (message) showErr(message);
 
         async function doLogin() {
             const username = userInput.value.trim();
@@ -186,6 +223,18 @@
     // --- User menu ---
 
     let _menuClickHandler = null;
+
+    // Gỡ menu người dùng cùng dải trống chừa cho nó (lớp has-user-menu, xem auth.css) và trình nghe bấm-ra-ngoài của nó.
+    function _removeUserMenu() {
+        const menu = document.getElementById('auth-user-menu');
+        if (menu) menu.remove();
+        document.body.classList.remove('has-user-menu');
+        _menuOpen = false;
+        if (_menuClickHandler) {
+            document.removeEventListener('click', _menuClickHandler);
+            _menuClickHandler = null;
+        }
+    }
 
     function _renderUserMenu() {
         const user = window.authGetUser();
@@ -243,13 +292,13 @@
         const token = getToken();
         if (token) {
             try {
-                await fetch(API_BASE + '/logout', { method: 'POST' });
+                // Gọi thẳng fetch gốc kèm token: nếu token đã hết hạn thì máy chủ trả 401 kèm Bearer, và việc người dùng chủ động đăng xuất
+                // không được bị coi là "phiên hết hạn" (không dựng trang đăng nhập kèm lý do, không bắn metis:session-expired).
+                await _origFetch(API_BASE + '/logout', { method: 'POST', headers: { 'Authorization': 'Bearer ' + token } });
             } catch (_) {}
         }
         clearSession();
-        const menu = document.getElementById('auth-user-menu');
-        if (menu) menu.remove();
-        document.body.classList.remove('has-user-menu');
+        _removeUserMenu();
         renderLoginPage();
     }
 
@@ -299,6 +348,7 @@
                 if (!resp.ok) { errDiv.textContent = data.detail || 'Thất bại.'; errDiv.classList.add('visible'); saveBtn.disabled = false; return; }
                 ov.remove();
                 clearSession();
+                _removeUserMenu(); // phiên cũ đã bị xóa: menu của nó không được ở lại trên trang đăng nhập
                 renderLoginPage();
             } catch (e) {
                 errDiv.textContent = 'Lỗi kết nối.'; errDiv.classList.add('visible'); saveBtn.disabled = false;
