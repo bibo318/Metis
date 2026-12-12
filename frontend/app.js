@@ -55555,6 +55555,55 @@ if (data.misp) {
 
 
 
+    // Khóa API và cài đặt nguồn do người dùng cấu hình: phần chung của mọi yêu cầu tra cứu (performSearch và tra cứu hàng loạt).
+    // Ô khóa đang có trong Cài đặt được ưu tiên hơn giá trị đã lưu. Tên trường khớp IntelRequest của backend.
+    const collectQueryKeys = () => {
+        const stored = (name) => localStorage.getItem(`ioc_${name}_key`) || '';
+        const typed = (inputId, name) => {
+            const input = document.getElementById(inputId);
+            return input ? input.value.trim() : stored(name);
+        };
+        const githubRepos = localStorage.getItem('ioc_github_repos')
+            || 'mthcht/ThreatHunting-Keywords\nmthcht/ThreatIntel-Reports\nalexander-hanel/APTnotes-md\nblackorbird/APT_REPORT\nThreatLabz/ransomware_notes';
+        return {
+            vt_key: stored('vt'),
+            abusech_key: typed('abusech-key', 'abusech'),
+            malshare_key: typed('malshare-key', 'malshare'),
+            otx_key: typed('otx-key', 'otx'),
+            triage_key: typed('triage-key', 'triage'),
+            tip_key: typed('tip-key', 'tip'),
+            rwlive_key: typed('rwlive-key', 'rwlive'),
+            cb_key: typed('cb-key', 'cb'),
+            ransomlook_key: typed('ransomlook-key', 'ransomlook'),
+            threatbook_key: stored('threatbook'),
+            silentpush_key: stored('silentpush'),
+            driftnet_key: stored('driftnet'),
+            urlscan_key: stored('urlscan'),
+            ha_key: stored('ha'),
+            shodan_key: stored('shodan'),
+            censys_key: stored('censys'),
+            netlas_key: stored('netlas'),
+            etugen_key: stored('etugen'),
+            fofa_key: stored('fofa'),
+            zoomeye_key: stored('zoomeye'),
+            validin_key: stored('validin'),
+            pulsedive_key: stored('pulsedive'),
+            dnsdumpster_key: stored('dnsdumpster'),
+            twitter_key: stored('twitter'),
+            github_key: stored('github'),
+            abuseipdb_key: stored('abuseipdb'),
+            greynoise_key: stored('greynoise'),
+            leakix_key: stored('leakix'),
+            criminalip_key: stored('criminalip'),
+            phishstats_key: stored('phishstats'),
+            misp_url: localStorage.getItem('ioc_misp_url') || '',
+            misp_key: stored('misp'),
+            misp_verify_ssl: localStorage.getItem('ioc_misp_verify_ssl') !== 'false',
+            github_repos: githubRepos.split('\n').map((x) => x.trim()).filter(Boolean),
+        };
+    }; // hết collectQueryKeys
+
+
     const performSearch = async () => {
         if (document.body.classList.contains('infra-hunt-mode')) {
             if (typeof window.runInfraHuntPreview === 'function') {
@@ -55661,175 +55710,7 @@ if (data.misp) {
 
 
 
-        const vt_key = localStorage.getItem('ioc_vt_key') || '';
-
-
-
-        const tf_key = localStorage.getItem('ioc_tf_key') || '';
-
-
-
-        const mb_key = localStorage.getItem('ioc_mb_key') || '';
-
-
-
-
-
-
-
-        const abusechInput = document.getElementById('abusech-key');
-
-
-
-        const abusech_key = abusechInput ? abusechInput.value.trim() : (localStorage.getItem('ioc_abusech_key') || '');
-
-
-
-        const malshareInput = document.getElementById('malshare-key');
-
-
-
-        const malshare_key = malshareInput ? malshareInput.value.trim() : (localStorage.getItem('ioc_malshare_key') || '');
-
-
-
-        const otxInput = document.getElementById('otx-key');
-
-
-
-        const otx_key = otxInput ? otxInput.value.trim() : (localStorage.getItem('ioc_otx_key') || '');
-
-
-
-        const triageKeyInput = document.getElementById('triage-key');
-
-
-
-        const triage_key = triageKeyInput ? triageKeyInput.value.trim() : (localStorage.getItem('ioc_triage_key') || '');
-
-
-
-        const tipKeyInput = document.getElementById('tip-key');
-
-
-
-        const tip_key = tipKeyInput ? tipKeyInput.value.trim() : (localStorage.getItem('ioc_tip_key') || '');
-
-
-
-        const rwliveKeyInput = document.getElementById('rwlive-key');
-
-
-
-        const rwlive_key = rwliveKeyInput ? rwliveKeyInput.value.trim() : (localStorage.getItem('ioc_rwlive_key') || '');
-
-
-
-        const cbKeyInput = document.getElementById('cb-key');
-
-
-
-        const cb_key = cbKeyInput ? cbKeyInput.value.trim() : (localStorage.getItem('ioc_cb_key') || '');
-
-
-
-        const ransomlookKeyInput = document.getElementById('ransomlook-key');
-
-
-
-        const ransomlook_key = ransomlookKeyInput ? ransomlookKeyInput.value.trim() : (localStorage.getItem('ioc_ransomlook_key') || '');
-
-
-
-
-
-
-
-        const threatbook_key = localStorage.getItem('ioc_threatbook_key') || '';
-
-
-
-        const silentpush_key = localStorage.getItem('ioc_silentpush_key') || '';
-
-
-
-        const driftnet_key = localStorage.getItem('ioc_driftnet_key') || '';
-
-
-
-        const urlscan_key = localStorage.getItem('ioc_urlscan_key') || '';
-
-
-
-        const ha_key = localStorage.getItem('ioc_ha_key') || '';
-
-
-
-        const shodan_key = localStorage.getItem('ioc_shodan_key') || '';
-
-
-
-        const censys_key = localStorage.getItem('ioc_censys_key') || '';
-
-        const netlas_key = localStorage.getItem('ioc_netlas_key') || '';
-
-
-
-        const etugen_key = localStorage.getItem('ioc_etugen_key') || '';
-
-
-
-        const fofa_key = localStorage.getItem('ioc_fofa_key') || '';
-
-        const zoomeye_key = localStorage.getItem('ioc_zoomeye_key') || '';
-
-
-
-        const validin_key = localStorage.getItem('ioc_validin_key') || '';
-
-
-
-        const pulsedive_key = localStorage.getItem('ioc_pulsedive_key') || '';
-
-
-
-        const dnsdumpster_key = localStorage.getItem('ioc_dnsdumpster_key') || '';
-
-
-
-        const twitter_key = localStorage.getItem('ioc_twitter_key') || '';
-
-
-
-        const github_key = localStorage.getItem('ioc_github_key') || '';
-
-
-
-        const abuseipdb_key = localStorage.getItem('ioc_abuseipdb_key') || '';
-
-
-
-        const greynoise_key = localStorage.getItem('ioc_greynoise_key') || '';
-
-
-
-        const leakix_key = localStorage.getItem('ioc_leakix_key') || '';
-        const criminalip_key = localStorage.getItem('ioc_criminalip_key') || '';
-
-
-        const phishstats_key = localStorage.getItem('ioc_phishstats_key') || '';
-
-
-
-        const misp_url = localStorage.getItem('ioc_misp_url') || '';
-
-
-
-        const misp_key = localStorage.getItem('ioc_misp_key') || '';
-
-
-
-        const misp_verify_ssl = localStorage.getItem('ioc_misp_verify_ssl') !== 'false';
+        const queryKeys = collectQueryKeys();
 
 
 
@@ -55841,11 +55722,6 @@ if (data.misp) {
 
 
 
-        const githubReposStr = localStorage.getItem('ioc_github_repos') || 'mthcht/ThreatHunting-Keywords\nmthcht/ThreatIntel-Reports\nalexander-hanel/APTnotes-md\nblackorbird/APT_REPORT\nThreatLabz/ransomware_notes';
-
-
-
-        const github_repos = githubReposStr.split('\n').map(x => x.trim()).filter(Boolean);
 
 
 
@@ -55999,149 +55875,10 @@ if (data.misp) {
 
 
                 const payload = {
-
-
-
                     indicator: requestIndicator,
-
-
-
                     type: actualType,
-
-
-
-                    vt_key: vt_key,
-
-
-
-                    abusech_key: abusech_key,
-
-
-
-                    malshare_key: malshare_key,
-
-
-
-                    otx_key: otx_key,
-
-
-
-                    triage_key: triage_key,
-
-
-
-                    tip_key: tip_key,
-
-
-
-                    rwlive_key: rwlive_key,
-
-
-
-                    cb_key: cb_key,
-
-
-
-                    ransomlook_key: ransomlook_key,
-
-
-
-                    threatbook_key: threatbook_key,
-
-
-
-                    silentpush_key: silentpush_key,
-
-
-
-                    driftnet_key: driftnet_key,
-
-
-
-                    urlscan_key: urlscan_key,
-
-
-
-                    ha_key: ha_key,
-
-
-
-                    shodan_key: shodan_key,
-
-
-
-                    censys_key: censys_key,
-
-                    netlas_key: netlas_key,
-
-
-
-                    etugen_key: etugen_key,
-
-
-
-                    fofa_key: fofa_key,
-
-                    zoomeye_key: zoomeye_key,
-
-
-
-                    validin_key: validin_key,
-
-
-
-                    pulsedive_key: pulsedive_key,
-
-
-
-                    dnsdumpster_key: dnsdumpster_key,
-
-
-
-                    twitter_key: twitter_key,
-
-
-
-                    github_key: github_key,
-
-
-
-                    abuseipdb_key: abuseipdb_key,
-
-
-
-                    greynoise_key: greynoise_key,
-
-
-
-                    leakix_key: leakix_key,
-                    criminalip_key: criminalip_key,
-
-
-                    phishstats_key: phishstats_key,
-
-
-
-                    misp_url: misp_url,
-
-
-
-                    misp_key: misp_key,
-
-
-
-                    misp_verify_ssl: misp_verify_ssl,
-
-
-
-                    sources: cachedSources,
-
-
-
-                    github_repos: github_repos
-
-
-
+                    ...queryKeys,
+                    sources: cachedSources
                 };
 
 
