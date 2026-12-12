@@ -108,6 +108,8 @@ Hermes can call `mantis.v1.permission_policy` to discover current permissions, r
 }
 ```
 
+The `misp` block is optional. Leave it out to use the MISP configured on the server (`MISP_URL` / `MISP_API_KEY`). The server's key is only ever sent to the server's own MISP URL: when `misp.url` names any other address, `misp.key` must be supplied as well, otherwise the call is refused before any request is sent (in every mode, workstation included). This keeps an agent that was fed hostile text from pointing the server's key at an address of its choosing. In server mode a custom `misp.url` must also resolve to a public address, unless the administrator sets `METIS_ALLOW_PRIVATE_URLS=1`.
+
 `mantis.v1.cti_search`
 
 ```json
@@ -318,7 +320,7 @@ This validates CLI, HTTP, MCP tools, MCP prompts, and MCP resources without requ
 ## Safety
 
 - Current bridge is read-only.
-- MISP access uses the existing passive MANTIS MISP integration.
+- MISP access uses the existing passive MANTIS MISP integration. The server's MISP key never leaves the server's own MISP URL: an agent that names another `misp.url` has to bring its own `misp.key`.
 - Audit entries are written to `backend/data/agent_audit.jsonl` by default.
 - Inputs and audit logs are redacted for common secret/token patterns.
 - No arbitrary shell, filesystem, direct database, or MISP write actions are exposed.

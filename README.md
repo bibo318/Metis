@@ -849,6 +849,7 @@ Comprehensive guides and technical documentation are available in the [`docs/`](
 
 - MANTIS is designed around passive/read-only intelligence collection.
 - Some actions still contact external services, including Telegram validation/collection, provider API lookups, URLScan lookups, and AI provider calls.
+- The server's MISP key (`MISP_API_KEY`) is only sent to the server's own MISP URL (`MISP_URL`), in every mode. The agent tools (`/api/agent/*`, MCP, CLI) may name another MISP only together with their own key, so an agent that read hostile text cannot aim the organisation's key at an address of its choosing. See the [Hermes Bridge contract](docs/hermes_bridge/README.md).
 - The AI pivot policy suppresses placeholders, overly broad pivots, noisy shared infrastructure, duplicates, and over-budget autonomous pivoting.
 - API keys are stored locally by the browser or backend settings depending on the setting path used. In server mode, keys saved to a user account are encrypted at rest.
 - Uploaded files for scans/comparison are handled by the backend services; review local operational policy before scanning sensitive samples.

@@ -2,7 +2,7 @@ import html
 import re
 import time
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import ai_case_service
 import breach_watcher
@@ -28,7 +28,7 @@ from intel_query import (
     normalize_ip,
     normalize_url,
 )
-from misp_query import query_misp_ioc
+from misp_query import misp_override_problem, query_misp_ioc
 from yara_repos import engine_status as yara_engine_status
 from yara_repos import get_rule_source as yara_get_rule_source
 from yara_repos import search_rules as yara_search_rules
@@ -97,6 +97,15 @@ def _provider_keys(args: Dict[str, Any]) -> Dict[str, str]:
     return raw if isinstance(raw, dict) else {}
 
 
+def _misp_connection(args: Dict[str, Any]) -> Tuple[str, str, Any, Optional[str]]:
+    """Cấu hình MISP do agent đưa: (địa chỉ, khóa, verify_ssl, lý do từ chối). Agent là mô hình ngôn ngữ đọc dữ liệu không tin cậy nên khóa MISP
+    của máy chủ chỉ được gửi tới MISP của máy chủ, không tới địa chỉ do agent chọn (xem misp_query.misp_override_problem)."""
+    misp = args.get("misp") if isinstance(args.get("misp"), dict) else {}
+    url = str(misp.get("url") or "").strip()
+    key = str(misp.get("key") or "").strip()
+    return url, key, misp.get("verify_ssl", True), misp_override_problem(url, key)
+
+
 def _detect_ioc_type(indicator: str, requested: str = "auto") -> str:
     requested = (requested or "auto").strip().lower()
     value = (indicator or "").strip()
@@ -129,7 +138,9 @@ def tool_ioc_lookup(args: Dict[str, Any]) -> Dict[str, Any]:
     ioc_type = _detect_ioc_type(indicator, str(args.get("indicator_type") or "auto"))
     sources = _as_list(args.get("sources"))
     keys = _provider_keys(args)
-    misp = args.get("misp") if isinstance(args.get("misp"), dict) else {}
+    misp_url, misp_key, misp_verify_ssl, misp_problem = _misp_connection(args)
+    if misp_problem:
+        return _err("mantis.v1.ioc_lookup_auto", misp_problem)
     started = time.time()
 
     if ioc_type == "domain":
@@ -160,9 +171,9 @@ def tool_ioc_lookup(args: Dict[str, Any]) -> Dict[str, Any]:
             dnsdumpster_key=keys.get("dnsdumpster", ""),
             leakix_key=keys.get("leakix", ""),
             phishstats_key=keys.get("phishstats", ""),
-            misp_url=misp.get("url", ""),
-            misp_key=misp.get("key", ""),
-            misp_verify_ssl=misp.get("verify_ssl", True),
+            misp_url=misp_url,
+            misp_key=misp_key,
+            misp_verify_ssl=misp_verify_ssl,
             sources=sources,
         )
     elif ioc_type == "ip":
@@ -194,9 +205,9 @@ def tool_ioc_lookup(args: Dict[str, Any]) -> Dict[str, Any]:
             greynoise_key=keys.get("greynoise", ""),
             leakix_key=keys.get("leakix", ""),
             phishstats_key=keys.get("phishstats", ""),
-            misp_url=misp.get("url", ""),
-            misp_key=misp.get("key", ""),
-            misp_verify_ssl=misp.get("verify_ssl", True),
+            misp_url=misp_url,
+            misp_key=misp_key,
+            misp_verify_ssl=misp_verify_ssl,
             sources=sources,
         )
     elif ioc_type == "url":
@@ -217,9 +228,9 @@ def tool_ioc_lookup(args: Dict[str, Any]) -> Dict[str, Any]:
             pulsedive_key=keys.get("pulsedive", ""),
             github_key=keys.get("github", ""),
             phishstats_key=keys.get("phishstats", ""),
-            misp_url=misp.get("url", ""),
-            misp_key=misp.get("key", ""),
-            misp_verify_ssl=misp.get("verify_ssl", True),
+            misp_url=misp_url,
+            misp_key=misp_key,
+            misp_verify_ssl=misp_verify_ssl,
             sources=sources,
         )
     elif ioc_type == "hash":
@@ -244,9 +255,9 @@ def tool_ioc_lookup(args: Dict[str, Any]) -> Dict[str, Any]:
             urlscan_key=keys.get("urlscan", ""),
             twitter_key=keys.get("twitter", ""),
             github_key=keys.get("github", ""),
-            misp_url=misp.get("url", ""),
-            misp_key=misp.get("key", ""),
-            misp_verify_ssl=misp.get("verify_ssl", True),
+            misp_url=misp_url,
+            misp_key=misp_key,
+            misp_verify_ssl=misp_verify_ssl,
             sources=sources,
             github_repos=_as_list(args.get("github_repos")),
         )
@@ -293,13 +304,15 @@ def tool_misp_lookup(args: Dict[str, Any]) -> Dict[str, Any]:
         query_type = ioc_type
     else:
         query_type = str(args.get("query_type") or "keyword")
-    misp = args.get("misp") if isinstance(args.get("misp"), dict) else {}
+    misp_url, misp_key, misp_verify_ssl, misp_problem = _misp_connection(args)
+    if misp_problem:
+        return _err("mantis.v1.misp_lookup_ioc", misp_problem)
     data = query_misp_ioc(
         indicator,
         query_type,
-        misp_url=misp.get("url", ""),
-        misp_key=misp.get("key", ""),
-        verify_ssl=misp.get("verify_ssl", None),
+        misp_url=misp_url,
+        misp_key=misp_key,
+        verify_ssl=misp_verify_ssl,
         limit=max(1, min(int(args.get("limit") or 50), 200)),
     )
     return _ok("mantis.v1.misp_lookup_ioc", _limit(data), evidence=[{"id": "mantis:misp_lookup", "source": "MISP", "indicator": indicator}])

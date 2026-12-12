@@ -67,6 +67,16 @@ def _is_servers_misp(base_url: str) -> bool:
     return bool(env_url) and _normalized_url(base_url) == _normalized_url(env_url)
 
 
+def misp_override_problem(misp_url: str = "", misp_key: str = "") -> Optional[str]:
+    """Lý do một bên gọi KHÔNG đáng tin hoàn toàn (agent: mô hình ngôn ngữ có thể bị tiêm lời chỉ dẫn qua dữ liệu CTI) không được dùng cấu hình
+    MISP này; None nếu ổn. Khóa MISP của máy chủ (biến môi trường) chỉ được gửi tới MISP của máy chủ: địa chỉ khác, kể cả khi máy chủ chưa đặt
+    MISP_URL, phải đi với khóa do chính bên gọi đưa. Áp dụng ở mọi chế độ vì máy trạm cũng có khóa trong biến môi trường cần giữ."""
+    url = (misp_url or "").strip()
+    if not url or (misp_key or "").strip() or _is_servers_misp(url):
+        return None
+    return "misp.key is required when misp.url is not the server's own MISP: the server's MISP key is only sent to the server's own MISP URL."
+
+
 def _custom_url_in_server_mode(base_url: str) -> bool:
     """Server mode: địa chỉ do người dùng chọn (khác MISP của máy chủ). Máy chủ không được gửi khóa MISP của tổ chức tới đó, không theo chuyển
     hướng, và (trừ khi quản trị viên cho phép mạng nội bộ) chỉ gọi tới địa chỉ công cộng. Máy trạm giữ hành vi cũ."""
