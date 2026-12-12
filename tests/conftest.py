@@ -23,3 +23,15 @@ def client():
     from fastapi.testclient import TestClient
     import main
     return TestClient(main.app)
+
+
+@pytest.fixture
+def sw_db(tmp_path, monkeypatch):
+    """Cơ sở dữ liệu Software Watch tạm: không chạm vào backend/data và không khởi động luồng quét nền."""
+    import software_monitor as sw
+    monkeypatch.setattr(sw, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(sw, "DB_PATH", str(tmp_path / "software_watch.db"))
+    monkeypatch.setattr(sw, "_auto_scan_started", True)
+    sw._settings_cache.clear()
+    sw.init_db()
+    return tmp_path / "software_watch.db"

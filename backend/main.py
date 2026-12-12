@@ -829,25 +829,28 @@ async def sw_preview_import_csv(file: UploadFile = File(...), user: dict = Depen
 async def sw_import_sbom(
     file: UploadFile = File(...),
     environment: str = "production",
+    system_name: str = "",
     user: dict = Depends(require_role("analyst"))
 ):
-    """Import CycloneDX JSON SBOM → tạo sw_assets tự động."""
+    """Import CycloneDX JSON SBOM → tạo sw_assets tự động.
+
+    `system_name` (tùy chọn) đặt tên hệ thống cho các phần mềm nhập vào; để trống sẽ dùng tên trong SBOM.
+    """
     MAX_SBOM_BYTES = 10 * 1024 * 1024  # 10MB
     fname = (file.filename or "").lower()
     if not (fname.endswith(".json") or fname.endswith(".cdx.json") or fname.endswith(".bom")):
         raise HTTPException(400, "Chỉ chấp nhận file CycloneDX JSON (.json, .cdx.json, .bom)")
+    content = await file.read(MAX_SBOM_BYTES + 1)
+    if len(content) > MAX_SBOM_BYTES:
+        raise HTTPException(413, "File SBOM quá lớn (tối đa 10MB)")
     try:
-        content = await file.read(MAX_SBOM_BYTES + 1)
-        if len(content) > MAX_SBOM_BYTES:
-            raise HTTPException(413, "File SBOM quá lớn (tối đa 10MB)")
-        import json as _json
-        sbom_data = _json.loads(content.decode("utf-8", errors="replace"))
-        env = (environment or "production").strip()[:64]
-        return sw_mod.import_sbom_cyclonedx(sbom_data, environment=env)
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(500, f"Lỗi xử lý SBOM: {exc}")
+        sbom_data = json.loads(content.decode("utf-8-sig", errors="replace"))
+    except (ValueError, RecursionError):
+        raise HTTPException(400, "File không phải JSON hợp lệ.")
+    result = sw_mod.import_sbom_cyclonedx(sbom_data, environment=environment, system_name=system_name)
+    if not result.get("ok"):
+        raise HTTPException(400, result.get("error") or "SBOM không hợp lệ.")
+    return result
 
 @app.get("/api/software-watch/export")
 def sw_export_csv(user: dict = Depends(require_role("viewer"))):

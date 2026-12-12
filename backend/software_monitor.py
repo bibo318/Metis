@@ -155,19 +155,38 @@ def invalidate_summary_cache() -> None:
     _summary_cache["ts"] = 0.0
 
 
-def _auto_scan_loop():
-    """Background thread: tự quét lại tất cả assets theo interval từ settings."""
+_AUTO_SCAN_POLL_SECONDS = 60
+
+
+def _auto_scan_due(last_run: float, now: float) -> bool:
+    """True khi quét tự động đang bật và đã qua đủ chu kỳ kể từ lần chạy trước.
+
+    Cài đặt được đọc lại mỗi lần hỏi nên tắt quét hoặc đổi chu kỳ có hiệu lực ngay, không cần khởi động lại.
+    """
+    try:
+        if get_setting("auto_scan_enabled", "1") != "1":
+            return False
+        hours = max(1.0, min(float(get_setting("auto_scan_interval_hours", "24")), 168.0))  # 1h–7d
+    except Exception:
+        hours = 24.0
+    return now - last_run >= hours * 3600
+
+
+def _auto_scan_loop(clock=time.time, sleep=time.sleep):
+    """Background thread: tự quét lại tất cả assets theo cài đặt (bật/tắt và chu kỳ).
+
+    `clock` và `sleep` chỉ để test thay thế; luồng nền dùng đồng hồ thật.
+    """
+    last_run = clock()  # lần quét đầu tiên đến hạn sau một chu kỳ kể từ lúc khởi động
     while True:
-        try:
-            hours = float(get_setting("auto_scan_interval_hours", "24"))
-            hours = max(1.0, min(hours, 168.0))  # 1h–7d
-        except Exception:
-            hours = 24.0
-        time.sleep(hours * 3600)
+        sleep(_AUTO_SCAN_POLL_SECONDS)
+        if not _auto_scan_due(last_run, clock()):
+            continue
+        last_run = clock()
         try:
             scan_all()
         except Exception:
-            pass
+            logger.exception("Quét tự động thất bại")
 
 
 def _start_auto_scan_once():
@@ -1664,68 +1683,102 @@ def _purl_to_cve_term(name: str, version: str, purl: str) -> str:
     return f"{name} {version}".strip()
 
 
+_SBOM_SKIPPED_TYPES = {"file", "data"}  # tệp/dữ liệu đơn lẻ, không phải phần mềm có CVE
+_SBOM_MAX_COMPONENTS = 50000
+
+
+def _iter_sbom_components(components: list):
+    """Duyệt `components` của CycloneDX, kể cả thành phần lồng nhau (components[].components[]), không đệ quy."""
+    stack = list(reversed(components))
+    seen = 0
+    while stack and seen < _SBOM_MAX_COMPONENTS:
+        comp = stack.pop()
+        seen += 1
+        yield comp
+        if isinstance(comp, dict) and isinstance(comp.get("components"), list):
+            stack.extend(reversed(comp["components"]))
+
+
 def import_sbom_cyclonedx(sbom_data: dict, environment: str = "production",
-                           system_name: str = "SBOM Import") -> dict:
+                          system_name: str = "") -> dict:
     """Parse CycloneDX JSON SBOM → tạo sw_assets.
 
-    Supports CycloneDX 1.4+ JSON format (components array).
+    Hỗ trợ CycloneDX 1.4+ (mảng `components`, kể cả thành phần lồng nhau). Tên hệ thống lấy từ tham số
+    `system_name`, nếu trống thì từ `metadata.component.name`, cuối cùng là "SBOM Import". Thành phần đã có
+    cùng (hệ thống, tên, hãng) — khóa duy nhất của bảng — được bỏ qua và đếm vào `duplicates`, nên nhập lại
+    cùng một file không tạo bản sao.
     """
     if not isinstance(sbom_data, dict):
-        return {"ok": False, "error": "Invalid SBOM data: expected JSON object"}
-
-    # Lấy metadata từ SBOM nếu có
-    metadata = sbom_data.get("metadata", {})
-    sbom_component = metadata.get("component", {})
-    if sbom_component.get("name"):
-        system_name = sbom_component["name"]
-
-    components = sbom_data.get("components", [])
+        return {"ok": False, "error": "SBOM không hợp lệ: cần một đối tượng JSON"}
+    bom_format = sbom_data.get("bomFormat")
+    if bom_format is not None and str(bom_format).strip().lower() != "cyclonedx":
+        return {"ok": False, "error": f"Chỉ hỗ trợ CycloneDX JSON (file này khai báo bomFormat={str(bom_format)[:40]!r})"}
+    if bom_format is None and "components" not in sbom_data:
+        return {"ok": False, "error": "Không phải SBOM CycloneDX: thiếu bomFormat và components"}
+    components = sbom_data.get("components") or []
     if not isinstance(components, list):
-        return {"ok": False, "error": "Invalid SBOM: 'components' must be a list"}
+        return {"ok": False, "error": "SBOM không hợp lệ: 'components' phải là một danh sách"}
 
-    created = 0
-    skipped = 0
-    errors = []
+    metadata = sbom_data.get("metadata")
+    meta_component = metadata.get("component") if isinstance(metadata, dict) else None
+    meta_name = str(meta_component.get("name") or "").strip() if isinstance(meta_component, dict) else ""
+    system_name = ((system_name or "").strip() or meta_name or "SBOM Import")[:200]
+    environment = (environment or "").strip()[:64] or "production"
 
-    for comp in components:
-        if not isinstance(comp, dict):
-            skipped += 1
-            continue
-
-        name = str(comp.get("name", "") or "").strip()
-        version = str(comp.get("version", "") or "").strip()
-        if not name or not version:
-            skipped += 1
-            continue
-
-        vendor = str(comp.get("publisher") or comp.get("group") or "").strip()
-        purl = str(comp.get("purl", "") or "").strip()
-        comp_type = str(comp.get("type", "library") or "library").strip()
-        notes = f"type:{comp_type}"
-        if purl:
-            notes += f" purl:{purl}"
-
-        cve_term = _purl_to_cve_term(name, version, purl)
-
-        try:
-            add_asset(
-                system_name=system_name,
-                environment=environment,
-                software_name=name,
-                vendor=vendor,
-                version=version,
-                notes=notes,
-                cve_search_term=cve_term,
-            )
-            created += 1
-        except Exception as exc:
-            errors.append({"name": name, "version": version, "error": str(exc)})
-            skipped += 1
-
+    init_db()
+    conn = _connect()
+    created = skipped = duplicates = total = 0
+    errors: list = []
+    try:
+        existing = {(r[0], r[1], r[2]) for r in
+                    conn.execute("SELECT system_name, software_name, vendor FROM sw_assets")}
+        now = _now()
+        for comp in _iter_sbom_components(components):
+            total += 1
+            if not isinstance(comp, dict):
+                skipped += 1
+                continue
+            comp_type = str(comp.get("type") or "library").strip().lower()
+            name = str(comp.get("name") or "").strip()[:255]
+            version = str(comp.get("version") or "").strip()[:100]
+            if comp_type in _SBOM_SKIPPED_TYPES or not name or not version:
+                skipped += 1
+                continue
+            vendor = str(comp.get("publisher") or comp.get("group") or "").strip()[:255]
+            purl = str(comp.get("purl") or "").strip()[:500]
+            key = (system_name, name, vendor)
+            if key in existing:
+                duplicates += 1
+                continue
+            existing.add(key)
+            notes = f"type:{comp_type}" + (f" purl:{purl}" if purl else "")
+            try:
+                conn.execute(
+                    "INSERT INTO sw_assets (system_name, environment, software_name, vendor, version, "
+                    "cve_search_term, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (system_name, environment, name, vendor, version,
+                     _purl_to_cve_term(name, version, purl), notes, now, now),
+                )
+                created += 1
+            except Exception as exc:  # một thành phần lỗi không làm hỏng cả file
+                skipped += 1
+                errors.append({"name": name, "version": version, "error": str(exc)[:200]})
+        conn.commit()
+    except Exception as exc:
+        conn.rollback()
+        logger.error("SBOM import error: %s", exc)
+        return {"ok": False, "error": "Không nhập được SBOM do lỗi cơ sở dữ liệu"}
+    finally:
+        conn.close()
+    if created:
+        invalidate_summary_cache()
     return {
         "ok": True,
+        "system_name": system_name,
         "created": created,
         "skipped": skipped,
-        "total": len(components),
+        "duplicates": duplicates,
+        "total": total,
+        "truncated": total >= _SBOM_MAX_COMPONENTS,
         "errors": errors[:20],
     }
