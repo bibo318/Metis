@@ -3818,8 +3818,6 @@ def query_keyword(req: KeywordRequest, _user: dict = Depends(require_role("viewe
         raise HTTPException(status_code=400, detail=f"Invalid keyword query type: {query_type}")
     return do_keyword_intel(kw, query_type, r["abusech_key"], r["otx_key"], r["triage_key"], tip_key=r["tip_key"], malshare_key=r["malshare_key"], rwlive_key=r["rwlive_key"], cb_key=r["cb_key"], ha_key=r["ha_key"], urlscan_key=r["urlscan_key"], silentpush_key=r["silentpush_key"], driftnet_key=r["driftnet_key"], shodan_key=r["shodan_key"], censys_key=r["censys_key"], etugen_key=r["etugen_key"], pulsedive_key=r["pulsedive_key"], fofa_key=r["fofa_key"], validin_key=r["validin_key"], twitter_key=r["twitter_key"], github_key=r["github_key"], dnsdumpster_key=r["dnsdumpster_key"], sources=r["sources"], github_repos=r["github_repos"])
 
-import requests
-
 
 
 

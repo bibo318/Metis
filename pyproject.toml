@@ -1,0 +1,21 @@
+# Cấu hình công cụ phát triển. Ứng dụng không được đóng gói bằng file này: chạy bằng
+# `python -m uvicorn main:app --app-dir backend` (xem README).
+
+[tool.ruff]
+target-version = "py310"
+extend-exclude = ["backend/data", "backend/venv", "website"]
+
+[tool.ruff.lint]
+# Chỉ những lỗi chắc chắn là lỗi, để mã cũ 60k dòng vẫn sạch:
+#   E9   lỗi cú pháp / không đọc được file     F63  so sánh, assert, dấu `is` dùng sai
+#   F7   câu lệnh sai chỗ (return ngoài hàm...) F82  tên chưa được định nghĩa (NameError)
+#   F811 import/hàm bị định nghĩa lại khi chưa dùng
+select = ["E9", "F63", "F7", "F82", "F811"]
+
+[tool.ruff.lint.per-file-ignores]
+# Script chạy bên trong Ghidra: println, currentProgram, monitor... do Ghidra cung cấp.
+"backend/omni_runtime/scripts/ghidra/*.py" = ["F821"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["backend"]

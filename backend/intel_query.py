@@ -14,21 +14,6 @@ import logging
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from collections import Counter
-import requests
-import json
-import os
-import urllib3
-import re
-import base64
-import urllib.parse
-import ipaddress
-import sqlite3
-import time
-import html
-import hashlib
-from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
-from collections import Counter
 from typing import Dict, Any, List, Optional, Tuple
 from concurrent.futures import ThreadPoolExecutor
 from misp_query import query_misp_galaxy, query_misp_ioc

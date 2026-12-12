@@ -774,10 +774,27 @@ Comprehensive guides and technical documentation are available in the [`docs/`](
 |   |-- binary-lab.css
 |   |-- ktip-ta.js
 |   `-- styles.css
+|-- tests/
+|-- .env.example
+|-- pyproject.toml
 |-- requirements.txt
+|-- requirements-dev.txt
 |-- run.bat
 `-- start_linux.sh
 ```
+
+## Development
+
+```bash
+pip install -r requirements.txt -r requirements-dev.txt
+python -m pytest
+ruff check .
+```
+
+- `python -m pytest` runs the unit, API and frontend tests in `tests/`. The JavaScript tests need Node.js 20 or newer and are skipped without it; API tests are skipped when FastAPI/httpx are not installed.
+- Tests never read your `.env` (`tests/conftest.py` sets `METIS_SKIP_DOTENV=1`). Importing `backend/main.py` creates SQLite files under `backend/data/`, which git ignores.
+- `ruff check .` uses the rules in `pyproject.toml`: syntax errors, undefined names and redefined imports only. `tests/test_lint.py` runs it too, so a new `NameError` fails the test suite.
+- Provider adapters are tested with fake HTTP responses; the TAXII client is tested against a local TAXII 2.1 mock server.
 
 ## Notes For Maintainers
 

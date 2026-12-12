@@ -1611,7 +1611,6 @@ def _count_by(rows: List[Dict[str, Any]], field: str) -> Dict[str, int]:
 def _now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 def generate_case_assessment_db(case_id: str) -> Dict[str, Any]:
-    from ai_case_agent import generate_case_assessment
     import uuid
     case = get_case(case_id)
     assessment = generate_case_assessment(case)

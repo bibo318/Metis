@@ -27,7 +27,6 @@ import idc
 import idautils
 import sys
 import io
-import json
 
 from genesect.qt_compat import QtWidgets, QtCore, QtGui
 from genesect.config import CONFIG

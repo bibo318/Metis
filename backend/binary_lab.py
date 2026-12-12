@@ -545,10 +545,12 @@ def _run_job(job_id: str, samples: List[Sample], effective: Dict[str, Any], is_r
     try:
         _run_job_inner(job_id, samples, effective, is_resume)
     except Exception as exc:
+        message = str(exc)[:1000]
+
         def fail(job: Dict[str, Any]) -> None:
             job["status"] = "failed"
             job["finished_at"] = _now()
-            _append_event(job, "adapter_error", {"message": str(exc)[:1000]})
+            _append_event(job, "adapter_error", {"message": message})
         _update_job(job_id, fail)
     finally:
         _CANCEL.pop(job_id, None)
@@ -672,10 +674,12 @@ def _run_job_inner(job_id: str, samples: List[Sample], effective: Dict[str, Any]
             if kind == "batch_finished":
                 break
     except Exception as exc:
+        message = str(exc)[:1000]
+
         def fail(job: Dict[str, Any]) -> None:
             job["status"] = "failed"
             job["finished_at"] = _now()
-            _append_event(job, "adapter_error", {"message": str(exc)[:1000]})
+            _append_event(job, "adapter_error", {"message": message})
         _update_job(job_id, fail)
     finally:
         _CANCEL.pop(job_id, None)

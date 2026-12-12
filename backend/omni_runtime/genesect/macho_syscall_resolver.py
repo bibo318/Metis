@@ -23,6 +23,7 @@ try:
     import ida_kernwin
     import ida_nalt
     import ida_search
+    import ida_segment
     import ida_ua
     import idautils
     import idc
@@ -34,6 +35,7 @@ except ImportError:
     ida_kernwin = None
     ida_nalt = None
     ida_search = None
+    ida_segment = None
     ida_ua = None
     idautils = None
     idc = None

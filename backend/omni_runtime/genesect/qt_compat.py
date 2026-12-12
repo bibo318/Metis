@@ -346,25 +346,6 @@ def get_ida_main_window():
             if isinstance(widget, QtWidgets.QMainWindow):
                 return widget
     return None
-    for widget in QtWidgets.QApplication.topLevelWidgets():
-        if widget.inherits('QMainWindow') and 'IDA' in widget.windowTitle():
-            return widget
-    return None
-
-def get_ida_main_window():
-    try:
-        import ida_kernwin
-        if hasattr(ida_kernwin, 'get_parent_widget'):
-            w = ida_kernwin.get_parent_widget(None)
-            if w: return w
-    except Exception:
-        pass
-
-    if QtWidgets:
-        for widget in QtWidgets.QApplication.topLevelWidgets():
-            if isinstance(widget, QtWidgets.QMainWindow):
-                return widget
-    return None
 
 
 try:
