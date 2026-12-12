@@ -138,7 +138,7 @@ function makeApi() {
         queries: [], warnCalls: [], sightCalls: [], exports: [],
         inflight: new Map(), peakIocs: 0,
         plans: {}, // giá trị -> { nguồn -> dữ liệu | {__status, __detail|__body|__raw} | {__body200} | {__abort} | null (bị máy chủ bỏ qua) }
-        gate: null, gateFor: null, stixGate: null, warnGate: null, sightGate: null,
+        gate: null, gateFor: null, stixGate: null, warnGate: null, sightGate: null, huntGate: null, hunts: [], huntStatus: 200, huntReply: null,
         warn: {}, sightings: {}, warnStatus: 200, sightStatus: 200, stixStatus: 200,
     };
     // Giữ mọi yêu cầu truy vấn (của các giá trị trong `values`, hoặc tất cả) cho tới khi api.release().
@@ -158,6 +158,29 @@ function makeApi() {
         let release;
         api.warnGate = new Promise((resolve) => { release = resolve; });
         api.releaseWarn = () => { api.warnGate = null; release(); };
+    };
+    api.holdHunt = () => {
+        let release;
+        api.huntGate = new Promise((resolve) => { release = resolve; });
+        api.releaseHunt = () => { api.huntGate = null; release(); };
+    };
+    // Giả lập POST /api/export/hunt: trả gói gồm văn bản có chứa chính các IOC nhận được để test đọc lại nội dung tệp tải về.
+    api.handleHunt = async (route) => {
+        const body = JSON.parse(route.request().postData() || '{}');
+        api.hunts.push(body);
+        try {
+            if (api.huntGate) await api.huntGate;
+            if (api.huntStatus !== 200) {
+                return await route.fulfill({ status: api.huntStatus, contentType: 'application/json', body: JSON.stringify({ detail: 'Máy chủ không tạo được truy vấn.' }) });
+            }
+            const reply = api.huntReply || {
+                format: body.format, accepted: body.indicators.length, skipped: [], queries: [{ id: 'ip-1' }],
+                text: `## Metis - gói săn tìm: ${body.format}\n${body.indicators.join('\n')}\n`,
+            };
+            return await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(reply) });
+        } catch (_) {
+            return undefined; // trang đã chuyển đi khi yêu cầu còn bị giữ
+        }
     };
     // Giữ phản hồi "đã thấy trong mạng": máy chủ này chậm hoặc treo thì bảng vẫn phải báo đúng trạng thái từng hàng.
     api.holdSight = () => {
@@ -286,6 +309,7 @@ test('bulk-ioc.js trên Chromium thật', { timeout: 540000 }, async (t) => {
             if (url.pathname === '/api/warninglist/check') return api.handleWarninglist(route);
             if (url.pathname === '/api/ioc/sightings/summary') return api.handleSighting(route);
             if (url.pathname === '/api/export/stix') return api.handleStix(route);
+            if (url.pathname === '/api/export/hunt') return api.handleHunt(route);
             const name = url.pathname.slice(1);
             if (url.pathname === '/') return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: PAGE });
             if (SERVED.has(name)) {
@@ -1647,6 +1671,104 @@ test('bulk-ioc.js trên Chromium thật', { timeout: 540000 }, async (t) => {
             assert.ok(layout.summaryScroll <= layout.summaryClient + 1, `ô tóm tắt tràn ngang: ${layout.summaryScroll} > ${layout.summaryClient}`);
             assert.ok(layout.rowRight <= layout.dialogRight, `thẻ vượt khỏi hộp thoại: ${layout.rowRight} > ${layout.dialogRight}`);
             assert.ok(layout.pageScroll <= layout.pageWidth, `trang bị cuộn ngang: ${layout.pageScroll} > ${layout.pageWidth}`);
+        });
+
+        await t.test('xuất truy vấn săn tìm: gửi đúng IOC theo phạm vi và định dạng, tải tệp .txt đúng nội dung, báo kết quả và nhớ định dạng', async () => {
+            await run([MAL_IP, SUS_IP, CLEAR_IP].join('\n'), scenario);
+            assert.strictEqual(await page.$eval(role('export-hunt'), (n) => n.disabled), false, 'xong rồi thì xuất được');
+            assert.strictEqual(await page.$eval(role('hunt-format'), (n) => n.value), 'splunk', 'mặc định là Splunk');
+            assert.deepStrictEqual(await page.$$eval(`${role('hunt-format')} option`, (os) => os.map((o) => [o.value, o.textContent])),
+                [['splunk', 'Splunk (SPL)'], ['kql', 'Microsoft KQL'], ['elastic', 'Elastic (KQL)']]);
+
+            await page.selectOption(role('hunt-format'), 'kql');
+            const [download] = await Promise.all([page.waitForEvent('download'), page.click(role('export-hunt'))]);
+            assert.deepStrictEqual(api.hunts, [{ indicators: [MAL_IP, SUS_IP], format: 'kql' }], 'mặc định chỉ độc hại và đáng ngờ, theo thứ tự bảng');
+            assert.match(download.suggestedFilename(), /^metis_hunt_kql_\d{8}-\d{6}\.txt$/);
+            assert.strictEqual(fs.readFileSync(await download.path(), 'utf8'), `## Metis - gói săn tìm: kql\n${MAL_IP}\n${SUS_IP}\n`);
+            await expectText('export-status', `Đã xuất ${download.suggestedFilename()} (2 IOC, 1 truy vấn).`);
+            assert.strictEqual(await page.$eval(role('export-status'), (n) => n.dataset.state), 'ok');
+            assert.deepStrictEqual(await page.evaluate(() => window.__notes), [`Đã xuất truy vấn săn tìm: ${download.suggestedFilename()}`]);
+            assert.strictEqual(await page.evaluate(() => window.MetisExport.getHuntFormatPreference()), 'kql');
+
+            await page.selectOption(role('scope'), 'all');
+            await page.selectOption(role('hunt-format'), 'elastic');
+            const [second] = await Promise.all([page.waitForEvent('download'), page.click(role('export-hunt'))]);
+            assert.deepStrictEqual(api.hunts.at(-1), { indicators: [MAL_IP, SUS_IP, CLEAR_IP], format: 'elastic' }, 'mọi IOC đã có kết quả');
+            assert.match(second.suggestedFilename(), /^metis_hunt_elastic_/);
+            assert.strictEqual(api.exports.length, 0, 'xuất truy vấn không đụng tới STIX');
+
+            await page.goto('http://metis.test/'); // trang và mô-đun mới, localStorage còn nguyên
+            await open();
+            assert.strictEqual(await page.$eval(role('hunt-format'), (n) => n.value), 'elastic', 'định dạng lần trước được nhớ');
+            assert.strictEqual(await page.$eval(role('scope'), (n) => n.value), 'flagged', 'phạm vi luôn bắt đầu ở "độc hại và đáng ngờ"');
+        });
+
+        await t.test('xuất truy vấn săn tìm: chưa xong thì khóa; không có IOC độc hại thì báo rõ và không gửi; IOC bị bỏ được đếm; lỗi máy chủ hiện ra và nút dùng lại được', async () => {
+            await boot({ mutate: (a) => { scenario(a); a.hold(); } });
+            await open();
+            await fill([MAL_IP, CLEAR_IP].join('\n'));
+            await start();
+            assert.strictEqual(await page.$eval(role('export-hunt'), (n) => n.disabled), true, 'chưa xong thì chưa xuất');
+            api.release();
+            await finished();
+            assert.strictEqual(await page.$eval(role('export-hunt'), (n) => n.disabled), false);
+
+            await run([CLEAR_IP, 'clean.example'].join('\n'));
+            await page.click(role('export-hunt'));
+            assert.strictEqual(await text('export-status'), 'Không có IOC độc hại hoặc đáng ngờ để xuất. Chọn "Mọi IOC đã tra cứu" nếu vẫn muốn xuất.');
+            assert.strictEqual(await page.$eval(role('export-status'), (n) => n.dataset.state), 'error');
+            assert.deepStrictEqual(api.hunts, [], 'không gửi yêu cầu rỗng');
+
+            await page.selectOption(role('scope'), 'all');
+            api.huntStatus = 500;
+            await page.click(role('export-hunt'));
+            await page.waitForFunction(() => /^Xuất thất bại/.test(document.querySelector('[data-role="export-status"]').textContent), null, { timeout: 10000 });
+            assert.strictEqual(await text('export-status'), 'Xuất thất bại: Máy chủ không tạo được truy vấn.');
+            assert.strictEqual(await page.$eval(role('export-hunt'), (n) => n.disabled), false, 'bấm lại được sau lỗi');
+            assert.deepStrictEqual(await page.evaluate(() => window.__notes), [], 'chỉ thông báo khi thành công');
+
+            api.huntStatus = 200;
+            api.huntReply = { accepted: 1, skipped: [{ value: 'clean.example', reason: 'x' }], queries: [{ id: 'ip-1' }, { id: 'ip-2' }], text: '## gói\nq\n' };
+            await page.click(role('export-hunt'));
+            await stixDone();
+            assert.match(await text('export-status'), /^Đã xuất metis_hunt_splunk_\d{8}-\d{6}\.txt \(1 IOC, 2 truy vấn, bỏ 1 IOC không dùng được\)\.$/);
+
+            api.huntReply = { accepted: 0, skipped: [], queries: [], text: '' };
+            await page.click(role('export-hunt'));
+            await page.waitForFunction(() => /^Xuất thất bại/.test(document.querySelector('[data-role="export-status"]').textContent), null, { timeout: 10000 });
+            assert.strictEqual(await text('export-status'), 'Xuất thất bại: Máy chủ không trả về truy vấn nào.');
+        });
+
+        await t.test('xuất truy vấn săn tìm: trong lúc chờ máy chủ, nút bị khóa và hiện "Đang tạo truy vấn săn tìm…"; xong thì mở lại; nút STIX không bị ảnh hưởng', async () => {
+            await run([MAL_IP].join('\n'), scenario);
+            api.holdHunt();
+            await page.click(role('export-hunt'));
+            await waitUntil(() => api.hunts.length === 1, 'yêu cầu truy vấn chưa tới máy chủ');
+            assert.strictEqual(await page.$eval(role('export-hunt'), (n) => n.disabled), true, 'khóa nút khi đang xuất');
+            assert.strictEqual(await page.$eval(role('export-stix'), (n) => n.disabled), false);
+            assert.strictEqual(await text('export-status'), 'Đang tạo truy vấn săn tìm…');
+            assert.strictEqual(await page.$eval(role('export-status'), (n) => n.dataset.state), 'busy');
+            api.releaseHunt();
+            await stixDone();
+            assert.strictEqual(await page.$eval(role('export-hunt'), (n) => n.disabled), false);
+            assert.strictEqual(api.hunts.length, 1);
+        });
+
+        await t.test('hàng xuất: phạm vi dùng chung cho STIX và truy vấn săn tìm (nhãn "Gồm" có chú thích), nút săn tìm có chú thích rõ nó không chạy gì', async () => {
+            await run([MAL_IP].join('\n'), scenario);
+            const info = await page.evaluate(() => ({
+                scopeLabel: document.querySelector('[data-role="scope"]').closest('label').firstChild.textContent,
+                scopeTitle: document.querySelector('[data-role="scope"]').title,
+                huntLabel: document.querySelector('[data-role="hunt-format"]').closest('label').firstChild.textContent,
+                huntTitle: document.querySelector('[data-role="export-hunt"]').title,
+                huntText: document.querySelector('[data-role="export-hunt"]').textContent,
+            }));
+            assert.deepStrictEqual(info, {
+                scopeLabel: 'Gồm', scopeTitle: 'Áp dụng cho cả tệp STIX và truy vấn săn tìm.',
+                huntLabel: 'Săn tìm trên',
+                huntTitle: 'Tạo tệp truy vấn để tìm các IOC này trong SIEM/EDR của bạn. Chỉ tạo văn bản, không chạy gì.',
+                huntText: 'Xuất truy vấn săn tìm',
+            });
         });
 
         assert.deepStrictEqual(pageErrors, [], 'không có lỗi JavaScript nào trong toàn bộ phiên');

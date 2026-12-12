@@ -986,3 +986,98 @@ test('mọi window.open(...) còn lại ở frontend không trỏ vào /api/ (s�
         }
     }
 });
+
+// ── Truy vấn săn tìm (POST /api/export/hunt) ───────────────────────────────────
+
+test('normalizeHuntFormat: chấp nhận splunk, kql, elastic (không phân biệt hoa thường), còn lại về splunk', () => {
+    const { api } = load({ fetchImpl: async () => response() });
+    assert.strictEqual(api.normalizeHuntFormat('splunk'), 'splunk');
+    assert.strictEqual(api.normalizeHuntFormat(' KQL '), 'kql');
+    assert.strictEqual(api.normalizeHuntFormat('Elastic'), 'elastic');
+    for (const bad of ['', null, undefined, 'sigma', 'spl', 42, {}]) assert.strictEqual(api.normalizeHuntFormat(bad), 'splunk', String(bad));
+});
+
+test('buildHuntRequest: nhận chuỗi trần và đối tượng {value}, cắt khoảng trắng, bỏ giá trị trống, tối đa 1000, định dạng được chuẩn hóa', () => {
+    const { api } = load({ fetchImpl: async () => response() });
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(api.buildHuntRequest(
+        [' 203.0.113.9 ', { value: 'evil.example', verdict: 'malicious', confidence: 90 }, '', '   ', null, undefined, { verdict: 'x' }, { value: null }, 42],
+        { format: 'KQL' }))), { indicators: ['203.0.113.9', 'evil.example', '42'], format: 'kql' });
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(api.buildHuntRequest('203.0.113.9'))), { indicators: ['203.0.113.9'], format: 'splunk' });
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(api.buildHuntRequest(null, { format: 'x' }))), { indicators: [], format: 'splunk' });
+    const many = Array.from({ length: 1500 }, (_, i) => `10.0.${i >> 8}.${i & 255}`);
+    const body = api.buildHuntRequest(many, { format: 'elastic' });
+    assert.strictEqual(body.indicators.length, 1000);
+    assert.strictEqual(body.indicators[999], many[999], 'giữ đúng thứ tự, cắt ở cuối');
+});
+
+test('exportHunt: POST JSON tới API cùng origin rồi lưu cả gói truy vấn thành .txt UTF-8 theo giờ địa phương', async () => {
+    const pack = { format: 'kql', accepted: 2, skipped: [{ value: 'x', reason: 'y' }], queries: [{ id: 'ip-1' }, { id: 'domain-1' }], text: '## Metis - gói săn tìm\nDeviceNetworkEvents\n' };
+    const { api, fetchCalls, created, clicked, blobs } = load({ fetchImpl: async () => response({ body: pack }) });
+    const result = await api.exportHunt(['203.0.113.9', 'evil.example'], { format: 'kql', now: new Date(2027, 0, 15, 8, 5, 9) });
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(result)), { filename: 'metis_hunt_kql_20270115-080509.txt', accepted: 2, queries: 2, skipped: 1 });
+    assert.strictEqual(fetchCalls.length, 1);
+    assert.strictEqual(fetchCalls[0].url, `${ORIGIN}/api/export/hunt`);
+    assert.strictEqual(fetchCalls[0].init.method, 'POST');
+    assert.strictEqual(fetchCalls[0].init.headers['Content-Type'], 'application/json');
+    assert.deepStrictEqual(JSON.parse(fetchCalls[0].init.body), { indicators: ['203.0.113.9', 'evil.example'], format: 'kql' });
+    assert.strictEqual(blobs.length, 1);
+    assert.strictEqual(blobs[0].type, 'text/plain;charset=utf-8');
+    assert.strictEqual(await blobs[0].text(), pack.text, 'văn bản nguyên vẹn, không thêm BOM');
+    const link = created.find((n) => n.download);
+    assert.strictEqual(link.download, 'metis_hunt_kql_20270115-080509.txt');
+    assert.strictEqual(clicked.length, 1);
+});
+
+test('exportHunt: không có IOC thì không gọi máy chủ; định dạng lạ về splunk; thiếu "now" dùng giờ hiện tại', async () => {
+    const { api, fetchCalls } = load({ fetchImpl: async () => response({ body: { text: 'q', accepted: 1, queries: [{}], skipped: [] } }) });
+    await assert.rejects(api.exportHunt(['', '  ', null], { format: 'kql' }), /Không có IOC nào để xuất\./);
+    await assert.rejects(api.exportHunt([], {}), /Không có IOC nào để xuất\./);
+    assert.strictEqual(fetchCalls.length, 0);
+    const result = await api.exportHunt(['203.0.113.9'], { format: 'sigma' });
+    assert.match(result.filename, /^metis_hunt_splunk_\d{8}-\d{6}\.txt$/);
+    assert.strictEqual(JSON.parse(fetchCalls[0].init.body).format, 'splunk');
+});
+
+test('exportHunt: lỗi của máy chủ, phản hồi hỏng hay rỗng, lỗi mạng đều thành Error rõ ràng và không lưu tệp', async () => {
+    const cases = [
+        [response({ ok: false, status: 400, body: { detail: 'Không có IOC hợp lệ để xuất.' } }), /Không có IOC hợp lệ để xuất\./],
+        [response({ ok: false, status: 422, body: { detail: [{ msg: 'chunk_size quá lớn' }] } }), /chunk_size quá lớn/],
+        [response({ ok: false, status: 401, body: { detail: 'Chưa xác thực — vui lòng đăng nhập.' } }), /Chưa xác thực/],
+        [response({ ok: false, status: 502 }), /HTTP 502/],
+        [response({ body: null }), /Máy chủ không trả về truy vấn nào\./],
+        [response({ body: { text: '' } }), /Máy chủ không trả về truy vấn nào\./],
+        [response({ body: { text: '   \n' } }), /Máy chủ không trả về truy vấn nào\./],
+        [response({ body: { text: 42 } }), /Máy chủ không trả về truy vấn nào\./],
+    ];
+    for (const [reply, pattern] of cases) {
+        const { api, created, clicked } = load({ fetchImpl: async () => reply });
+        await assert.rejects(api.exportHunt(['203.0.113.9']), pattern);
+        assert.strictEqual(created.length + clicked.length, 0, 'không lưu tệp khi lỗi');
+    }
+    const { api } = load({ fetchImpl: async () => { throw new TypeError('Failed to fetch'); } });
+    await assert.rejects(api.exportHunt(['203.0.113.9']), /Failed to fetch/);
+});
+
+test('exportHunt: thiếu trường đếm trong phản hồi vẫn trả số 0 thay vì NaN', async () => {
+    const { api } = load({ fetchImpl: async () => response({ body: { text: 'q' } }) });
+    const result = await api.exportHunt(['203.0.113.9'], { now: new Date(2027, 0, 15, 8, 0, 0) });
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(result)), { filename: 'metis_hunt_splunk_20270115-080000.txt', accepted: 0, queries: 0, skipped: 0 });
+});
+
+test('định dạng truy vấn được nhớ: mặc định splunk, ghi bản đã chuẩn hóa, giá trị lạ trong kho bị bỏ, kho bị chặn không gây lỗi', () => {
+    const store = new Map();
+    const storage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, v) };
+    const { api } = load({ fetchImpl: async () => response(), storage });
+    assert.strictEqual(api.getHuntFormatPreference(), 'splunk');
+    api.setHuntFormatPreference(' Elastic ');
+    assert.strictEqual(store.get('metis_hunt_format'), 'elastic');
+    assert.strictEqual(api.getHuntFormatPreference(), 'elastic');
+    api.setHuntFormatPreference('sigma');
+    assert.strictEqual(store.get('metis_hunt_format'), 'splunk');
+    store.set('metis_hunt_format', 'rồi cũng lạ');
+    assert.strictEqual(api.getHuntFormatPreference(), 'splunk');
+    const blocked = { getItem() { throw new Error('bị chặn'); }, setItem() { throw new Error('bị chặn'); } };
+    const { api: blockedApi } = load({ fetchImpl: async () => response(), storage: blocked });
+    assert.strictEqual(blockedApi.getHuntFormatPreference(), 'splunk');
+    assert.doesNotThrow(() => blockedApi.setHuntFormatPreference('kql'));
+});

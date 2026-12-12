@@ -18,6 +18,9 @@
     const STIX_MAX_ITEMS = 500; // backend cắt danh sách ở 500 mục
     const STIX_HASH_LENGTHS = [32, 40, 64, 128]; // MD5, SHA-1, SHA-256, SHA-512
     const STIX_TYPES = ['ip', 'domain', 'url', 'hash'];
+    const HUNT_KEY = 'metis_hunt_format';
+    const HUNT_FORMATS = ['splunk', 'kql', 'elastic'];
+    const HUNT_MAX_ITEMS = 1000; // backend từ chối danh sách dài hơn
     const URL_REVOKE_MS = 30000;
 
     // ── Thuần: không đụng DOM, kiểm thử được ────────────────────────────────
@@ -106,6 +109,32 @@
         // Dữ liệu "đã thấy trong mạng" là của riêng tổ chức nên chỉ kèm khi được yêu cầu rõ ràng.
         if (opts.includeSightings === true) body.include_sightings = true;
         return body;
+    }
+
+    function normalizeHuntFormat(value) {
+        const v = String(value || '').trim().toLowerCase();
+        return HUNT_FORMATS.includes(v) ? v : 'splunk';
+    }
+
+    // Thân yêu cầu cho POST /api/export/hunt: chuỗi trần hoặc đối tượng {value}; giá trị trống bị bỏ, việc loại trùng và phân loại là của backend.
+    function buildHuntRequest(values, options) {
+        const opts = options || {};
+        const list = Array.isArray(values) ? values : [values];
+        const indicators = [];
+        for (const raw of list) {
+            const value = String(raw !== null && typeof raw === 'object' ? (raw.value ?? '') : (raw ?? '')).trim();
+            if (!value) continue;
+            indicators.push(value);
+            if (indicators.length >= HUNT_MAX_ITEMS) break;
+        }
+        return { indicators, format: normalizeHuntFormat(opts.format) };
+    }
+
+    // 20270115-083000 theo giờ địa phương, dùng cho tên tệp.
+    function fileStamp(date) {
+        const d = date && typeof date.getFullYear === 'function' ? date : new Date();
+        const p = (n) => String(n).padStart(2, '0');
+        return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
     }
 
     // ── Tải tệp ──────────────────────────────────────────────────────────────
@@ -359,6 +388,31 @@
         }, 'metis_export.stix2.json');
     }
 
+    // Gọi API rồi lưu cả gói truy vấn (văn bản) thành tệp .txt. Trả về {filename, accepted, queries, skipped}.
+    // Backend trả JSON (kèm danh sách IOC bị bỏ qua) chứ không phải tệp, nên không dùng được download().
+    async function exportHunt(values, options) {
+        const body = buildHuntRequest(values, options);
+        if (!body.indicators.length) throw new Error('Không có IOC nào để xuất.');
+        const resp = await window.fetch(apiUrl('/api/export/hunt'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+        });
+        if (!resp.ok) throw new Error(await errorText(resp));
+        let pack = null;
+        try { pack = await resp.json(); } catch (_) { pack = null; }
+        const text = pack && typeof pack.text === 'string' ? pack.text : '';
+        if (!text.trim()) throw new Error('Máy chủ không trả về truy vấn nào.');
+        const filename = `metis_hunt_${body.format}_${fileStamp(options && options.now)}.txt`;
+        saveBlob(new Blob([text], { type: 'text/plain;charset=utf-8' }), filename);
+        return {
+            filename,
+            accepted: Number(pack.accepted) || 0,
+            queries: Array.isArray(pack.queries) ? pack.queries.length : 0,
+            skipped: Array.isArray(pack.skipped) ? pack.skipped.length : 0,
+        };
+    }
+
     function exportCaseStix(caseId, options) {
         const id = String(caseId || '').trim();
         if (!id) return Promise.reject(new Error('Chưa có case để xuất.'));
@@ -378,6 +432,14 @@
 
     function setTlpPreference(value) {
         try { localStorage.setItem(TLP_KEY, normalizeTlp(value)); } catch (_) { /* trình duyệt chặn lưu trữ */ }
+    }
+
+    function getHuntFormatPreference() {
+        try { return normalizeHuntFormat(localStorage.getItem(HUNT_KEY)); } catch (_) { return 'splunk'; }
+    }
+
+    function setHuntFormatPreference(value) {
+        try { localStorage.setItem(HUNT_KEY, normalizeHuntFormat(value)); } catch (_) { /* trình duyệt chặn lưu trữ */ }
     }
 
     function getSightingsPreference() {
@@ -563,6 +625,9 @@
         normalizeTlp,
         stixSupports,
         buildStixRequest,
+        normalizeHuntFormat,
+        buildHuntRequest,
+        exportHunt,
         saveBlob,
         download,
         openHtml,
@@ -582,6 +647,8 @@
         setTlpPreference,
         getSightingsPreference,
         setSightingsPreference,
+        getHuntFormatPreference,
+        setHuntFormatPreference,
         openStixMenu,
         closeStixMenu,
     };

@@ -492,8 +492,13 @@
         sightingLabel.title = 'Chỉ xuất số lần và mốc đầu/cuối của IOC đã được ghi nhận trong Metis; không kèm người ghi nhận hay ghi chú.';
         sightingLabel.append(sightingBox, el('span', null, 'Kèm sighting'));
         const stix = control('button', 'export-stix', 'Xuất STIX', 'bulk-btn');
+        scopeSelect.title = 'Áp dụng cho cả tệp STIX và truy vấn săn tìm.';
+        const huntSelect = selectOf('hunt-format', [['splunk', 'Splunk (SPL)'], ['kql', 'Microsoft KQL'], ['elastic', 'Elastic (KQL)']],
+            exporter && typeof exporter.getHuntFormatPreference === 'function' ? exporter.getHuntFormatPreference() : 'splunk');
+        const hunt = control('button', 'export-hunt', 'Xuất truy vấn săn tìm', 'bulk-btn');
+        hunt.title = 'Tạo tệp truy vấn để tìm các IOC này trong SIEM/EDR của bạn. Chỉ tạo văn bản, không chạy gì.';
         const exportRow = el('div', 'bulk-export');
-        exportRow.append(csv, field('STIX gồm', scopeSelect), field('TLP', tlpSelect), sightingLabel, stix);
+        exportRow.append(csv, field('Gồm', scopeSelect), field('TLP', tlpSelect), sightingLabel, stix, field('Săn tìm trên', huntSelect), hunt);
         const toolbar = el('div', 'bulk-toolbar');
         toolbar.append(sort, exportRow);
         const exportStatus = control('div', 'export-status', null, 'bulk-export-status');
@@ -527,7 +532,7 @@
 
         return {
             dialog, close, text, preview, skippedBox, sources, start, cancel, clear, notice,
-            output, progress, status, sort, csv, stix, tlpSelect, scopeSelect, sightingBox, exportStatus, tbody,
+            output, progress, status, sort, csv, stix, hunt, huntSelect, tlpSelect, scopeSelect, sightingBox, exportStatus, tbody,
         };
     }
 
@@ -558,6 +563,7 @@
         });
         ui.csv.addEventListener('click', exportCsv);
         ui.stix.addEventListener('click', exportStix);
+        ui.hunt.addEventListener('click', exportHunt);
         ui.tbody.addEventListener('click', (ev) => {
             const target = ev.target && typeof ev.target.closest === 'function' ? ev.target.closest('[data-role="open-row"]') : null;
             if (!target) return;
@@ -855,6 +861,7 @@
         ui.sort.disabled = !state.rows.length;
         ui.csv.disabled = !finished || !state.rows.length;
         ui.stix.disabled = !finished || !done || !window.MetisExport || typeof window.MetisExport.exportStix !== 'function';
+        ui.hunt.disabled = !finished || !done || !window.MetisExport || typeof window.MetisExport.exportHunt !== 'function';
     }
 
     function renderAll() {
@@ -910,9 +917,8 @@
         exportMessage(`Đã tạo ${name} (${state.rows.length} dòng).`, 'ok');
     }
 
-    async function exportStix() {
-        const exporter = window.MetisExport;
-        if (state.phase !== 'finished' || !exporter || typeof exporter.exportStix !== 'function') return;
+    // Các dòng đã có kết quả thuộc phạm vi đang chọn ("độc hại và đáng ngờ" hoặc mọi IOC); báo lý do ra dòng trạng thái nếu rỗng.
+    function rowsToExport() {
         const scope = ui.scopeSelect.value;
         const flagged = (row) => row.verdict && (row.verdict.level === 'malicious' || row.verdict.level === 'suspicious');
         const chosen = state.rows.filter((row) => row.status === 'done' && (scope === 'all' || flagged(row)));
@@ -920,8 +926,37 @@
             exportMessage(scope === 'all'
                 ? 'Chưa có IOC nào có kết quả để xuất.'
                 : 'Không có IOC độc hại hoặc đáng ngờ để xuất. Chọn "Mọi IOC đã tra cứu" nếu vẫn muốn xuất.', 'error');
-            return;
         }
+        return chosen;
+    }
+
+    async function exportHunt() {
+        const exporter = window.MetisExport;
+        if (state.phase !== 'finished' || !exporter || typeof exporter.exportHunt !== 'function') return;
+        const chosen = rowsToExport();
+        if (!chosen.length) return;
+        const format = exporter.normalizeHuntFormat(ui.huntSelect.value);
+        if (typeof exporter.setHuntFormatPreference === 'function') exporter.setHuntFormatPreference(format);
+
+        ui.hunt.disabled = true;
+        exportMessage('Đang tạo truy vấn săn tìm…', 'busy');
+        try {
+            const result = await exporter.exportHunt(chosen.map((row) => row.value), { format });
+            const skipped = result.skipped ? `, bỏ ${result.skipped} IOC không dùng được` : '';
+            exportMessage(`Đã xuất ${result.filename} (${result.accepted} IOC, ${result.queries} truy vấn${skipped}).`, 'ok');
+            if (typeof window.showNotification === 'function') window.showNotification(`Đã xuất truy vấn săn tìm: ${result.filename}`);
+        } catch (err) {
+            exportMessage(`Xuất thất bại: ${err && err.message ? err.message : err}`, 'error');
+        } finally {
+            renderToolbar();
+        }
+    }
+
+    async function exportStix() {
+        const exporter = window.MetisExport;
+        if (state.phase !== 'finished' || !exporter || typeof exporter.exportStix !== 'function') return;
+        const chosen = rowsToExport();
+        if (!chosen.length) return;
         const supported = chosen.filter((row) => exporter.stixSupports(row.type, row.value));
         const unsupported = chosen.length - supported.length;
         if (!supported.length) { exportMessage('Các IOC đã chọn không có loại nào STIX hỗ trợ (hash cần là MD5, SHA-1, SHA-256 hoặc SHA-512).', 'error'); return; }
