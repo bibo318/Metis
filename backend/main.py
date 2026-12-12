@@ -6,7 +6,7 @@ import binary_lab as binary_lab_mod
 from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 import requests
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from misp_updater import download_misp_clusters
@@ -5427,21 +5427,45 @@ def ai_case_export_stix(case_id: str, _user: dict = Depends(require_role("viewer
         raise HTTPException(status_code=500, detail="STIX export failed.")
 
 
+class StixIndicatorItem(BaseModel):
+    value: str
+    verdict: str = "unknown"  # malicious | suspicious | benign | unknown
+    confidence: Optional[int] = Field(default=None, ge=0, le=100)
+    description: str = ""
+
+
 class StixExportRequest(BaseModel):
-    indicators: List[str] = Field(default_factory=list)
+    # A bare string is exported as type "unknown"; send {value, verdict, confidence} to say more.
+    indicators: List[Union[StixIndicatorItem, str]] = Field(default_factory=list)
     source_name: str = "Metis TI Platform"
+    tlp: str = ""  # "", white, green, amber or red
 
 
 @app.post("/api/export/stix")
 def export_stix(req: StixExportRequest, _user: dict = Depends(require_role("viewer"))):
     """Export danh sách IOC thành STIX 2.1 Bundle."""
     from fastapi.responses import Response
-    indicators = [str(i).strip() for i in (req.indicators or []) if str(i).strip()][:500]
-    if not indicators:
+    items: list = []
+    for item in (req.indicators or [])[:500]:
+        if isinstance(item, StixIndicatorItem):
+            if item.value.strip():
+                items.append({"value": item.value, "verdict": item.verdict,
+                              "confidence": item.confidence, "description": item.description})
+        elif str(item).strip():
+            items.append(str(item).strip())
+    if not items:
         raise HTTPException(status_code=400, detail="Không có indicator nào để export.")
-    bundle = _stix_mod.iocs_to_stix_bundle(indicators, source_name=req.source_name)
+    try:
+        bundle = _stix_mod.iocs_to_stix_bundle(items, source_name=req.source_name, tlp=req.tlp or None)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     if "error" in bundle:
         raise HTTPException(status_code=503, detail=bundle["error"])
+    if not any(o.get("type") == "indicator" for o in bundle.get("objects", [])):
+        raise HTTPException(
+            status_code=400,
+            detail="Không có IOC hợp lệ để export (hỗ trợ IPv4/IPv6, domain, URL, MD5/SHA-1/SHA-256/SHA-512).",
+        )
     import json as _json
     return Response(
         content=_json.dumps(bundle, indent=2).encode("utf-8"),
