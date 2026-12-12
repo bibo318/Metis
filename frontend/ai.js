@@ -3739,12 +3739,13 @@
 
     async function runAeadWorkflow(explicitTarget = null, explicitType = null) {
         let val = (typeof explicitTarget === 'string' ? explicitTarget : '').trim();
+        // Khai báo ô nhập một lần ở phạm vi hàm: nhánh "ô trống" phía dưới còn gọi input?.focus(), trước đây
+        // biến này chỉ tồn tại trong khối if/else nên bấm tìm AI khi ô trống ném ReferenceError.
+        const input = document.getElementById('ioc-input');
         if (!val) {
-            const input = document.getElementById('ioc-input');
             val = (input?.value || '').trim();
-        } else {
-            const input = document.getElementById('ioc-input');
-            if (input) input.value = val;
+        } else if (input) {
+            input.value = val;
         }
         if (!val) {
 

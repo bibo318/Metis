@@ -83564,6 +83564,9 @@ ${errs.length ? '<ul style="margin:6px 0 0 14px;padding:0;">' + errs.map(e => `<
 
     // Expose globally
     window.swWatchOpen = swWatchOpen;
+    // Trình xử lý tab ở closure đầu của tệp này gọi vtLivehuntOpen() theo tên toàn cục; thiếu dòng này thì bấm tab VT LiveHunt
+    // nổ ReferenceError và khung hiện ra trống.
+    window.vtLivehuntOpen = vtLivehuntOpen;
 
     // Poll badge mỗi 5 phút khi trang đang mở (không gọi khi tab ẩn)
     setInterval(() => { if (document.visibilityState !== 'hidden') swFetchSummary(); }, 5 * 60 * 1000);
