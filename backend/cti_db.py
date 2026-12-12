@@ -103,6 +103,14 @@ CREATE TABLE IF NOT EXISTS cti_categories (
 
 
 def connect(path: str = "") -> sqlite3.Connection:
+    """Mở kết nối SQLite. Không truyền đường dẫn nghĩa là DB mặc định, và khi đó bảo đảm schema đã có.
+
+    Cài đặt mới chưa có tệp DB cho tới khi init_db() chạy. cti_query và cti_collect gọi init_db() ở đầu mỗi hàm công khai, nhưng các route
+    quản lý nguồn/danh mục và các hàm tra Malpedia của AI case mở kết nối trực tiếp, nên khi là lệnh đầu tiên chúng nổ "no such table".
+    init_db() gọi lại connect() với đường dẫn tường minh nên không đệ quy; từ lần thứ hai chỉ tốn một tra cứu set và một lệnh stat.
+    """
+    if not path:
+        init_db()
     db_path = path or cfg.CTI_DB_PATH
     os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
     conn = sqlite3.connect(db_path, timeout=30)
@@ -1043,6 +1051,7 @@ def upsert_malpedia_family(family: dict, conn: sqlite3.Connection = None):
     finally:
         if own:
             conn.close()
+        _invalidate_malpedia_cache()
 
 def upsert_malpedia_actor(actor: dict, conn: sqlite3.Connection = None):
     own = conn is None
@@ -1062,6 +1071,7 @@ def upsert_malpedia_actor(actor: dict, conn: sqlite3.Connection = None):
     finally:
         if own:
             conn.close()
+        _invalidate_malpedia_cache()
 
 def find_malpedia_family(name_or_alias: str, conn: sqlite3.Connection = None):
     if not name_or_alias:
@@ -1108,6 +1118,13 @@ def find_malpedia_actor(name: str, conn: sqlite3.Connection = None):
 
 
 _MALPEDIA_CACHE = None
+
+
+def _invalidate_malpedia_cache():
+    """Dữ liệu Malpedia vừa đổi: lần quét sau phải nạp lại. Nếu không, lần quét đầu tiên khi bảng còn trống (đồng bộ chưa xong) sẽ ghim danh sách rỗng tới khi khởi động lại."""
+    global _MALPEDIA_CACHE
+    _MALPEDIA_CACHE = None
+
 
 def _load_malpedia_cache(conn: sqlite3.Connection):
     global _MALPEDIA_CACHE

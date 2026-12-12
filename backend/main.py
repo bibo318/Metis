@@ -587,7 +587,9 @@ def feeds_catalog_sync(_user: dict = Depends(require_role("analyst"))):
     try:
         res = feed_manager.sync_catalog()
         if not res.get("ok"):
-            raise HTTPException(status_code=500, detail=res.get("reason", "lỗi không xác định"))
+            if res.get("upstream"):  # nguồn danh mục (GitHub) không tải được: lỗi phía bên ngoài, không phải lỗi của Metis
+                raise HTTPException(status_code=502, detail=res.get("reason", "Không tải được danh mục feed từ Internet."))
+            raise HTTPException(status_code=500, detail="Thao tác thất bại, vui lòng thử lại.")  # lỗi cục bộ đã được ghi log, không gửi nguyên văn
         return {"sources": feed_manager.get_feed_list(), "added": res.get("added", 0)}
     except HTTPException:
         raise
@@ -5515,6 +5517,8 @@ def api_osv_query(req: OSVQueryRequest, _u: dict = Depends(require_role("viewer"
 def ai_case_assess_post(case_id: str, _user: dict = Depends(require_role("analyst"))):
     try:
         return ai_case_mod.generate_case_assessment_db(case_id)
+    except ValueError as e:  # "Unknown Metis AI case.": giống các route export cùng nhóm
+        raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
         logger.exception("MANTIS AI case assess failed")
         raise HTTPException(status_code=500, detail="Thao tác thất bại, vui lòng thử lại.")
@@ -6234,7 +6238,11 @@ def binary_lab_start_upload(files: List[UploadFile] = File(...), config: str = F
 
 @app.post("/api/binary-lab/jobs/{job_id}/cancel")
 def binary_lab_cancel_job(job_id: str, _user: dict = Depends(require_role("admin"))):
-    if not binary_lab_mod.cancel_job(job_id):
+    try:
+        cancelled = binary_lab_mod.cancel_job(job_id)
+    except ValueError as exc:  # mã sai dạng hoặc job không tồn tại (đã bị xóa): giống route delete
+        raise HTTPException(status_code=404, detail=str(exc))
+    if not cancelled:
         raise HTTPException(status_code=404, detail="Job not running or already stopped.")
     return {"cancelled": True}
 

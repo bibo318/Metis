@@ -114,7 +114,30 @@ def now_iso() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())
 
 
+_SCHEMA_READY: set = set()      # đường dẫn tuyệt đối của các tệp DB đã khởi tạo trong tiến trình này
+_SCHEMA_LOCK = threading.RLock()
+
+
+def _ensure_schema() -> None:
+    """Bảo đảm DB mặc định đã có bảng. Chỉ chạy init_db() một lần cho mỗi tệp (và chạy lại nếu tệp bị xóa khi ứng dụng đang chạy)."""
+    db_path = os.path.abspath(TG_DB_PATH)
+    if db_path in _SCHEMA_READY and os.path.exists(db_path):
+        return
+    with _SCHEMA_LOCK:
+        if db_path in _SCHEMA_READY and os.path.exists(db_path):
+            return
+        init_db(db_path)
+
+
 def connect(path: str = "") -> sqlite3.Connection:
+    """Mở kết nối SQLite. Không truyền đường dẫn nghĩa là DB mặc định, và khi đó bảo đảm schema đã có.
+
+    Cài đặt mới chưa có tệp DB cho tới khi init_db() chạy, nhưng các hàm tra cứu và điều khiển bot theo mã (_get_bot, _job_token, start_bot,
+    stop_bot...) mở kết nối thẳng nên khi là lệnh đầu tiên chúng nổ "no such table: tg_bots". init_db() gọi lại connect() với đường dẫn
+    tường minh nên không đệ quy.
+    """
+    if not path:
+        _ensure_schema()
     db_path = path or TG_DB_PATH
     os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
     conn = sqlite3.connect(db_path, timeout=30)
@@ -138,6 +161,7 @@ def init_db(path: str = "") -> str:
         conn.commit()
     finally:
         conn.close()
+    _SCHEMA_READY.add(os.path.abspath(db_path))
     return db_path
 
 

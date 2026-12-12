@@ -4,23 +4,34 @@ import json
 import logging
 import sqlite3
 import requests
-from feed_intel import connect
+from feed_intel import connect, init_db
 
 logger = logging.getLogger("mantis.feed_manager")
 
 CATALOG_URL = "https://raw.githubusercontent.com/Bert-JanP/Open-Source-Threat-Intel-Feeds/refs/heads/main/ThreatIntelFeeds.csv"
+UPSTREAM_UNREACHABLE = "Không tải được danh mục feed từ Internet."
 
 def sync_catalog():
+    """Tải danh mục feed công khai và thêm các feed IP/domain/URL/hash đang hoạt động (luôn ở trạng thái tắt).
+
+    Lỗi phía nguồn (không với tới được, HTTP khác 200) trả "upstream": True để route đổi thành 502; ngoại lệ của thư viện HTTP chỉ được ghi log vì nó
+    chứa tên máy chủ và cấu hình proxy.
+    """
     conn = None
     try:
-        resp = requests.get(CATALOG_URL, timeout=15)
+        try:
+            resp = requests.get(CATALOG_URL, timeout=15)
+        except requests.RequestException as e:
+            logger.error(f"Failed to reach the feed catalog: {e}")
+            return {"ok": False, "upstream": True, "reason": UPSTREAM_UNREACHABLE}
         if resp.status_code != 200:
             logger.error(f"Failed to fetch feed catalog: {resp.status_code}")
-            return {"ok": False, "reason": f"HTTP {resp.status_code}"}
+            return {"ok": False, "upstream": True, "reason": f"HTTP {resp.status_code}"}
         
         # Parse CSV
         reader = csv.DictReader(io.StringIO(resp.text), delimiter=';')
         
+        init_db()  # cài đặt mới: bảng feed_sources chỉ có sau khi feed_intel khởi tạo DB
         conn = connect()
         added = 0
         for row in reader:
@@ -70,12 +81,17 @@ def sync_catalog():
             conn.close()
 
 def get_feed_list():
+    # Mở Cài đặt -> Feeds ngay sau khi cài xong (DB chưa có bảng nào) không được trả 500 "no such table: feed_sources".
+    init_db()
     conn = connect()
-    rows = conn.execute("SELECT id, name, source_url, enabled, status, record_count, is_dynamic, description FROM feed_sources ORDER BY name").fetchall()
-    conn.close()
+    try:
+        rows = conn.execute("SELECT id, name, source_url, enabled, status, record_count, is_dynamic, description FROM feed_sources ORDER BY name").fetchall()
+    finally:
+        conn.close()
     return [dict(r) for r in rows]
 
 def toggle_feed(fid: str, enabled: bool):
+    init_db()
     conn = connect()
     try:
         cursor = conn.execute("UPDATE feed_sources SET enabled = ? WHERE id = ?", (1 if enabled else 0, fid))

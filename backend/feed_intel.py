@@ -1369,6 +1369,9 @@ def refresh_generic_feed(source_id: str, name: str, url: str, itype: str, catego
 
 def refresh_due(force: bool = False) -> dict:
     """Refresh every stale feed (background scheduler entry point)."""
+    # Cài đặt mới: vòng làm mới chạy ~120 giây sau khi khởi động, có thể trước khi ai mở giao diện, nên bảng feed_sources chưa tồn tại. Thiếu
+    # dòng này, lần chạy đầu nổ "no such table", vòng lặp chỉ ghi log rồi ngủ 1 giờ và lần sau nổ y như cũ: feed không bao giờ được tải.
+    init_db()
     results = {}
     cins_url, cins_token = _cins_env()
     
