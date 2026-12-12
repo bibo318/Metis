@@ -29,7 +29,7 @@ import hashlib
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from collections import Counter
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional, Tuple
 from concurrent.futures import ThreadPoolExecutor
 from misp_query import query_misp_galaxy, query_misp_ioc
 import tweetfeed_service
@@ -14632,10 +14632,28 @@ def query_sans_cloudips() -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Criminal IP — IP/domain risk intelligence (criminalip.io)
 # Passive read-only. No scans, no active probing.
+#
+# Endpoints (GET, header `x-api-key`) as used by Criminal IP's own integrations
+# (CIP-NSE-Script, CIP-FDS, CriminalIP-Tenable-Import-Asset) and by ThreatQ:
+#   /v1/ip/data?ip=&full=true          score{inbound,outbound}, tags{is_*}, whois, port, vulnerability, ids, ip_category
+#   /v1/asset/ip/report?ip=&full=true  same data, flags under `issues` instead of `tags`
+#   /v1/domain/reports?query=&offset=  data.reports[]: score label, issue[], country_code[], ...
+# Replies carry a JSON `status` (200 = ok) and a `message` even when HTTP says 200.
 # ---------------------------------------------------------------------------
 _CIP_BASE = "https://api.criminalip.io/v1"
+_CIP_IP_PATHS = ("/ip/data", "/asset/ip/report")
+_CIP_DOMAIN_PATHS = ("/domain/reports",)
 _CIP_CACHE: Dict[str, Any] = {}
-_CIP_TTL = {"hit": 21600, "miss": 1800, "error": 300}
+_CIP_CACHE_MAX = 2000
+_CIP_TTL = {"hit": 21600, "miss": 1800}
+# Criminal IP scores inbound/outbound risk on a 1-5 scale; CIP-FDS maps the integer
+# to these labels. Label strings from the API are accepted as they are.
+_CIP_LEVELS = ("Safe", "Low", "Moderate", "Dangerous", "Critical")
+_CIP_FLAGS = (
+    ("is_vpn", "VPN"), ("is_proxy", "Proxy"), ("is_tor", "Tor"),
+    ("is_darkweb", "Darkweb"), ("is_scanner", "Scanner"), ("is_snort", "Snort"),
+    ("is_hosting", "Hosting"), ("is_cloud", "Cloud"), ("is_mobile", "Mobile"),
+)
 
 
 def _cip_cache_get(key: str) -> Any:
@@ -14650,7 +14668,16 @@ def _cip_cache_get(key: str) -> Any:
 
 
 def _cip_cache_set(key: str, value: Any, ttl: int) -> None:
+    """Cache a result for `ttl` seconds; a ttl of 0 means "do not cache"."""
+    if ttl <= 0:
+        return
     try:
+        if len(_CIP_CACHE) >= _CIP_CACHE_MAX:
+            now = time.time()
+            for stale in [k for k, (_, at, t) in _CIP_CACHE.items() if now - at > t]:
+                _CIP_CACHE.pop(stale, None)
+            if len(_CIP_CACHE) >= _CIP_CACHE_MAX:
+                _CIP_CACHE.clear()
         _CIP_CACHE[key] = (value, time.time(), ttl)
     except Exception:
         pass
@@ -14664,8 +14691,228 @@ def _cip_key(api_key: str = "") -> str:
     return (api_key or "").strip()
 
 
+def _cip_level(value: Any) -> str:
+    """Canonical risk label for an int 1-5 or a label string; "" when unknown."""
+    if isinstance(value, bool):
+        return ""
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if isinstance(value, int):
+        return _CIP_LEVELS[value - 1] if 1 <= value <= len(_CIP_LEVELS) else ""
+    text = str(value or "").strip().lower()
+    if text.isdecimal():
+        return _cip_level(int(text))
+    for name in _CIP_LEVELS:
+        if text == name.lower():
+            return name
+    return ""
+
+
+def _cip_rank(level: str) -> int:
+    """0 (Safe) .. 4 (Critical); -1 for an unknown or empty level."""
+    return _CIP_LEVELS.index(level) if level in _CIP_LEVELS else -1
+
+
+def _cip_scale(level: str) -> Optional[int]:
+    rank = _cip_rank(level)
+    return rank + 1 if rank >= 0 else None
+
+
+def _cip_text(value: Any) -> str:
+    """Scalar text from a Criminal IP field (the API sends [] or {} for "empty")."""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return str(value)
+    return ""
+
+
+def _cip_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _cip_unique(values: Any, limit: int = 20) -> List[str]:
+    """Order-preserving, case-insensitive de-duplication that drops blanks."""
+    seen: set = set()
+    out: List[str] = []
+    for value in values:
+        text = _cip_text(value)
+        if not text or text.lower() in seen:
+            continue
+        seen.add(text.lower())
+        out.append(text)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _cip_items(node: Any) -> Tuple[int, List[Dict[str, Any]]]:
+    """(count, rows) from Criminal IP's {"count": n, "data": [...]} envelope."""
+    if not isinstance(node, dict):
+        return 0, []
+    raw = node.get("data")
+    rows = [r for r in raw if isinstance(r, dict)] if isinstance(raw, list) else []
+    return max(_cip_int(node.get("count"), len(rows)), len(rows)), rows
+
+
+def _cip_api_error(payload: Dict[str, Any]) -> Tuple[str, int]:
+    """(message, cache ttl) for a reply whose JSON `status` is not 200."""
+    message = _cip_text(payload.get("message"))[:120]
+    low = message.lower()
+    if "invalid api key" in low:
+        return "Criminal IP: Invalid API key.", 0
+    if "limit exceeded" in low:
+        return "Criminal IP: API quota exceeded.", 0
+    if "same time" in low:
+        return "Criminal IP: too many simultaneous requests, try again shortly.", 0
+    if "invalid ip" in low:
+        return "Criminal IP: invalid IP address.", 300
+    status = _cip_int(payload.get("status"), 0)
+    return f"Criminal IP: {message or 'API status ' + str(status)}", 60
+
+
+def _cip_call(paths: Tuple[str, ...], params: Dict[str, Any], key: str) -> Tuple[Optional[Dict[str, Any]], str, int]:
+    """GET the first of `paths` the API knows. Returns (payload, error, error cache ttl)."""
+    for path in paths:
+        try:
+            resp = requests.get(f"{_CIP_BASE}{path}", params=params, headers={"x-api-key": key}, timeout=15)
+        except Exception as exc:
+            return None, f"Criminal IP: request failed ({type(exc).__name__}).", 60
+        code = resp.status_code
+        if code == 404:
+            continue
+        if code == 401:
+            return None, "Criminal IP: Invalid API key.", 0
+        if code == 403:
+            return None, "Criminal IP: API key quota exceeded or access denied.", 0
+        if code == 429:
+            return None, "Criminal IP: rate limit reached, try again later.", 60
+        if code != 200:
+            return None, f"Criminal IP: HTTP {code}", 60
+        try:
+            payload = resp.json()
+        except ValueError:
+            return None, "Criminal IP: response was not valid JSON.", 60
+        if not isinstance(payload, dict):
+            return None, "Criminal IP: unexpected response format.", 60
+        if payload.get("status") is not None and _cip_int(payload.get("status"), -1) != 200:
+            message, ttl = _cip_api_error(payload)
+            return None, message, ttl
+        return payload, "", 0
+    return None, "Criminal IP: endpoint not found (HTTP 404).", 300
+
+
+def _cip_normalize_ip(ip: str, data: Dict[str, Any]) -> Dict[str, Any]:
+    """Stable shape for an IP report, whichever of the two IP endpoints produced it."""
+    score = data.get("score") if isinstance(data.get("score"), dict) else {}
+    inbound = _cip_level(score.get("inbound"))
+    outbound = _cip_level(score.get("outbound"))
+    flag_src = next((data[k] for k in ("issues", "tags") if isinstance(data.get(k), dict)), {})
+    flags = {name: bool(flag_src[name]) for name, _ in _CIP_FLAGS if name in flag_src}
+
+    _, whois = _cip_items(data.get("whois"))
+    owner = whois[0] if whois else {}
+
+    port_count, port_rows = _cip_items(data.get("port") or data.get("current_opened_port"))
+    ports: List[Dict[str, Any]] = []
+    for row in port_rows:
+        number = _cip_int(row.get("open_port_no", row.get("port")), -1)
+        if number < 0:
+            continue
+        ports.append({
+            "port": number,
+            "transport": (_cip_text(row.get("socket") or row.get("socket_type"))).lower(),
+            "service": _cip_text(row.get("app_name") or row.get("product_name")),
+            "version": _cip_text(row.get("app_version") or row.get("product_version")),
+            "vulnerable": bool(row.get("is_vulnerability") or row.get("has_vulnerability")),
+            "confirmed_time": _cip_text(row.get("confirmed_time")),
+        })
+    ports.sort(key=lambda p: p["port"])
+
+    vuln_count, vuln_rows = _cip_items(data.get("vulnerability"))
+    vulns: List[Dict[str, Any]] = []
+    seen_cves: set = set()
+    for row in vuln_rows:
+        cve = _cip_text(row.get("cve_id")).upper()
+        if not cve or cve in seen_cves:
+            continue
+        seen_cves.add(cve)
+        cvss = row.get("cvssv3_score", row.get("cvssv2_score"))
+        vulns.append({
+            "cve_id": cve,
+            "cvss": cvss if isinstance(cvss, (int, float)) and not isinstance(cvss, bool) else None,
+            "service": _cip_text(row.get("app_name") or row.get("product_name")),
+        })
+
+    _, category_rows = _cip_items(data.get("ip_category"))
+    ids_count, ids_rows = _cip_items(data.get("ids"))
+    return {
+        "source": "Criminal IP",
+        "ip": _cip_text(data.get("ip")) or ip,
+        # Headline = the higher of the two directions: a C2 server can rate low inbound
+        # and high outbound. Both stay visible below.
+        "risk_level": max((inbound, outbound), key=_cip_rank),
+        "risk_level_inbound": inbound,
+        "risk_level_outbound": outbound,
+        "inbound_score": _cip_scale(inbound),
+        "outbound_score": _cip_scale(outbound),
+        "issues": [label for name, label in _CIP_FLAGS if flags.get(name)],
+        "flags": flags,
+        "categories": _cip_unique(r.get("type") for r in category_rows),
+        "ids_count": ids_count,
+        "ids_alerts": _cip_unique((r.get("classification") for r in ids_rows), 10),
+        "country": _cip_text(owner.get("org_country_code")).upper(),
+        "city": _cip_text(owner.get("city")),
+        "organization": _cip_text(owner.get("org_name")),
+        "as_name": _cip_text(owner.get("as_name")),
+        "as_number": _cip_int(owner.get("as_no")) or None,
+        "open_ports": {"count": port_count, "items": ports[:50]},
+        "vulnerability": {"count": vuln_count if vuln_count > len(vuln_rows) else len(vulns), "items": vulns[:50]},
+    }
+
+
+def _cip_normalize_domain(domain: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Stable shape for /domain/reports: the scans Criminal IP already holds for a domain."""
+    body = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+    raw = body.get("reports") if isinstance(body.get("reports"), list) else []
+    reports: List[Dict[str, Any]] = []
+    for row in raw:
+        if not isinstance(row, dict):
+            continue
+        issue = row.get("issue")
+        countries = row.get("country_code")
+        techs = row.get("technologies")
+        reports.append({
+            "scan_id": _cip_text(row.get("scan_id")),
+            "url": _cip_text(row.get("url"))[:300],
+            "title": _cip_text(row.get("title"))[:200],
+            "risk_level": _cip_level(row.get("score")),
+            "issues": _cip_unique(issue) if isinstance(issue, list) else [],
+            "countries": _cip_unique((_cip_text(c).upper() for c in countries), 10) if isinstance(countries, list) else [],
+            "connected_ip_count": _cip_int(row.get("connected_ip_cnt")),
+            "technologies": _cip_unique((t.get("tech_name") for t in techs if isinstance(t, dict)), 10) if isinstance(techs, list) else [],
+            "scanned_at": _cip_text(row.get("reg_dtime")),
+        })
+    reports.sort(key=lambda r: r["scanned_at"], reverse=True)  # "YYYY-MM-DD HH:MM:SS" sorts as text
+    return {
+        "source": "Criminal IP",
+        "domain": domain,
+        "report_count": max(_cip_int(body.get("count"), len(reports)), len(reports)),
+        # Worst level over the returned reports: one clean scan must not hide an earlier bad one.
+        "risk_level": max((r["risk_level"] for r in reports), key=_cip_rank, default=""),
+        "issues": _cip_unique(i for r in reports for i in r["issues"]),
+        "countries": _cip_unique((c for r in reports for c in r["countries"]), 10),
+        "technologies": _cip_unique((t for r in reports for t in r["technologies"]), 12),
+        "connected_ip_count": max((r["connected_ip_count"] for r in reports), default=0),
+        "reports": reports[:10],
+    }
+
+
 def query_criminalip_ip(ip: str, api_key: str = "") -> Dict[str, Any]:
-    """IP risk summary from Criminal IP — passive read-only."""
+    """IP risk report from Criminal IP (inbound/outbound score, flags, ports, CVEs) — passive read-only."""
     key = _cip_key(api_key)
     if not key:
         return {"error": "Criminal IP: API key required. Get a free key at criminalip.io."}
@@ -14676,51 +14923,20 @@ def query_criminalip_ip(ip: str, api_key: str = "") -> Dict[str, Any]:
     cached = _cip_cache_get(cache_key)
     if cached is not None:
         return cached
-    headers = {"x-api-key": key}
-    try:
-        url = f"{_CIP_BASE}/asset/ip/report/summary"
-        resp = requests.get(url, params={"ip": ip}, headers=headers, timeout=15)
-        if resp.status_code == 401:
-            result = {"error": "Criminal IP: Invalid API key."}
-            _cip_cache_set(cache_key, result, _CIP_TTL["error"])
-            return result
-        if resp.status_code == 403:
-            result = {"error": "Criminal IP: API key quota exceeded."}
-            _cip_cache_set(cache_key, result, _CIP_TTL["error"])
-            return result
-        if resp.status_code != 200:
-            result = {"error": f"Criminal IP: HTTP {resp.status_code}"}
-            _cip_cache_set(cache_key, result, _CIP_TTL["error"])
-            return result
-        data = resp.json()
-        result = {
-            "source": "Criminal IP",
-            "ip": ip,
-            "score": data.get("ip_scoring", {}).get("score", ""),
-            "risk_score": data.get("ip_scoring", {}).get("inbound_score", 0),
-            "country": data.get("ip_scoring", {}).get("country", ""),
-            "is_vpn": data.get("is_vpn", False),
-            "is_proxy": data.get("is_proxy", False),
-            "is_tor": data.get("is_tor", False),
-            "is_hosting": data.get("is_hosting", False),
-            "is_scanner": data.get("is_scanner", False),
-            "is_cloud": data.get("is_cloud", False),
-            "open_ports_count": data.get("current_open_ports", {}).get("count", 0),
-            "vulnerabilities_count": data.get("vulnerability_count", 0),
-            "domain_count": data.get("domain", {}).get("count", 0),
-            "summary": data,
-        }
-        ttl = _CIP_TTL["miss"] if data.get("status") == 0 else _CIP_TTL["hit"]
-        _cip_cache_set(cache_key, result, ttl)
+    payload, error, error_ttl = _cip_call(_CIP_IP_PATHS, {"ip": ip, "full": "true"}, key)
+    if payload is None:
+        result: Dict[str, Any] = {"error": error}
+        _cip_cache_set(cache_key, result, error_ttl)
         return result
-    except Exception as exc:
-        result = {"error": f"Criminal IP: {exc}"}
-        _cip_cache_set(cache_key, result, _CIP_TTL["error"])
-        return result
+    result = _cip_normalize_ip(ip, payload)
+    has_data = bool(result["risk_level"] or result["issues"] or result["categories"] or result["ids_count"]
+                    or result["open_ports"]["count"] or result["vulnerability"]["count"] or result["country"])
+    _cip_cache_set(cache_key, result, _CIP_TTL["hit"] if has_data else _CIP_TTL["miss"])
+    return result
 
 
 def query_criminalip_domain(domain: str, api_key: str = "") -> Dict[str, Any]:
-    """Domain scan report from Criminal IP — passive read-only."""
+    """Existing Criminal IP scan reports for a domain — passive read-only (starts no new scan)."""
     key = _cip_key(api_key)
     if not key:
         return {"error": "Criminal IP: API key required. Get a free key at criminalip.io."}
@@ -14731,37 +14947,11 @@ def query_criminalip_domain(domain: str, api_key: str = "") -> Dict[str, Any]:
     cached = _cip_cache_get(cache_key)
     if cached is not None:
         return cached
-    headers = {"x-api-key": key}
-    try:
-        url = f"{_CIP_BASE}/domain/report/summary"
-        resp = requests.get(url, params={"query": domain}, headers=headers, timeout=15)
-        if resp.status_code == 401:
-            result = {"error": "Criminal IP: Invalid API key."}
-            _cip_cache_set(cache_key, result, _CIP_TTL["error"])
-            return result
-        if resp.status_code == 403:
-            result = {"error": "Criminal IP: API key quota exceeded."}
-            _cip_cache_set(cache_key, result, _CIP_TTL["error"])
-            return result
-        if resp.status_code != 200:
-            result = {"error": f"Criminal IP: HTTP {resp.status_code}"}
-            _cip_cache_set(cache_key, result, _CIP_TTL["error"])
-            return result
-        data = resp.json()
-        result = {
-            "source": "Criminal IP",
-            "domain": domain,
-            "score": data.get("domain_score", {}).get("score", ""),
-            "real_ip_count": data.get("real_ip_count", 0),
-            "ssl_valid": data.get("ssl_detail", {}).get("is_valid", None),
-            "phishing": data.get("is_phishing", False),
-            "malicious": data.get("is_malicious_domain", False),
-            "summary": data,
-        }
-        _cip_cache_set(cache_key, result, _CIP_TTL["hit"])
+    payload, error, error_ttl = _cip_call(_CIP_DOMAIN_PATHS, {"query": domain, "offset": 0}, key)
+    if payload is None:
+        result: Dict[str, Any] = {"error": error}
+        _cip_cache_set(cache_key, result, error_ttl)
         return result
-    except Exception as exc:
-        result = {"error": f"Criminal IP: {exc}"}
-        _cip_cache_set(cache_key, result, _CIP_TTL["error"])
-        return result
-
+    result = _cip_normalize_domain(domain, payload)
+    _cip_cache_set(cache_key, result, _CIP_TTL["hit"] if result["report_count"] else _CIP_TTL["miss"])
+    return result

@@ -45196,54 +45196,133 @@ const renderVtExtendedInfo = (data) => {
     };
 
     const renderCriminalIP = (data) => {
+        if (!data) return renderNoData('Không có dữ liệu Criminal IP');
         if (data.error) return renderError(data.error);
-        if (!data || (!data.ip && !data.domain && !data.query)) return renderNoData('Không có dữ liệu Criminal IP');
+        const indicator = data.ip || data.domain || '';
+        if (!indicator) return renderNoData('Không có dữ liệu Criminal IP');
+        const isIp = !!data.ip;
 
-        const riskLevel = (data.score?.inbound?.label || data.risk_level || data.score?.label || '').toLowerCase();
-        const riskColors = { critical:'#ef4444', high:'#f97316', medium:'#eab308', low:'#34d399', safe:'#34d399', unknown:'#94a3b8' };
-        const riskColor = riskColors[riskLevel] || '#94a3b8';
-        const riskScore = data.score?.inbound?.score ?? data.risk_score ?? data.score?.score ?? null;
-        const indicator = data.ip || data.domain || data.query || '';
+        // Criminal IP rates risk Safe < Low < Moderate < Dangerous < Critical (see backend _cip_normalize_*).
+        const levelColors = { critical: '#ef4444', dangerous: '#f97316', moderate: '#eab308', low: '#84cc16', safe: '#34d399' };
+        const colorOf = (level) => levelColors[String(level || '').toLowerCase()] || '#94a3b8';
+        // esc() leaves quotes alone, so anything placed inside an attribute needs this stricter form.
+        const attr = (v) => esc(v).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        const mono = 'font-family:var(--font-mono);';
+        const levelBadge = (level, prefix, big, scale) => {
+            if (!level) return '';
+            const c = colorOf(level);
+            const size = big ? 'padding:3px 12px;font-size:0.78rem;' : 'padding:2px 9px;font-size:0.7rem;';
+            const tip = scale ? ` title="${attr(`${scale}/5`)}"` : '';
+            return `<span${tip} style="background:${c}22;border:1px solid ${c}66;color:${c};${size}border-radius:20px;font-weight:700;text-transform:uppercase;">${prefix ? esc(prefix) + ' ' : ''}${esc(level)}</span>`;
+        };
+        const chip = (text, tone) => {
+            const palette = tone === 'info'
+                ? 'background:rgba(148,163,184,0.12);border:1px solid rgba(148,163,184,0.3);color:#cbd5e1;'
+                : 'background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.3);color:#f87171;';
+            return `<span style="${palette}padding:2px 8px;border-radius:12px;font-size:0.72rem;">${esc(String(text))}</span>`;
+        };
+        const chipRow = (items) => `<div style="display:flex;flex-wrap:wrap;gap:6px;">${items.join('')}</div>`;
+        const heading = (text) => `<div style="font-size:0.75rem;color:var(--text-muted);margin-bottom:5px;font-weight:600;text-transform:uppercase;">${text}</div>`;
+        const toNum = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+        const list = (v) => (Array.isArray(v) ? v : []);
+        const rows = (v) => list(v).filter(x => x && typeof x === 'object');
+        const NEUTRAL_FLAGS = new Set(['cloud', 'hosting', 'mobile']);
 
         let html = `<div style="display:flex;flex-direction:column;gap:10px;">
-            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-                <span style="font-family:var(--font-mono);font-size:1rem;font-weight:700;color:var(--text-main);">${esc(indicator)}</span>
-                ${riskLevel ? `<span style="background:${riskColor}22;border:1px solid ${riskColor}66;color:${riskColor};padding:3px 12px;border-radius:20px;font-size:0.78rem;font-weight:700;text-transform:uppercase;">${esc(riskLevel)}</span>` : ''}
-                ${riskScore !== null ? `<span style="font-size:0.82rem;color:var(--text-muted);">Score: <strong style="color:${riskColor};">${riskScore}</strong>/100</span>` : ''}
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span style="${mono}font-size:1rem;font-weight:700;color:var(--text-main);">${esc(indicator)}</span>
+                ${levelBadge(data.risk_level, '', true)}
+                ${isIp ? levelBadge(data.risk_level_inbound, 'Inbound', false, data.inbound_score) + levelBadge(data.risk_level_outbound, 'Outbound', false, data.outbound_score) : ''}
             </div>`;
 
-        const issues = data.issues || data.tags || data.type || [];
-        if (Array.isArray(issues) && issues.length) {
-            html += `<div style="display:flex;flex-wrap:wrap;gap:6px;">` +
-                issues.slice(0,12).map(t => `<span style="background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.3);color:#f87171;padding:2px 8px;border-radius:12px;font-size:0.72rem;">${esc(String(t))}</span>`).join('') +
-                `</div>`;
-        }
-
         const grid = [];
-        if (data.country) grid.push(['Country', esc(data.country)]);
-        if (data.organization || data.org) grid.push(['Org', esc(data.organization || data.org)]);
-        if (data.as_name || data.asn) grid.push(['ASN', esc((data.as_name||data.asn||'') + (data.as_number ? ` AS${data.as_number}` : ''))]);
-        if (data.open_ports?.count !== undefined) grid.push(['Ports', esc(String(data.open_ports.count))]);
-        if (data.abuse_record_count !== undefined) grid.push(['Abuse Records', esc(String(data.abuse_record_count))]);
+        let sections = 0;
+
+        if (isIp) {
+            const issues = list(data.issues);
+            if (issues.length) {
+                sections++;
+                html += chipRow(issues.slice(0, 12).map(t => chip(t, NEUTRAL_FLAGS.has(String(t).toLowerCase()) ? 'info' : 'risk')));
+            }
+            const categories = list(data.categories);
+            if (categories.length) {
+                sections++;
+                html += `<div>${heading('Phân loại IP')}${chipRow(categories.slice(0, 10).map(t => chip(t, 'risk')))}</div>`;
+            }
+            const alerts = list(data.ids_alerts);
+            if (alerts.length) {
+                sections++;
+                html += `<div>${heading(`Cảnh báo IDS (${toNum(data.ids_count) || alerts.length})`)}${chipRow(alerts.slice(0, 6).map(t => chip(t, 'risk')))}</div>`;
+            }
+            if (data.country) grid.push(['Country', esc(data.country) + (data.city ? ` · ${esc(data.city)}` : '')]);
+            if (data.organization) grid.push(['Org', esc(data.organization)]);
+            if (data.as_name || data.as_number) grid.push(['ASN', esc([data.as_number ? `AS${data.as_number}` : '', data.as_name || ''].filter(Boolean).join(' · '))]);
+            // A zero is only meaningful when Criminal IP actually knows the IP; otherwise it would read as "clean".
+            const known = !!data.risk_level;
+            if (data.open_ports && (known || toNum(data.open_ports.count))) grid.push(['Open ports', esc(String(toNum(data.open_ports.count)))]);
+            if (data.vulnerability && (known || toNum(data.vulnerability.count))) grid.push(['CVEs', esc(String(toNum(data.vulnerability.count)))]);
+        } else {
+            const total = toNum(data.report_count);
+            if (total) {
+                if (data.risk_level) html += `<div style="font-size:0.72rem;color:var(--text-muted);">Huy hiệu là mức cao nhất trong các báo cáo quét Criminal IP đã trả về.</div>`;
+                grid.push(['Báo cáo quét', esc(String(total))]);
+                grid.push(['IP liên kết', esc(String(toNum(data.connected_ip_count)))]);
+                if (list(data.countries).length) grid.push(['Quốc gia', esc(data.countries.join(', '))]);
+                if (list(data.technologies).length) grid.push(['Công nghệ', esc(data.technologies.slice(0, 6).join(', '))]);
+                const issues = list(data.issues);
+                if (issues.length) {
+                    sections++;
+                    html += chipRow(issues.slice(0, 12).map(t => chip(t, 'risk')));
+                }
+            } else {
+                sections++;
+                html += `<div style="font-size:0.82rem;color:var(--text-muted);">Criminal IP chưa có báo cáo quét nào cho tên miền này. Chưa có dữ liệu không có nghĩa là an toàn.</div>`;
+            }
+        }
 
         if (grid.length) {
+            sections++;
             html += `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;">` +
-                grid.map(([label, val]) => `<div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:6px;padding:10px;"><div style="font-size:0.68rem;color:var(--text-muted);text-transform:uppercase;margin-bottom:3px;">${label}</div><div style="font-size:0.85rem;font-weight:600;">${val}</div></div>`).join('') +
+                grid.map(([name, val]) => `<div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:6px;padding:10px;"><div style="font-size:0.68rem;color:var(--text-muted);text-transform:uppercase;margin-bottom:3px;">${name}</div><div style="font-size:0.85rem;font-weight:600;">${val}</div></div>`).join('') +
                 `</div>`;
         }
 
-        const cves = data.vulnerability?.items || data.cves || [];
-        if (Array.isArray(cves) && cves.length) {
-            html += `<div><div style="font-size:0.75rem;color:var(--text-muted);margin-bottom:5px;font-weight:600;text-transform:uppercase;">CVEs phát hiện (${cves.length})</div>` +
-                cves.slice(0,10).map(c => {
-                    const cid = c.cve_id || c.id || c;
-                    return `<span style="font-family:var(--font-mono);font-size:0.78rem;background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.25);color:#fca5a5;padding:2px 7px;border-radius:4px;margin:2px;display:inline-block;">${esc(String(cid))}</span>`;
-                }).join('') +
-                (cves.length > 10 ? `<span style="font-size:0.72rem;color:var(--text-muted);margin-left:4px;">+${cves.length - 10} more</span>` : '') +
+        const ports = rows(data.open_ports?.items);
+        if (ports.length) {
+            sections++;
+            const shown = ports.slice(0, 12);
+            const more = toNum(data.open_ports.count) - shown.length;
+            html += `<div>${heading('Cổng đang mở')}${chipRow(shown.map(p => chip(
+                `${p.port}/${p.transport || '?'}${p.service ? ' ' + p.service + (p.version ? ' ' + p.version : '') : ''}`,
+                p.vulnerable ? 'risk' : 'info')))}` +
+                (more > 0 ? `<span style="font-size:0.72rem;color:var(--text-muted);">+${more} cổng khác</span>` : '') + `</div>`;
+        }
+
+        const cves = rows(data.vulnerability?.items);
+        if (cves.length) {
+            sections++;
+            const shown = cves.slice(0, 10);
+            const more = toNum(data.vulnerability.count) - shown.length;
+            html += `<div>${heading(`CVEs phát hiện (${toNum(data.vulnerability.count) || cves.length})`)}` +
+                shown.map(c => `<span style="${mono}font-size:0.78rem;background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.25);color:#fca5a5;padding:2px 7px;border-radius:4px;margin:2px;display:inline-block;">${esc(String(c.cve_id))}${c.cvss !== null && c.cvss !== undefined ? ` · CVSS ${esc(String(c.cvss))}` : ''}</span>`).join('') +
+                (more > 0 ? `<span style="font-size:0.72rem;color:var(--text-muted);margin-left:4px;">+${more} khác</span>` : '') +
                 `</div>`;
         }
 
-        html += `<div style="font-size:0.72rem;color:var(--text-muted);margin-top:2px;">Nguồn: <a href="https://www.criminalip.io/" target="_blank" rel="noopener" style="color:var(--accent);">Criminal IP (AI SPERA)</a> — IP/domain risk intelligence.</div>
+        const reports = rows(data.reports);
+        if (!isIp && reports.length) {
+            sections++;
+            html += `<div>${heading('Báo cáo quét gần nhất')}` + reports.slice(0, 5).map(r => `<div class="vt-engine-row" style="gap:8px;align-items:center;">
+                <span style="display:flex;gap:8px;align-items:center;min-width:0;">${levelBadge(r.risk_level, '', false)}<span style="${mono}font-size:0.76rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${attr(r.url || '')}">${esc(r.title || r.url || r.scan_id || '')}</span></span>
+                <span style="font-size:0.72rem;color:var(--text-muted);white-space:nowrap;">${esc(r.scanned_at || '')}</span>
+            </div>`).join('') + `</div>`;
+        }
+
+        if (isIp && !data.risk_level && !sections) {
+            html += `<div style="font-size:0.82rem;color:var(--text-muted);">Criminal IP chưa có đánh giá rủi ro cho IP này. Chưa có dữ liệu không có nghĩa là an toàn.</div>`;
+        }
+
+        html += `<div style="font-size:0.72rem;color:var(--text-muted);margin-top:2px;">Nguồn: <a href="https://www.criminalip.io/" target="_blank" rel="noopener" style="color:var(--accent);">Criminal IP (AI SPERA)</a> — thang 5 mức: Safe, Low, Moderate, Dangerous, Critical.${isIp ? ' Huy hiệu lớn lấy mức cao hơn giữa Inbound và Outbound.' : ''}</div>
         </div>`;
         return html;
     };
