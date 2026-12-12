@@ -311,7 +311,7 @@
 
             <section class="bl-card bl-card-wide">
 
-                <div class="bl-card-head"><div class="bl-card-title"><span class="bl-step">01</span><div><h2>Choose input</h2><p>Upload samples or point MANTIS at a host-accessible path.</p></div></div><i class="fa-solid fa-file-shield"></i></div>
+                <div class="bl-card-head"><div class="bl-card-title"><span class="bl-step">01</span><div><h2>Choose input</h2><p>Upload samples or point Metis at a host-accessible path.</p></div></div><i class="fa-solid fa-file-shield"></i></div>
 
                 <div class="bl-source-grid">
 
@@ -327,7 +327,7 @@
 
                                 <strong>Analyze a local path</strong>
 
-                                <span>File or directory accessible from the MANTIS host</span>
+                                <span>File or directory accessible from the Metis host</span>
 
                             </div>
 
@@ -380,7 +380,7 @@
 
                 <div class="bl-card-head"><div class="bl-card-title"><span class="bl-step">04</span><div><h2>AI Provider & Intelligence</h2><p>Choose the AI model for function renaming, workspace analysis, and threat attribution.</p></div></div><i class="fa-solid fa-wand-magic-sparkles"></i></div>
 
-                <div class="bl-option-grid">${toggle('bl-run-use-mantis-ai', 'Use MANTIS AI settings', state.settings.use_mantis_ai, 'Inherit global MANTIS AI credentials and active provider')}</div>
+                <div class="bl-option-grid">${toggle('bl-run-use-mantis-ai', 'Use Metis AI settings', state.settings.use_mantis_ai, 'Inherit global Metis AI credentials and active provider')}</div>
 
                 <div class="bl-form-grid">
 
@@ -2615,9 +2615,9 @@
 
             </section>
 
-            <section class="bl-card bl-card-wide"><div class="bl-card-head"><div><h2>AI Provider</h2><p>Use MANTIS AI credentials or configure a dedicated provider profile.</p></div><i class="fa-solid fa-wand-magic-sparkles"></i></div>
+            <section class="bl-card bl-card-wide"><div class="bl-card-head"><div><h2>AI Provider</h2><p>Use Metis AI credentials or configure a dedicated provider profile.</p></div><i class="fa-solid fa-wand-magic-sparkles"></i></div>
 
-                <div class="bl-option-grid">${toggle('bl-set-use-mantis-ai', 'Use MANTIS AI settings', s.use_mantis_ai, 'Recommended; API keys remain in MANTIS settings')}</div>
+                <div class="bl-option-grid">${toggle('bl-set-use-mantis-ai', 'Use Metis AI settings', s.use_mantis_ai, 'Recommended; API keys remain in Metis settings')}</div>
 
                 <div class="bl-form-grid">
 
@@ -3972,7 +3972,7 @@
 
                 const result = await request(`/api/binary-lab/jobs/${encodeURIComponent(state.selectedJob)}/case`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sample_index: Number(button.dataset.caseIndex) }) });
 
-                showNotification(`Created MANTIS case ${result.case_id}.`);
+                showNotification(`Created Metis case ${result.case_id}.`);
 
             } catch (error) { 
 
@@ -3994,7 +3994,7 @@
             if (window.mantisAI?.runAeadWorkflow) {
                 window.mantisAI.runAeadWorkflow(hash, 'hash');
             } else {
-                showNotification('MANTIS AI module not ready.');
+                showNotification('Metis AI module not ready.');
             }
         }));
 

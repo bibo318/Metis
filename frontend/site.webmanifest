@@ -1,1 +1,15 @@
-{"name":"Metis","short_name":"Metis","icons":[{"src":"/android-chrome-192x192.png","sizes":"192x192","type":"image/png"},{"src":"/android-chrome-512x512.png","sizes":"512x512","type":"image/png"}],"theme_color":"#0a0e1a","background_color":"#0a0e1a","display":"standalone"}
+{
+  "name": "Metis",
+  "short_name": "Metis",
+  "description": "Nền tảng tình báo mối đe dọa: tra cứu IOC, CTI, săn tìm hạ tầng và phân tích mã độc.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#0a0e17",
+  "background_color": "#0a0e17",
+  "icons": [
+    { "src": "/android-chrome-192x192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/android-chrome-512x512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/android-chrome-maskable-512x512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

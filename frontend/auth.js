@@ -150,7 +150,7 @@
         overlay.innerHTML = `
 <div class="auth-card">
   <div class="auth-logo">
-    <div class="auth-logo-icon">M</div>
+    <img class="auth-logo-icon" src="favicon.svg" alt="" width="38" height="38">
     <div>
       <div class="auth-logo-name">Metis</div>
       <div class="auth-logo-sub">Nền tảng Tình báo Mối đe dọa</div>

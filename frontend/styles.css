@@ -10517,6 +10517,16 @@ i.spinner {
     gap: 8px;
 }
 
+/* Biểu tượng Metis phía trên tiêu đề: không nhận chuột để cú nhấp vẫn rơi vào cả khối tiêu đề. */
+.m-hero-mark {
+    width: 132px;
+    max-width: 40%;
+    height: auto;
+    margin-bottom: 4px;
+    pointer-events: none;
+    filter: drop-shadow(0 0 14px rgba(255, 204, 0, 0.4));
+}
+
 .m-hero-title {
     font-family: 'Michroma', var(--font-mono);
     font-size: 3.5rem;
@@ -11066,6 +11076,11 @@ i.spinner {
     .m-hero-title {
         font-size: 2.2rem;
         letter-spacing: 8px;
+    }
+    /* Phụ đề dài hơn trước: bớt giãn chữ để không ngắt dòng giữa cụm từ trên điện thoại. */
+    .m-hero-subtitle {
+        font-size: 0.68rem;
+        letter-spacing: 1.5px;
     }
     .m-home-burger-btn {
         top: 16px;

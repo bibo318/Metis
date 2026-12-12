@@ -582,7 +582,7 @@
         } else {
             titleEl.innerHTML = '<i class="fa-solid fa-plus"></i> New Livehunt Ruleset';
             nameInput.value = '';
-            rulesInput.value = `rule Threat_Detection_Rule {\n    meta:\n        description = "Detects threat activity via VirusTotal Livehunt"\n        author = "MANTIS Hunter"\n        date = "${new Date().toISOString().split('T')[0]}"\n    strings:\n        $s1 = "malicious_string_example" ascii wide\n    condition:\n        uint16(0) == 0x5A4D and any of them\n}`;
+            rulesInput.value = `rule Threat_Detection_Rule {\n    meta:\n        description = "Detects threat activity via VirusTotal Livehunt"\n        author = "Metis Hunter"\n        date = "${new Date().toISOString().split('T')[0]}"\n    strings:\n        $s1 = "malicious_string_example" ascii wide\n    condition:\n        uint16(0) == 0x5A4D and any of them\n}`;
             enabledCheck.checked = true;
             modal.classList.add('open');
         }

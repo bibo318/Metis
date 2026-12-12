@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Metis">
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#14203A"/><stop offset="1" stop-color="#070A12"/></linearGradient>
+  <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFE585"/><stop offset=".5" stop-color="#FFCC00"/><stop offset="1" stop-color="#C98F00"/></linearGradient>
+  <linearGradient id="goldh" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#C98F00"/><stop offset=".5" stop-color="#FFE585"/><stop offset="1" stop-color="#C98F00"/></linearGradient>
+  <radialGradient id="iris" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#6FEAFF"/><stop offset=".6" stop-color="#1CBBDA"/><stop offset="1" stop-color="#0A5C78"/></radialGradient>
+</defs><rect width="512" height="512" rx="104" fill="url(#bg)"/>
+<g transform="translate(256 256) scale(.9) translate(-256 -256)"><clipPath id="eyeclip"><path d="M40,256 C118,142 394,142 472,256 C394,370 118,370 40,256 Z"/></clipPath>
+<path d="M40,256 C118,142 394,142 472,256 C394,370 118,370 40,256 Z" fill="#0B2336"/>
+<g clip-path="url(#eyeclip)">
+  <circle cx="256" cy="256" r="98" fill="url(#iris)"/>
+  <circle cx="256" cy="256" r="98" fill="none" stroke="#06394D" stroke-width="9"/>
+  <circle cx="256" cy="256" r="40" fill="#06223A"/>
+  <circle cx="240" cy="240" r="13" fill="#FFFFFF" opacity=".92"/>
+</g>
+<path d="M40,256 C118,142 394,142 472,256 C394,370 118,370 40,256 Z" fill="none" stroke="url(#gold)" stroke-width="40" stroke-linejoin="miter"/></g>
+</svg>

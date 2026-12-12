@@ -4524,7 +4524,7 @@
 
                 if (typeof showNotification === 'function') {
 
-                    showNotification('✨ Mantis AEAD Investigation complete! Click the widget to view the forensic report.');
+                    showNotification('✨ Metis AEAD Investigation complete! Click the widget to view the forensic report.');
 
                 }
 
