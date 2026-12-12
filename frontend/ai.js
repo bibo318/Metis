@@ -4684,5 +4684,8 @@
 
     });
 
+    // /api/ai/settings needs a login in server mode; load it again once the user has signed in.
+    window.addEventListener('metis:login', loadSettings);
+
 })();
 

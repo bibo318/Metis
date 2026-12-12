@@ -80631,6 +80631,12 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
 
     window.showHomePage = showHomePage;
 
+    // In server mode the first dashboard render happens behind the login screen and gets 401s; redo it after sign-in.
+    window.addEventListener('metis:login', () => {
+        const homePane = document.getElementById('mantis-home-pane');
+        if (homePane && homePane.getClientRects().length > 0) renderHomeDashboard();
+    });
+
 
 
 
@@ -83831,7 +83837,15 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
 
     // Poll badge mỗi 5 phút khi trang đang mở (không gọi khi tab ẩn)
     setInterval(() => { if (document.visibilityState !== 'hidden') swFetchSummary(); }, 5 * 60 * 1000);
-    swFetchSummary();
+    // auth.js loads after this file and is what adds the session token to fetch, so a call made while this
+    // script is still being parsed always goes out unauthenticated (401 in server mode, even when already
+    // signed in). Wait for the DOM, and fetch again once the user signs in.
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', swFetchSummary);
+    } else {
+        swFetchSummary();
+    }
+    window.addEventListener('metis:login', swFetchSummary);
 
 }());
 
