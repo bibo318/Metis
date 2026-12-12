@@ -577,6 +577,11 @@
         apiLinkSpec,
         exportStix,
         exportCaseStix,
+        // Lựa chọn TLP và sighting của lần xuất trước, dùng chung với hộp xuất của tra cứu hàng loạt.
+        getTlpPreference,
+        setTlpPreference,
+        getSightingsPreference,
+        setSightingsPreference,
         openStixMenu,
         closeStixMenu,
     };

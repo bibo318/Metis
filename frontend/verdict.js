@@ -482,6 +482,8 @@
         peek,
         update,
         LEVELS,
+        // Nhà cung cấp có tham gia đánh giá và loại IOC mỗi nơi hiểu được (tra cứu hàng loạt chỉ hỏi những nguồn này).
+        providers: Object.freeze(PROVIDERS.map((p) => Object.freeze({ id: p.id, label: p.label, types: Object.freeze(p.types.slice()) }))),
         thresholds: { malicious: MALICIOUS_AT, suspicious: SUSPICIOUS_AT, minObservedForClear: MIN_OBSERVED_FOR_CLEAR },
     };
 })();

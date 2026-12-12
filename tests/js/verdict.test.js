@@ -733,6 +733,30 @@ test('khóa nhà cung cấp trong verdict.js trùng với khóa mà do_*_intel �
     }
 });
 
+test('providers: bảng nhà cung cấp công khai khớp với những gì compute thật sự đọc và không sửa được từ bên ngoài', () => {
+    // Tra cứu hàng loạt chỉ hỏi các nguồn này; lệch bảng thì nó hỏi thừa hoặc bỏ sót nguồn mà banner sẽ đọc.
+    assert.ok(Array.isArray(V.providers) || Object.isFrozen(V.providers));
+    const expected = {
+        ip: ['feodotracker', 'threatfox', 'virustotal', 'abuseipdb', 'greynoise', 'criminalip'],
+        domain: ['threatfox', 'virustotal', 'criminalip'],
+        url: ['urlhaus', 'threatfox', 'virustotal'],
+        hash: ['malwarebazaar', 'threatfox', 'virustotal'],
+    };
+    const table = Array.from(V.providers);
+    for (const [type, list] of Object.entries(expected)) {
+        assert.deepStrictEqual(table.filter((p) => p.types.includes(type)).map((p) => p.id).sort(), [...list].sort(), type);
+        const results = { type };
+        for (const id of table.map((p) => p.id)) results[id] = { error: 'x' }; // đưa mọi khóa vào: compute chỉ đọc những khóa hợp loại
+        assert.deepStrictEqual(ids(V.compute(results)).sort(), [...list].sort(), `${type}: bảng và compute lệch nhau`);
+    }
+    assert.ok(Object.isFrozen(V.providers), 'danh sách phải đóng băng');
+    for (const p of table) {
+        assert.ok(Object.isFrozen(p) && Object.isFrozen(p.types), `${p.id} phải đóng băng`);
+        assert.ok(typeof p.label === 'string' && p.label.length > 0, `${p.id} thiếu nhãn`);
+    }
+    assert.strictEqual(new Set(table.map((p) => p.id)).size, table.length, 'id nhà cung cấp phải duy nhất');
+});
+
 test('app.js ghi nhận kết quả vào banner và index.html nạp verdict.js trước app.js', () => {
     const app = read('frontend', 'app.js');
     const render = app.match(/const renderResults = \(data, index = 0, existingWrapper = null\) => \{[\s\S]{0,900}/);

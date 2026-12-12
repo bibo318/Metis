@@ -56324,6 +56324,48 @@ if (data.misp) {
 
 
 
+    // Cầu nối cho mô-đun riêng (bulk-ioc.js): dùng đúng cách phân loại, chuẩn hóa, khóa API và danh sách nguồn của ô tìm kiếm,
+    // nên tra cứu hàng loạt gửi lên API cùng dạng yêu cầu như tra cứu đơn lẻ.
+    window.MetisBridge = {
+        // {type, value} giống ô tìm kiếm (tự khôi phục hxxp://evil[.]com).
+        classify: (text) => classifyIocInput(text),
+        // Giá trị gửi lên API: domain/ip/url được chuẩn hóa như performSearch; hash viết thường.
+        requestValue: (type, value) => {
+            const text = String(value === null || value === undefined ? '' : value).trim();
+            if (type === 'domain') return normalizeDomainInput(text);
+            if (type === 'ip') return normalizeIpInput(text);
+            if (type === 'url') return normalizeUrlInput(text);
+            if (type === 'hash') return text.toLowerCase();
+            return text;
+        },
+        keys: () => collectQueryKeys(),
+        // Nguồn dùng được cho một loại IOC: có khóa hoặc truy cập, và (khi ô chọn nguồn đang hiện nguồn đó) vẫn đang được chọn.
+        sourcesFor: (type) => {
+            const boxes = new Map();
+            document.querySelectorAll('#source-checkboxes input[type=checkbox]').forEach((cb) => boxes.set(cb.dataset.source, cb));
+            return (SOURCES_BY_TAB[type] || [])
+                .filter((src) => src && src.id && hasSourceAccess(src))
+                .filter((src) => !boxes.has(src.id) || (boxes.get(src.id).checked && !boxes.get(src.id).disabled))
+                .map((src) => ({ id: src.id, label: src.label || src.id }));
+        },
+        // Mở IOC trong màn tìm kiếm thường, cùng cách nút "Tra lại" của Lịch sử.
+        openInSearch: (type, value) => {
+            const text = String(value === null || value === undefined ? '' : value).trim();
+            if (!text || !['hash', 'domain', 'ip', 'url'].includes(type)) return false;
+            switchToIocSearch(type);
+            setTimeout(() => {
+                const input = document.getElementById('ioc-input');
+                if (input) input.value = text;
+                performSearch();
+            }, 150);
+            return true;
+        },
+    }; // hết MetisBridge
+
+
+
+
+
     const AI_META_KEYS = new Set(['indicator', 'type', 'query_type', 'hash_algorithm', 'duration_ms', 'sources_queried', 'error', 'ai_notes']);
 
 
