@@ -662,3 +662,129 @@ def test_an_edit_without_a_feed_url_is_not_blocked(client, analyst, cti_writes, 
     server_mode(monkeypatch)
     assert client.post("/api/cti/sources/src-1/edit", headers=analyst, json={"name": "Tên mới"}).status_code == 200
     assert cti_writes == [("edit", None)]
+
+
+# ── Máy chủ TAXII 2.1 tùy chỉnh (admin thêm, analyst đọc) ───────────────────────────────────────────────────
+
+@pytest.fixture
+def taxii_store(monkeypatch, tmp_path):
+    """Kho máy chủ TAXII riêng cho từng bài; token "mã hóa" giả để không cần khóa của auth_service."""
+    import base64
+
+    import taxii_client as tc
+    monkeypatch.setattr(tc, "STORE_PATH", str(tmp_path / "taxii_servers.json"))
+    monkeypatch.setattr(tc, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(tc, "_custom_servers", {})
+    monkeypatch.setattr(tc, "_loaded", False)
+    monkeypatch.setattr(tc, "_encrypt_secret", lambda v: {"enc": base64.b64encode(v[::-1].encode()).decode(), "nonce": "n"})
+    monkeypatch.setattr(tc, "_decrypt_secret", lambda blob: base64.b64decode(blob["enc"]).decode()[::-1])
+    return tc
+
+
+def custom_taxii_servers(tc):
+    return [s["id"] for s in tc.list_servers() if not s["public"]]
+
+
+@pytest.mark.parametrize("url", INTERNAL_URLS)
+def test_server_mode_refuses_taxii_servers_that_reach_internal_networks(monkeypatch, taxii_store, url):
+    server_mode(monkeypatch)
+    resolve(monkeypatch, {"localhost": ["127.0.0.1"], "internal.example.test": ["10.9.8.7"]})
+    with pytest.raises(ValueError, match="server mode"):
+        taxii_store.add_custom_server("evil", url, auth_token="secret-token")
+    assert custom_taxii_servers(taxii_store) == []
+
+
+def test_a_taxii_api_root_on_an_internal_address_is_refused_too(monkeypatch, taxii_store):
+    """URL công cộng nhưng api_root nội bộ: máy chủ vẫn sẽ gọi tới api_root, nên cũng phải được kiểm."""
+    server_mode(monkeypatch)
+    resolve(monkeypatch, {"taxii.example.org": [PUBLIC_IP]})
+    with pytest.raises(ValueError, match="server mode"):
+        taxii_store.add_custom_server("evil", "https://taxii.example.org/taxii2/", api_root="http://169.254.169.254/latest/")
+    assert custom_taxii_servers(taxii_store) == []
+
+
+def test_the_taxii_refusal_never_echoes_the_url_or_the_token(monkeypatch, taxii_store):
+    server_mode(monkeypatch)
+    with pytest.raises(ValueError) as caught:
+        taxii_store.add_custom_server("evil", "http://user:hunter2@10.0.0.5/taxii2/", auth_token="secret-token")
+    assert "hunter2" not in str(caught.value) and "secret-token" not in str(caught.value) and "10.0.0.5" not in str(caught.value)
+
+
+def test_server_mode_accepts_a_public_taxii_server(monkeypatch, taxii_store):
+    server_mode(monkeypatch)
+    resolve(monkeypatch, {"taxii.example.org": [PUBLIC_IP]})
+    taxii_store.add_custom_server("corp", "https://taxii.example.org/taxii2/", auth_token="secret-token")
+    assert custom_taxii_servers(taxii_store) == ["corp"]
+
+
+def test_workstation_mode_and_the_operator_opt_out_still_allow_an_internal_taxii_server(monkeypatch, taxii_store):
+    taxii_store.add_custom_server("lan", "http://10.0.0.5:8080/taxii2/")                 # máy trạm: không giới hạn
+    server_mode(monkeypatch)
+    monkeypatch.setenv("METIS_ALLOW_PRIVATE_URLS", "1")                                  # quản trị viên cho phép mạng nội bộ
+    taxii_store.add_custom_server("lan2", "http://192.168.1.10/taxii2/")
+    assert custom_taxii_servers(taxii_store) == ["lan", "lan2"]
+
+
+def test_polling_a_stored_internal_taxii_server_is_refused_in_server_mode(monkeypatch, taxii_store):
+    """Máy chủ lưu từ máy trạm (hay bản cũ chưa có chốt) rồi chuyển sang server mode: kiểm lại lúc đọc, không kết nối gì."""
+    pytest.importorskip("taxii2client")
+    taxii_store.add_custom_server("lan", "http://10.0.0.5:8080/taxii2/", auth_token="secret-token")
+    server_mode(monkeypatch)
+
+    def never(*_a, **_k):
+        raise AssertionError("không được mở kết nối tới máy chủ nội bộ")
+
+    monkeypatch.setattr(taxii_store, "_open_collection", never)
+    result = taxii_store.poll_collection("lan", "any")
+    assert "server mode" in result.get("error", ""), result
+    assert "secret-token" not in str(result) and "10.0.0.5" not in str(result)
+
+
+def test_a_taxii_host_that_rebinds_to_loopback_after_the_check_is_never_connected(monkeypatch, taxii_store, loopback, rebinding_dns):
+    pytest.importorskip("taxii2client")
+    server, hits = loopback
+    taxii_store.add_custom_server("rebind", f"http://{REBIND_HOST}:{server.server_port}/taxii2/")     # máy trạm: chưa có kiểm tra nào
+    server_mode(monkeypatch)
+    result = taxii_store.poll_collection("rebind", "any")
+    assert "error" in result, result
+    assert rebinding_dns["count"] >= 2, "bài phải đi qua lần phân giải thứ hai (lúc kết nối) thì mới mô phỏng đúng rebinding"
+    assert hits == [], "máy chủ nội bộ không được nhận yêu cầu nào"
+
+
+def test_the_built_in_public_taxii_server_is_not_restricted(monkeypatch, taxii_store):
+    """MITRE ATT&CK là hằng số đáng tin: không bị kiểm địa chỉ (kể cả khi máy chủ không phân giải được tên ngoài)."""
+    pytest.importorskip("taxii2client")
+    server_mode(monkeypatch)
+
+    def no_dns(*_a, **_k):
+        raise socket.gaierror("no dns in this test")
+
+    monkeypatch.setattr(socket, "getaddrinfo", no_dns)
+
+    def reached(*_a, **_k):
+        raise RuntimeError("reached the taxii client")
+
+    monkeypatch.setattr(taxii_store, "_open_collection", reached)
+    assert taxii_store.poll_collection("mitre-attack", "enterprise-attack").get("error") == "reached the taxii client"
+
+
+@pytest.fixture
+def admin(client, monkeypatch):
+    import main
+    monkeypatch.setattr(main.auth_mod, "verify_session_token", lambda token: {"id": "u9", "username": "root", "role": "admin"} if token == "t" else None)
+    return {"Authorization": "Bearer t"}
+
+
+@pytest.mark.parametrize("url", ["http://169.254.169.254/latest/meta-data/", "http://127.0.0.1:8080/", "http://10.0.0.5/taxii2/"])
+def test_the_taxii_server_route_rejects_internal_urls_in_server_mode(client, admin, taxii_store, monkeypatch, url):
+    server_mode(monkeypatch)
+    answer = client.post("/api/taxii/servers", headers=admin, json={"server_id": "evil", "url": url, "auth_token": "secret-token"})
+    assert answer.status_code == 400, answer.text
+    assert "server mode" in answer.text and "secret-token" not in answer.text
+    assert custom_taxii_servers(taxii_store) == []
+
+
+def test_the_taxii_server_route_still_adds_internal_servers_on_the_workstation(client, admin, taxii_store):
+    answer = client.post("/api/taxii/servers", headers=admin, json={"server_id": "lan", "url": "http://10.0.0.5/taxii2/"})
+    assert answer.status_code == 200, answer.text
+    assert custom_taxii_servers(taxii_store) == ["lan"]

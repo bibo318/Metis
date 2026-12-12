@@ -6,6 +6,10 @@
   token xác thực được mã hóa AES-GCM bằng khóa của auth_service (không lưu rõ).
 
 Máy chủ cũ cti-taxii.mitre.org (TAXII 2.0) đã ngừng hoạt động nên không còn được dùng.
+
+Ở server mode, URL của máy chủ tùy chỉnh là địa chỉ máy chủ Metis sẽ tự gọi tới (kèm token), nên được kiểm như URL MISP/feed/webhook
+(net_safety): chỉ địa chỉ công cộng, kiểm cả lúc thêm lẫn lúc đọc và chốt ở mức kết nối (chống DNS rebinding). Máy chủ nội bộ cho mọi người dùng
+thì quản trị viên đặt METIS_ALLOW_PRIVATE_URLS=1; máy trạm không bị giới hạn.
 """
 import json
 import logging
@@ -14,6 +18,8 @@ import re
 import tempfile
 import threading
 from typing import Any, Dict, Iterable, List, Optional
+
+import net_safety
 
 logger = logging.getLogger("metis.taxii")
 
@@ -134,6 +140,13 @@ def _save_custom_servers() -> None:
         raise
 
 
+def _url_problem(url: str) -> Optional[str]:
+    """Lý do URL của máy chủ TAXII tùy chỉnh không được phép (None khi được); chỉ có tác dụng ở server mode. Lý do không chứa URL."""
+    if not url or not net_safety.restrict_user_urls():
+        return None
+    return net_safety.check_public_http_url(url, proxy_aware=True)
+
+
 def add_custom_server(server_id: str, url: str, label: str = "",
                       api_root: str = "", auth_header: str = "",
                       auth_token: str = "") -> None:
@@ -153,6 +166,11 @@ def add_custom_server(server_id: str, url: str, label: str = "",
     for value in (url, api_root):
         if value and not value.startswith(("http://", "https://")):
             raise ValueError("URL phải bắt đầu bằng http:// hoặc https://")
+    for value in (url, api_root):
+        problem = _url_problem(value)
+        if problem:
+            raise ValueError(f"URL máy chủ TAXII không được phép ở server mode ({problem}). "
+                             "Cần máy chủ TAXII trong mạng nội bộ thì quản trị viên đặt METIS_ALLOW_PRIVATE_URLS=1 trên máy chủ Metis.")
     token = (auth_token or "").strip()
     header = (auth_header or "").strip() or ("Authorization" if token else "")
     if header and not re.match(r"^[A-Za-z0-9-]{1,64}$", header):
@@ -290,23 +308,34 @@ def poll_collection(
     except ImportError:
         return {"error": "taxii2-client library not installed. Run: pip install taxii2-client"}
 
-    try:
-        auth = _get_auth(cfg)
-        coll = _open_collection(cfg, collection_name, auth)
-        filters: Dict[str, Any] = {}
-        if added_after:
-            filters["added_after"] = added_after
-        if type_list:
-            filters["type"] = type_list
+    # Máy chủ công cộng có sẵn là hằng số đáng tin; máy chủ tùy chỉnh có thể đã được lưu từ máy trạm hay bản cũ, nên kiểm lại lúc đọc.
+    restricted = server_id not in PUBLIC_TAXII_SERVERS and net_safety.restrict_user_urls()
+    for value in (cfg.get("url"), cfg.get("api_root")):
+        problem = _url_problem(value) if restricted else None
+        if problem:
+            return {"error": f"Máy chủ TAXII không được phép ở server mode ({problem}).",
+                    "server": server_id, "collection": collection_name}
 
-        objects: List[Dict[str, Any]] = []
-        more = False
-        for page in as_pages(coll.get_objects, per_request=limit, **filters):
-            page = page if isinstance(page, dict) else {}
-            objects.extend(o for o in (page.get("objects") or []) if isinstance(o, dict))
-            more = bool(page.get("more"))
-            if len(objects) >= limit:
-                break
+    try:
+        # Địa chỉ đã kiểm ở trên, nhưng tên miền có thể đổi đáp án sang địa chỉ nội bộ lúc kết nối (DNS rebinding) hay khi máy chủ chuyển hướng:
+        # chính lệnh kết nối cũng chỉ được tới địa chỉ công cộng.
+        with net_safety.connection_guard(str(cfg.get("url") or ""), active=restricted):
+            auth = _get_auth(cfg)
+            coll = _open_collection(cfg, collection_name, auth)
+            filters: Dict[str, Any] = {}
+            if added_after:
+                filters["added_after"] = added_after
+            if type_list:
+                filters["type"] = type_list
+
+            objects: List[Dict[str, Any]] = []
+            more = False
+            for page in as_pages(coll.get_objects, per_request=limit, **filters):
+                page = page if isinstance(page, dict) else {}
+                objects.extend(o for o in (page.get("objects") or []) if isinstance(o, dict))
+                more = bool(page.get("more"))
+                if len(objects) >= limit:
+                    break
         more = more or len(objects) > limit
         objects = objects[:limit]
         return {
