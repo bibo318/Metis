@@ -84,7 +84,7 @@ def test_prepare_normalizes_classifies_and_dedupes():
     ("999.1.1.1", "Không phải IP"),
     ("fe80::1%eth0", "Không phải IP"),                    # zone id không phải IOC
     ("evil.example\nsecond.example", "Không phải IP"),    # xuống dòng: không thể thành hai truy vấn
-    ("evil‮.example", "Không phải IP"),               # ký tự đảo chiều chữ
+    ("evil\u202e.example", "Không phải IP"),               # ký tự đảo chiều chữ
     ("http://evil.example/" + "a" * 3000, "Không phải IP"),
     ("", "trống"),
     ("   ", "trống"),

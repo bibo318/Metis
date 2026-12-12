@@ -213,7 +213,7 @@ def test_server_mode_does_not_fetch_feed_articles_from_internal_addresses(monkey
 def test_server_mode_does_not_fetch_feeds_from_internal_addresses(monkeypatch, loopback):
     server, hits = loopback
     server_mode(monkeypatch)
-    with pytest.raises(Exception):
+    with pytest.raises(net_safety.UnsafeURL):
         cti_collect.fetch_feed_with_discovery(f"http://127.0.0.1:{server.server_port}/feed")
     assert hits == []
 

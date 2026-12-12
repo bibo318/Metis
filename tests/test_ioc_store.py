@@ -56,7 +56,7 @@ def test_normalize_accepts_supported_iocs(raw, expected):
     "203.0.113.9%eth0", "fe80::1%eth0",                    # zone id không phải IOC
     "a" * 31, "a" * 33, "g" * 32,                            # độ dài/ký tự hex sai
     "http://", "http:// ", "http:///path", "http://exa mple.com",
-    "evil.example.com\x00", "evil‮.example.com", "http://evil.example/\x1b[31m",   # điều khiển/định dạng
+    "evil.example.com\x00", "evil\u202e.example.com", "http://evil.example/\x1b[31m",   # điều khiển/định dạng
     "user@example.com", "CVE-2024-12345", "AS13335", "10.0.0.0/8", "localhost", "evil_.example.com",
     "https://" + "a" * 2050, "a" * 2049 + ".com",
 ])
@@ -222,7 +222,7 @@ def test_data_survives_a_restart(ioc_db):
 # ── Ghi chú, người ghi và đầu vào sai ─────────────────────────────────────────────────────────────────────────
 
 def test_notes_are_made_single_line_and_invisible_characters_dropped(ioc_db):
-    row, _ = sight(note="  host\tWS-042\r\n  log\x00 proxy‮  ")
+    row, _ = sight(note="  host\tWS-042\r\n  log\x00 proxy\u202e  ")
     assert row["note"] == "host WS-042 log proxy"
     assert sight(note=None, value="198.51.100.7")[0]["note"] == ""
 
