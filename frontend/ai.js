@@ -1222,11 +1222,11 @@
 
                 <button type="button" id="ai-case-report" class="btn-secondary"><i class="fa-solid fa-file-lines"></i> Report</button>
 
-                <button type="button" id="ai-case-export-workspace" class="btn-secondary"><i class="fa-solid fa-box-archive"></i> Export AI Workspace</button>
-
                 <button type="button" id="ai-case-export" class="btn-secondary"><i class="fa-solid fa-download"></i> Export MD</button>
 
                 <button type="button" id="ai-case-export-json" class="btn-secondary"><i class="fa-solid fa-code"></i> Export JSON</button>
+
+                <button type="button" id="ai-case-export-stix" class="btn-secondary" title="STIX 2.1 bundle"><i class="fa-solid fa-file-export"></i> Export STIX</button>
 
             </div>
 
@@ -1272,7 +1272,15 @@
 
 
 
+    // Đồng bộ case ghi dữ liệu nên chỉ analyst trở lên được làm. app.js gọi hàm này sau mỗi kết quả tra cứu;
+    // nếu cứ gọi với viewer thì mỗi lần tra cứu lại có một lỗi 403 thừa ở máy chủ và console.
+    function canSyncCase() {
+        return typeof window.authHasRole !== 'function' || window.authHasRole('analyst');
+    }
+
     async function syncCase(note = 'Manual case sync') {
+
+        if (!canSyncCase()) return state.caseState;
 
         if (state.caseBusy) return state.caseState;
 
@@ -3450,7 +3458,9 @@
 
                 e.preventDefault();
 
-                syncCase('Analyst synced current evidence.').catch(err => renderMessage('assistant', `Case sync failed: ${err.message}`));
+                if (!canSyncCase()) notify('Syncing a case needs the analyst role.');
+
+                else syncCase('Analyst synced current evidence.').catch(err => renderMessage('assistant', `Case sync failed: ${err.message}`));
 
             }
 
@@ -3506,47 +3516,13 @@
 
             }
 
-            const caseExport = e.target.closest('#ai-case-export');
+            const caseExportBtn = e.target.closest('#ai-case-export, #ai-case-export-json, #ai-case-export-stix');
 
-            if (caseExport) {
-
-                e.preventDefault();
-
-                if (state.caseId) {
-
-                    window.open(`${API_BASE}/api/ai/case/${encodeURIComponent(state.caseId)}/export`, '_blank');
-
-                }
-
-            }
-
-            const caseWorkspaceExport = e.target.closest('#ai-case-export-workspace');
-
-            if (caseWorkspaceExport) {
-
-                if (!state.caseId) toast('Sync a case first.', 'error');
-
-                else {
-
-                    window.open(`${API_BASE}/api/ai/case/${encodeURIComponent(state.caseId)}/export-workspace`, '_blank');
-
-                    toast('Metis AI workspace export started.', 'success');
-
-                }
-
-            }
-
-            const caseExportJson = e.target.closest('#ai-case-export-json');
-
-            if (caseExportJson) {
+            if (caseExportBtn) {
 
                 e.preventDefault();
 
-                if (state.caseId) {
-
-                    window.open(`${API_BASE}/api/ai/case/${encodeURIComponent(state.caseId)}/export-json`, '_blank');
-
-                }
+                exportCaseFile(caseExportBtn.id);
 
             }
 
@@ -3634,6 +3610,36 @@
 
 
 
+    // Tải tệp xuất của case bằng fetch có token. window.open() không gửi Authorization nên ở server mode bị 401.
+    const CASE_EXPORTS = {
+        'ai-case-export': { path: '/export', fallback: (id) => `metis_case_${id}.md` },
+        'ai-case-export-json': { path: '/export-json', fallback: (id) => `metis_case_${id}.json` },
+        'ai-case-export-stix': { path: '/export/stix', fallback: (id) => `metis_case_${id}.stix2.json` },
+    };
+
+    async function exportCaseFile(buttonId) {
+        const spec = CASE_EXPORTS[buttonId];
+        if (!spec) return;
+        if (!state.caseId) {
+            notify('Sync a case first.');
+            return;
+        }
+        if (!window.MetisExport) {
+            notify('Export module failed to load.');
+            return;
+        }
+        try {
+            const name = await window.MetisExport.download(
+                `${API_BASE}/api/ai/case/${encodeURIComponent(state.caseId)}${spec.path}`,
+                { method: 'GET' },
+                spec.fallback(state.caseId)
+            );
+            notify(`Exported ${name}`);
+        } catch (err) {
+            notify(`Export failed: ${err.message}`);
+        }
+    }
+
     function showReportViewerModal(caseId, htmlContent, filename, indicator) {
 
         let viewer = document.getElementById('report-viewer-modal');
@@ -3688,7 +3694,7 @@
 
 
 
-        const blob = new Blob([htmlContent], { type: 'text/html' });
+        const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
 
         const blobUrl = URL.createObjectURL(blob);
 
@@ -3698,9 +3704,10 @@
 
 
 
+        // Báo cáo đã được tải về kèm token ở trên: mở lại bản đó, không gọi lại API bằng window.open (không có token).
         document.getElementById('report-modal-open-tab')?.addEventListener('click', () => {
 
-            window.open(`${API_BASE}/api/ai/case/${encodeURIComponent(caseId)}/report-html`, '_blank');
+            window.open(blobUrl, '_blank', 'noopener');
 
         });
 

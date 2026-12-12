@@ -1,0 +1,321 @@
+/*
+ * Tải tệp xuất (STIX, Markdown, JSON...) kèm token đăng nhập.
+ *
+ * window.open() mở một tab mới mà không đi qua window.fetch đã được auth.js bọc, nên ở server mode
+ * yêu cầu không có token và nhận 401. Mọi lần xuất đều phải đi qua fetch rồi lưu Blob thành tệp.
+ * Các hàm thuần (filenameFrom, errorText, buildStixRequest...) được kiểm thử bằng `node --test`.
+ */
+(function () {
+    'use strict';
+
+    const API_BASE = window.location.protocol === 'file:' ? 'http://127.0.0.1:9999' : window.location.origin;
+    const TLP_KEY = 'metis_stix_tlp';
+    const VERDICTS = ['unknown', 'suspicious', 'malicious', 'benign'];
+    const TLP_LEVELS = ['', 'white', 'green', 'amber', 'red'];
+    const STIX_MAX_ITEMS = 500; // backend cắt danh sách ở 500 mục
+    const STIX_HASH_LENGTHS = [32, 40, 64, 128]; // MD5, SHA-1, SHA-256, SHA-512
+    const STIX_TYPES = ['ip', 'domain', 'url', 'hash'];
+    const URL_REVOKE_MS = 30000;
+
+    // ── Thuần: không đụng DOM, kiểm thử được ────────────────────────────────
+
+    function safeFilename(name) {
+        return String(name || '')
+            .replace(/[\u0000-\u001f\u007f]/g, '')
+            .split(/[\\/]/).pop()
+            .replace(/^\.+/, '')
+            .trim()
+            .slice(0, 150);
+    }
+
+    // Tên tệp theo Content-Disposition: ưu tiên filename*= (RFC 5987), rồi filename="...". Luôn bỏ đường dẫn.
+    function filenameFrom(disposition, fallback) {
+        const header = String(disposition || '');
+        let name = '';
+        const encoded = header.match(/(?:^|;)\s*filename\*\s*=\s*([^;]+)/i);
+        if (encoded) {
+            const raw = encoded[1].trim().replace(/^"(.*)"$/, '$1');
+            const parts = raw.match(/^[^']*'[^']*'(.*)$/);
+            try { name = decodeURIComponent(parts ? parts[1] : raw); } catch (_) { name = ''; }
+        }
+        if (!safeFilename(name)) {
+            const plain = header.match(/(?:^|;)\s*filename\s*=\s*("(?:[^"\\]|\\.)*"|[^;]*)/i);
+            if (plain) name = plain[1].trim().replace(/^"(.*)"$/, '$1').replace(/\\(.)/g, '$1');
+        }
+        return safeFilename(name) || safeFilename(fallback) || 'metis_export';
+    }
+
+    // Thông báo lỗi từ phản hồi của backend: `detail` dạng chuỗi, hoặc ghép `msg` của lỗi 422.
+    async function errorText(resp) {
+        let detail = '';
+        try {
+            const body = await resp.json();
+            const d = body && body.detail;
+            if (typeof d === 'string') detail = d;
+            else if (Array.isArray(d)) detail = d.map((x) => (x && (x.msg || x.message)) || '').filter(Boolean).join('; ');
+            else if (body && typeof body.error === 'string') detail = body.error;
+        } catch (_) { /* phản hồi không phải JSON */ }
+        return detail.trim() || `HTTP ${resp.status}`;
+    }
+
+    function normalizeVerdict(value) {
+        const v = String(value || '').trim().toLowerCase();
+        return VERDICTS.includes(v) ? v : 'unknown';
+    }
+
+    function normalizeTlp(value) {
+        const v = String(value || '').trim().toLowerCase();
+        if (v === 'clear') return 'white';
+        return TLP_LEVELS.includes(v) ? v : '';
+    }
+
+    // IOC mà backend dựng được STIX pattern: IP, domain, URL và hash MD5/SHA-1/SHA-256/SHA-512.
+    function stixSupports(type, value) {
+        const v = String(value || '').trim();
+        if (!v || !STIX_TYPES.includes(type)) return false;
+        if (type === 'hash') return STIX_HASH_LENGTHS.includes(v.length);
+        return true;
+    }
+
+    // Thân yêu cầu cho POST /api/export/stix. Chuỗi trần và đối tượng {value, verdict, confidence, description}
+    // đều được nhận; verdict lạ về "unknown" để Metis không tự kết luận độc hại thay người dùng.
+    function buildStixRequest(indicators, options) {
+        const opts = options || {};
+        const list = Array.isArray(indicators) ? indicators : [indicators];
+        const items = [];
+        for (const raw of list) {
+            const isObject = raw !== null && typeof raw === 'object';
+            const value = String(isObject ? (raw.value ?? '') : (raw ?? '')).trim();
+            if (!value) continue;
+            const item = { value, verdict: normalizeVerdict(isObject ? raw.verdict : '') };
+            if (isObject && raw.confidence !== null && raw.confidence !== undefined && raw.confidence !== '') {
+                const confidence = Number(raw.confidence);
+                if (Number.isFinite(confidence)) item.confidence = Math.max(0, Math.min(100, Math.round(confidence)));
+            }
+            if (isObject && typeof raw.description === 'string' && raw.description.trim()) {
+                item.description = raw.description.trim().slice(0, 500);
+            }
+            items.push(item);
+            if (items.length >= STIX_MAX_ITEMS) break;
+        }
+        const body = { indicators: items, tlp: normalizeTlp(opts.tlp) };
+        if (opts.sourceName) body.source_name = String(opts.sourceName).slice(0, 120);
+        return body;
+    }
+
+    // ── Tải tệp ──────────────────────────────────────────────────────────────
+
+    function saveBlob(blob, filename) {
+        const href = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = href;
+        link.download = filename;
+        link.rel = 'noopener';
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(href), URL_REVOKE_MS);
+    }
+
+    // Gọi API (window.fetch đã được auth.js gắn token), rồi lưu phản hồi thành tệp. Trả về tên tệp.
+    async function download(url, init, fallbackName) {
+        const target = /^https?:\/\//i.test(url) ? url : API_BASE + url;
+        const resp = await window.fetch(target, init || {});
+        if (!resp.ok) throw new Error(await errorText(resp));
+        const blob = await resp.blob();
+        const disposition = resp.headers && typeof resp.headers.get === 'function' ? resp.headers.get('Content-Disposition') : '';
+        const filename = filenameFrom(disposition, fallbackName);
+        saveBlob(blob, filename);
+        return filename;
+    }
+
+    function exportStix(indicators, options) {
+        const body = buildStixRequest(indicators, options);
+        if (!body.indicators.length) return Promise.reject(new Error('Không có IOC nào để xuất.'));
+        return download('/api/export/stix', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+        }, 'metis_export.stix2.json');
+    }
+
+    function exportCaseStix(caseId) {
+        const id = String(caseId || '').trim();
+        if (!id) return Promise.reject(new Error('Chưa có case để xuất.'));
+        return download(`/api/ai/case/${encodeURIComponent(id)}/export/stix`, { method: 'GET' }, `metis_case_${id}.stix2.json`);
+    }
+
+    // ── Hộp chọn xuất STIX cho một IOC ───────────────────────────────────────
+
+    function notify(message) {
+        if (typeof window.showNotification === 'function') window.showNotification(message);
+    }
+
+    function getTlpPreference() {
+        try { return normalizeTlp(localStorage.getItem(TLP_KEY)); } catch (_) { return ''; }
+    }
+
+    function setTlpPreference(value) {
+        try { localStorage.setItem(TLP_KEY, normalizeTlp(value)); } catch (_) { /* trình duyệt chặn lưu trữ */ }
+    }
+
+    let openMenu = null; // { el, anchor, off }
+
+    function closeStixMenu() {
+        if (!openMenu) return;
+        const { el, anchor, off } = openMenu;
+        openMenu = null;
+        off();
+        el.remove();
+        if (anchor && typeof anchor.setAttribute === 'function') anchor.setAttribute('aria-expanded', 'false');
+    }
+
+    function makeSelect(options, selected) {
+        const select = document.createElement('select');
+        select.className = 'stix-menu-select';
+        for (const [value, label] of options) {
+            const option = document.createElement('option');
+            option.value = value;
+            option.textContent = label;
+            select.appendChild(option);
+        }
+        select.value = selected;
+        return select;
+    }
+
+    function makeField(label, control) {
+        const wrap = document.createElement('label');
+        wrap.className = 'stix-menu-field';
+        const text = document.createElement('span');
+        text.textContent = label;
+        wrap.append(text, control);
+        return wrap;
+    }
+
+    function openStixMenu(anchor) {
+        closeStixMenu();
+        const value = String((anchor.dataset && anchor.dataset.value) || '').trim();
+        if (!value) return;
+
+        const menu = document.createElement('div');
+        menu.className = 'stix-menu';
+        menu.setAttribute('role', 'dialog');
+        menu.setAttribute('aria-label', 'Xuất STIX 2.1');
+
+        const title = document.createElement('div');
+        title.className = 'stix-menu-title';
+        title.textContent = 'Xuất STIX 2.1';
+        const valueLine = document.createElement('div');
+        valueLine.className = 'stix-menu-value';
+        valueLine.textContent = value; // textContent: giá trị IOC có thể chứa ký tự HTML
+        valueLine.title = value;
+
+        const verdictSelect = makeSelect([
+            ['unknown', 'Chưa xác định'],
+            ['suspicious', 'Đáng ngờ'],
+            ['malicious', 'Độc hại'],
+            ['benign', 'Lành tính'],
+        ], normalizeVerdict(anchor.dataset && anchor.dataset.verdict));
+        const tlpSelect = makeSelect([
+            ['', 'Không gắn TLP'],
+            ['white', 'TLP:CLEAR'],
+            ['green', 'TLP:GREEN'],
+            ['amber', 'TLP:AMBER'],
+            ['red', 'TLP:RED'],
+        ], getTlpPreference());
+
+        const hint = document.createElement('p');
+        hint.className = 'stix-menu-hint';
+        hint.textContent = 'Metis không tự kết luận độc hại thay bạn: mặc định là "Chưa xác định".';
+        const status = document.createElement('div');
+        status.className = 'stix-menu-status';
+        status.setAttribute('role', 'status');
+
+        const cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.className = 'stix-menu-btn';
+        cancel.textContent = 'Hủy';
+        const submit = document.createElement('button');
+        submit.type = 'button';
+        submit.className = 'stix-menu-btn stix-menu-btn-primary';
+        submit.textContent = 'Tải về';
+        const buttons = document.createElement('div');
+        buttons.className = 'stix-menu-buttons';
+        buttons.append(cancel, submit);
+
+        menu.append(title, valueLine, makeField('Đánh giá', verdictSelect), makeField('TLP', tlpSelect), hint, status, buttons);
+
+        const host = (anchor.closest && anchor.closest('.result-entry-actions')) || anchor.parentElement || document.body;
+        host.appendChild(menu);
+        anchor.setAttribute('aria-expanded', 'true');
+
+        const onPointer = (ev) => {
+            if (!menu.contains(ev.target) && !anchor.contains(ev.target)) closeStixMenu();
+        };
+        const onKey = (ev) => {
+            if (ev.key === 'Escape') {
+                closeStixMenu();
+                if (typeof anchor.focus === 'function') anchor.focus();
+            }
+        };
+        document.addEventListener('mousedown', onPointer, true);
+        document.addEventListener('keydown', onKey, true);
+        openMenu = {
+            el: menu,
+            anchor,
+            off: () => {
+                document.removeEventListener('mousedown', onPointer, true);
+                document.removeEventListener('keydown', onKey, true);
+            },
+        };
+
+        cancel.addEventListener('click', closeStixMenu);
+        submit.addEventListener('click', async () => {
+            submit.disabled = true;
+            status.dataset.state = 'busy';
+            status.textContent = 'Đang tạo tệp STIX…';
+            const tlp = normalizeTlp(tlpSelect.value);
+            setTlpPreference(tlp);
+            try {
+                const name = await exportStix([{ value, verdict: verdictSelect.value }], { tlp });
+                if (openMenu && openMenu.el === menu) closeStixMenu();
+                notify(`Đã xuất STIX: ${name}`);
+            } catch (err) {
+                status.dataset.state = 'error';
+                status.textContent = `Xuất thất bại: ${err && err.message ? err.message : err}`;
+                submit.disabled = false;
+            }
+        });
+        if (typeof verdictSelect.focus === 'function') verdictSelect.focus();
+    }
+
+    function toggleStixMenu(anchor) {
+        if (openMenu && openMenu.anchor === anchor) closeStixMenu();
+        else openStixMenu(anchor);
+    }
+
+    // Ủy quyền ở document: nút được app.js dựng lại bất cứ lúc nào, không cần gắn từng nút.
+    document.addEventListener('click', (ev) => {
+        const target = ev.target && typeof ev.target.closest === 'function' ? ev.target.closest('[data-action="export-stix"]') : null;
+        if (!target) return;
+        ev.preventDefault();
+        toggleStixMenu(target);
+    });
+
+    window.MetisExport = {
+        filenameFrom,
+        safeFilename,
+        errorText,
+        normalizeVerdict,
+        normalizeTlp,
+        stixSupports,
+        buildStixRequest,
+        saveBlob,
+        download,
+        exportStix,
+        exportCaseStix,
+        openStixMenu,
+        closeStixMenu,
+    };
+})();

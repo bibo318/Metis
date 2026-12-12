@@ -5201,6 +5201,154 @@ button.todays-row {
     color: var(--danger);
 }
 
+/* Nhóm thao tác ở đầu mỗi kết quả: nút xuất STIX + nhãn trạng thái. */
+.result-entry-actions {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.result-entry-action {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 0.72rem;
+    font-weight: 800;
+    cursor: pointer;
+    transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.result-entry-action[hidden] {
+    display: none;
+}
+
+.result-entry-action:hover,
+.result-entry-action[aria-expanded="true"] {
+    color: var(--accent);
+    border-color: var(--border-highlight);
+    background: rgba(255, 204, 0, 0.08);
+}
+
+.result-entry-action:focus-visible,
+.stix-menu-btn:focus-visible,
+.stix-menu-select:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+/* Hộp chọn đánh giá/TLP khi xuất STIX cho một IOC. */
+.stix-menu {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    z-index: 40;
+    width: min(320px, 90vw);
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    background: #12171f;
+    border: 1px solid var(--border-light);
+    border-radius: 8px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.stix-menu-title {
+    color: var(--text-main);
+    font-size: 0.82rem;
+    font-weight: 800;
+}
+
+.stix-menu-value {
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.stix-menu-field {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    color: var(--text-muted);
+    font-size: 0.78rem;
+    font-weight: 700;
+}
+
+.stix-menu-select {
+    min-width: 150px;
+    padding: 6px 8px;
+    background: rgba(255,255,255,0.05);
+    color: var(--text-main);
+    border: 1px solid var(--border-light);
+    border-radius: 6px;
+    font: inherit;
+    font-weight: 600;
+}
+
+.stix-menu-hint {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 0.72rem;
+    line-height: 1.4;
+}
+
+.stix-menu-status {
+    min-height: 1em;
+    font-size: 0.76rem;
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+}
+
+.stix-menu-status[data-state="error"] {
+    color: var(--danger);
+}
+
+.stix-menu-buttons {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+.stix-menu-btn {
+    padding: 6px 14px;
+    border: 1px solid var(--border-light);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-main);
+    font: inherit;
+    font-size: 0.78rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.stix-menu-btn-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #111;
+}
+
+.stix-menu-btn:disabled {
+    opacity: 0.55;
+    cursor: progress;
+}
+
+@media (max-width: 640px) {
+    .result-entry-header {
+        flex-wrap: wrap;
+    }
+}
+
 .result-source-tabs {
     background: rgba(10, 14, 20, 0.72);
     border: 1px solid rgba(255,255,255,0.08);

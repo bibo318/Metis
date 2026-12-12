@@ -37645,7 +37645,12 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-                <span class="result-entry-status" data-state="${esc(status.key)}">${esc(status.label)}</span>
+                <div class="result-entry-actions">
+                    <button type="button" class="result-entry-action" data-action="export-stix" aria-haspopup="dialog" aria-expanded="false" title="Xuất IOC này sang STIX 2.1" hidden>
+                        <i class="fa-solid fa-file-export" aria-hidden="true"></i><span>STIX</span>
+                    </button>
+                    <span class="result-entry-status" data-state="${esc(status.key)}">${esc(status.label)}</span>
+                </div>
 
 
 
@@ -37666,6 +37671,15 @@ const renderVtExtendedInfo = (data) => {
 
 
         header.querySelector('.result-entry-title').textContent = getResultIndicatorLabel(data, index);
+
+        // Nút "STIX" chỉ hiện cho IOC mà backend dựng được pattern (IP, domain, URL, hash MD5/SHA-1/SHA-256/SHA-512).
+        const exportAction = header.querySelector('[data-action="export-stix"]');
+        if (exportAction) {
+            const exportValue = typeof data === 'string' ? '' : String(data?.indicator || '').trim();
+            const exportOk = !!window.MetisExport?.stixSupports(data?.type || currentTab, exportValue);
+            exportAction.hidden = !exportOk;
+            exportAction.dataset.value = exportOk ? exportValue : '';
+        }
 
 
 
@@ -75714,7 +75728,8 @@ if (data.misp) {
 
 
 
-                                window.open(`${API_BASE}${b.dataset.url}`, '_blank');
+                                // Báo cáo đã tải về kèm token ở trên; mở lại bản đó vì window.open(API) không gửi Authorization.
+                                window.open(URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' })), '_blank', 'noopener');
 
 
 
