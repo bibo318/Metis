@@ -476,6 +476,7 @@ Settings centralizes operational configuration. **API Keys** manages provider cr
 | `backend/auth_service.py`, `backend/login_throttle.py` | Server-mode users, roles, session tokens, AES-GCM encrypted per-user API keys, and failed-login throttling. |
 | `backend/stix_export.py` | STIX 2.1 bundles for IOC lists and AI cases (indicator type from verdict, confidence, TLP marking, de-duplication). |
 | `backend/taxii_client.py` | TAXII 2.1 client for MITRE ATT&CK and custom servers. |
+| `backend/hunt_export.py` | Hunt packs: turns an IOC list into Splunk SPL, Microsoft KQL or Elastic KQL queries (normalised, de-duplicated, chunked, every value escaped as a quoted string). |
 | `backend/ioc_store.py` | Sightings: a small SQLite store (`backend/data/ioc_store.db`) of "seen in our network" records per IOC, with IOC normalisation, double-press protection and a per-IOC cap. |
 | `backend/ai_triage.py` | AI triage of one IOC: builds a bounded, redacted evidence summary from the verdict banner, asks the configured model, rebuilds the answer from scratch and clamps the proposed action to what the verdict level allows. |
 | `backend/warninglists.py` | Local warninglists (MISP, CC0) plus built-in reserved-address checks: tells whether an IOC is known noise (benign) or known infrastructure (info). |
@@ -504,6 +505,7 @@ The backend exposes these main API families:
 - `/api/feeds/*`: Threat feed catalog and source toggles.
 - `/api/auth/*`, `/api/admin/users*`, `/api/user/api-keys*`: Login, logout, password change, user administration, and per-user encrypted provider keys (see [Access Control And Server Mode](#access-control-and-server-mode)).
 - `/api/export/stix` and `/api/ai/case/{id}/export/stix`: STIX 2.1 bundle export for an IOC list or an AI case.
+- `/api/export/hunt`: Search queries for your own SIEM or EDR (Splunk, Microsoft KQL, Elastic) built from an IOC list; text only, nothing is run.
 - `/api/taxii/*`: TAXII 2.1 server list, collection polling, and MITRE ATT&CK techniques.
 - `/api/warninglist/{status,check,refresh}`: Local warninglist lookups for up to 200 IOCs at a time, list status, and a forced background re-download.
 - `/api/ioc/sightings`, `/api/ioc/sightings/summary`, `/api/ioc/sightings/{id}`: Record (analyst), list, summarise (up to 200 IOCs at a time) and delete "seen in our network" sightings.
@@ -695,6 +697,15 @@ Do not commit runtime databases or downloaded/generated feeds unless you intenti
   ```
 
   In server mode add `-H "Authorization: Bearer <token>"`. An AI case exports through `GET /api/ai/case/{id}/export/stix`. Add `"include_sightings": true` (for a case: `?include_sightings=true`) to append one summary `sighting` object for every indicator that was recorded as seen in your network (count plus first and last time; the analyst names and notes stay in Metis). Sightings are internal data, so they are off by default; the STIX export box has a checkbox for it that remembers your choice.
+- **Export a hunt pack**: `POST /api/export/hunt` turns an IOC list into search queries for your own SIEM or EDR, so "did we see it?" is one paste away from "is it bad?". `format` is `splunk` (SPL with CIM field names such as `src_ip`, `dest_ip`, `query`, `url`, `file_hash`), `kql` (Microsoft Defender XDR advanced hunting and Sentinel, `Device*` tables) or `elastic` (Kibana KQL with ECS fields such as `source.ip`, `dns.question.name`, `url.full`, `file.hash.sha256`). IOCs are refanged, normalised with the same rules as sightings, de-duplicated and grouped (IP, domain, URL, MD5, SHA-1, SHA-256); each group is split into queries of `chunk_size` values (default 100, 1 to 500), and a domain also matches its subdomains. Anything else (a SHA-512, a free-text string) is listed under `skipped` with the reason instead of failing the pack, and a request may carry up to 1000 IOCs. The answer holds `queries[]` (`id`, `kind`, `title`, `count`, `query`, `note`) and a `text` field with the whole pack, ready to save. The field names are common defaults: adjust them to your log sources. Every value enters a query only as a quoted, escaped string (SPL also gets its `*` escaped), so a hostile URL cannot break out of it and add commands, and IOCs with whitespace or control characters never reach a query.
+
+  ```bash
+  curl -X POST http://127.0.0.1:9999/api/export/hunt \
+    -H "Content-Type: application/json" \
+    -d '{"indicators":["198.51.100.7","evil.example","http://evil.example/a.exe"],"format":"kql"}'
+  ```
+
+  In server mode add `-H "Authorization: Bearer <token>"`; a viewer may use it.
 - **Pull from TAXII 2.1**: `GET /api/taxii/servers` lists the built-in MITRE ATT&CK server (`attack-taxii.mitre.org`) and any custom ones. Admins add or update a server with `POST /api/taxii/servers` and remove it with `DELETE /api/taxii/servers/{id}`; servers are saved in `backend/data/taxii_servers.json` and the auth token is encrypted with `METIS_SECRET_KEY`. `POST /api/taxii/poll` reads a collection page by page and accepts `types` (for example `["attack-pattern"]`), `added_after` and `limit` (up to 500). `GET /api/taxii/mitre-attack/techniques?domain=enterprise-attack` (or `mobile-attack`, `ics-attack`) returns techniques plus a compact `summary` with ATT&CK ID, tactics and platforms; revoked and deprecated techniques are hidden unless `include_inactive=true`.
 - **Watch software from an SBOM**: `POST /api/software-watch/import/sbom` accepts a CycloneDX JSON file (up to 10 MB) and creates Software Watch assets. Alerts add KEV and EPSS context, and `/api/software-watch/settings` controls the webhook (`webhook_format`: `generic`, `slack`, `teams`, `discord`), the EPSS threshold, and the automatic scan interval.
 

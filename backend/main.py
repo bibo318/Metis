@@ -80,6 +80,7 @@ import stix_export as _stix_mod
 import taxii_client as _taxii_mod
 import warninglists as warninglists_mod
 import ioc_store as ioc_store_mod
+import hunt_export as hunt_export_mod
 from intel_query import (
     query_github_search, query_github_repo,
     query_github_commits, query_github_commit_detail, query_github_readme,
@@ -5529,6 +5530,31 @@ def export_stix(req: StixExportRequest, _user: dict = Depends(require_role("view
         media_type="application/stix+json",
         headers={"Content-Disposition": "attachment; filename=\"metis_export.stix2.json\""},
     )
+
+
+class HuntIndicatorItem(BaseModel):
+    value: str  # các trường khác của dòng kết quả (verdict, độ tin cậy...) được bỏ qua
+
+
+class HuntExportRequest(BaseModel):
+    # Chuỗi trần hoặc {value}: cùng dạng với /api/export/stix để giao diện dùng chung danh sách IOC.
+    indicators: List[Union[HuntIndicatorItem, str]] = Field(default_factory=list)
+    format: str = "splunk"  # splunk | kql | elastic
+    chunk_size: int = Field(default=hunt_export_mod.DEFAULT_CHUNK, ge=hunt_export_mod.MIN_CHUNK, le=hunt_export_mod.MAX_CHUNK)
+
+
+@app.post("/api/export/hunt")
+def export_hunt(req: HuntExportRequest, _user: dict = Depends(require_role("viewer"))):
+    """Biến danh sách IOC thành truy vấn săn tìm (Splunk SPL, Microsoft KQL, Elastic KQL) để chạy trong SIEM/EDR của tổ chức.
+
+    Chỉ sinh văn bản, không gọi nguồn ngoài và không chạm vào hệ thống nào. Mỗi giá trị vào truy vấn dưới dạng chuỗi đã thoát ký tự.
+    Giá trị không dùng được được liệt kê ở `skipped` thay vì làm hỏng cả gói.
+    """
+    items = [i.value if isinstance(i, HuntIndicatorItem) else i for i in (req.indicators or [])]
+    try:
+        return hunt_export_mod.build(items, fmt=req.format, chunk_size=req.chunk_size)
+    except hunt_export_mod.HuntExportError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 class WarninglistCheckRequest(BaseModel):
