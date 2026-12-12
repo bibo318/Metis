@@ -19,6 +19,8 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
+import net_safety
+
 logger = logging.getLogger("metis.software_watch")
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -230,48 +232,16 @@ def save_setting(key: str, value: str) -> None:
         conn.close()
 
 
-def _is_public_address(ip) -> bool:
-    """True khi `ip` là địa chỉ công cộng, định tuyến được (không loopback, riêng tư, link-local, multicast)."""
-    mapped = getattr(ip, "ipv4_mapped", None)
-    if mapped is not None:  # ::ffff:127.0.0.1 phải bị xử lý như 127.0.0.1
-        ip = mapped
-    if ip.version == 6 and ip.sixtofour is not None and not _is_public_address(ip.sixtofour):
-        return False
-    return bool(ip.is_global) and not ip.is_multicast
+# Logic chống SSRF dùng chung với MISP và feed CTI nằm ở net_safety; hai tên cũ giữ lại vì test và post_webhook dùng chúng.
+_is_public_address = net_safety.is_public_address
 
 
 def _validate_webhook_url(url: str) -> bool:
     """Webhook URL phải là http(s) và mọi địa chỉ nó phân giải ra phải là địa chỉ công cộng (chống SSRF).
 
-    Rủi ro còn lại đã biết: tên miền được phân giải lại lúc gửi, nên DNS rebinding do chủ tên miền
-    điều khiển chưa bị chặn hoàn toàn. Việc gửi không theo chuyển hướng (xem post_webhook).
+    Rủi ro còn lại đã biết: xem net_safety (DNS rebinding). Việc gửi không theo chuyển hướng (xem post_webhook).
     """
-    if not url or not url.startswith(("http://", "https://")):
-        return False
-    from urllib.parse import urlparse
-    try:
-        parsed = urlparse(url)
-        host = parsed.hostname
-        port = parsed.port
-    except ValueError:
-        return False
-    if not host:
-        return False
-    try:
-        infos = socket.getaddrinfo(host, port or (443 if parsed.scheme == "https" else 80),
-                                   type=socket.SOCK_STREAM)
-    except (socket.gaierror, UnicodeError, OSError):
-        return False
-    if not infos:
-        return False
-    for info in infos:
-        try:
-            ip = ipaddress.ip_address(str(info[4][0]).split("%", 1)[0])
-        except ValueError:
-            return False
-        if not _is_public_address(ip):
-            return False
-    return True
+    return net_safety.validate_public_http_url(url)
 
 
 def _csv_sanitize(val: str) -> str:

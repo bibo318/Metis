@@ -15,6 +15,7 @@ from misp_updater import download_misp_clusters
 from yara_updater import download_yara_forge, download_elastic_yara
 from rss_manager import update_feeds
 import cti_collect as cti_collect_mod
+import net_safety
 import cti_catalog as cti_catalog_mod
 import cti_db as cti_db_mod
 import cti_query as cti_query_mod
@@ -4363,6 +4364,16 @@ def cti_sources(_u: dict = Depends(require_role("viewer"))):
     return _cti_call_or_rebuild("CTI sources", _load_sources)
 
 
+def _require_public_feed_url(url: Optional[str]) -> None:
+    """Máy chủ sẽ tự tải feed này (và các bài viết nó liệt kê). Server mode: không được trỏ vào mạng nội bộ, trừ khi quản trị viên cho phép
+    (METIS_ALLOW_PRIVATE_URLS=1). Máy trạm không bị giới hạn."""
+    if url and url.strip() and net_safety.restrict_user_urls():
+        problem = net_safety.check_public_http_url(url.strip(), proxy_aware=True)
+        if problem:
+            raise HTTPException(status_code=400, detail=f"Feed URL not allowed in server mode: {problem}. "
+                                                        "An administrator can set METIS_ALLOW_PRIVATE_URLS=1 to allow internal feeds.")
+
+
 class CtiSourceToggleRequest(BaseModel):
     enabled: bool = True
 
@@ -4449,6 +4460,7 @@ def cti_source_add(req: CtiSourceAddRequest, _u: dict = Depends(require_role("an
     if not url:
         raise HTTPException(status_code=400,
                             detail="A valid http(s) feed URL is required")
+    _require_public_feed_url(url)
     host = cti_catalog_mod.feed_host(url) or url
     name = (req.name or "").strip()[:200] or host
     cat = (req.category or "").strip()
@@ -4480,6 +4492,7 @@ def cti_source_edit(source_id: str, req: CtiSourceEditRequest, _u: dict = Depend
     sid = (source_id or "").strip()
     if not sid:
         raise HTTPException(status_code=400, detail="source id is required")
+    _require_public_feed_url(req.feed_url)
     if not cti_db_mod.edit_source_details(sid, name=req.name, category=req.category, feed_url=req.feed_url):
         raise HTTPException(status_code=404, detail="Source not found or invalid data")
     return {"id": sid, "updated": True}
@@ -4494,6 +4507,7 @@ def cti_source_set_feed(source_id: str, req: CtiSourceFeedRequest, _u: dict = De
     if not cti_db_mod._validate_feed_url(req.feed_url):
         raise HTTPException(status_code=400,
                             detail="A valid http(s) feed URL is required")
+    _require_public_feed_url(req.feed_url)
     if not cti_db_mod.set_source_feed(sid, req.feed_url):
         raise HTTPException(status_code=404, detail="Unknown CTI source")
     return {"id": sid, "feed_url": req.feed_url.strip()}

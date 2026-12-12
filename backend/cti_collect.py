@@ -21,6 +21,7 @@ import feedparser
 import cti_config as cfg
 import cti_db as db
 import cti_extract as cx
+import net_safety
 
 logger = logging.getLogger("mantis.cti.collect")
 
@@ -175,7 +176,8 @@ def fetch_article(url: str):
     """GET article HTML (bounded). Returns (html, final_url) or (None, url)."""
     req = urllib.request.Request(url, headers={"User-Agent": cfg.CTI_USER_AGENT})
     try:
-        with urllib.request.urlopen(req, timeout=cfg.ARTICLE_TIMEOUT_SECONDS) as resp:
+        # Đường dẫn bài viết do feed liệt kê (kẻ tấn công điều khiển được): ở server mode không được dẫn máy chủ vào mạng nội bộ.
+        with net_safety.urlopen_untrusted(req, timeout=cfg.ARTICLE_TIMEOUT_SECONDS) as resp:
             ctype = (resp.headers.get("Content-Type") or "").lower()
             if "html" not in ctype and "xml" not in ctype and "text" not in ctype:
                 return None, url
@@ -208,7 +210,7 @@ class FeedLinkDiscoverer(HTMLParser):
 def _do_fetch_feed_with_discovery(url: str, timeout: int, max_discoveries: int) -> tuple[bytes, str]:
     req = urllib.request.Request(url, headers={"User-Agent": cfg.CTI_USER_AGENT})
     logger.info("[CTI] Fetching: %s", url)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with net_safety.urlopen_untrusted(req, timeout=timeout) as resp:
         final_url = resp.geturl()
         if final_url != url:
             logger.info("[CTI] HTTP 301/302 -> %s", final_url)

@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import os
 import json
@@ -7,13 +8,15 @@ from typing import Dict, Any, List, Optional, Tuple
 
 import requests
 
+import net_safety
+
 logger = logging.getLogger("mantis.misp")
 
 MISP_QUERY_MAX_RESULTS = 500
 MISP_API_TIMEOUT = 25
 MISP_LIVE_LIMIT = 50
 MISP_CACHE_TTL_SECONDS = 300
-_MISP_LIVE_CACHE: Dict[Tuple[str, str, str], Tuple[float, Dict[str, Any]]] = {}
+_MISP_LIVE_CACHE: Dict[Tuple[str, str, str, str], Tuple[float, Dict[str, Any]]] = {}
 
 
 def _first_env(*names: str) -> str:
@@ -53,6 +56,23 @@ def _resolve_verify_ssl(verify_ssl: Any = None) -> bool:
     return _boolish(verify_ssl, True)
 
 
+def _normalized_url(url: str) -> Tuple[str, str, str]:
+    parsed = urllib.parse.urlparse((url or "").strip())
+    return (parsed.scheme.lower(), (parsed.netloc or "").lower(), parsed.path.rstrip("/"))
+
+
+def _is_servers_misp(base_url: str) -> bool:
+    """True khi base_url chính là MISP do quản trị viên đặt bằng biến môi trường: đáng tin, kể cả khi nằm trong mạng nội bộ."""
+    env_url = _first_env("MISP_URL", "MANTIS_MISP_URL", "IOCINTEL_MISP_URL")
+    return bool(env_url) and _normalized_url(base_url) == _normalized_url(env_url)
+
+
+def _custom_url_in_server_mode(base_url: str) -> bool:
+    """Server mode: địa chỉ do người dùng chọn (khác MISP của máy chủ). Máy chủ không được gửi khóa MISP của tổ chức tới đó, không theo chuyển
+    hướng, và (trừ khi quản trị viên cho phép mạng nội bộ) chỉ gọi tới địa chỉ công cộng. Máy trạm giữ hành vi cũ."""
+    return bool(base_url) and net_safety.server_mode() and not _is_servers_misp(base_url)
+
+
 def _misp_headers(api_key: str) -> Dict[str, str]:
     return {
         "Authorization": api_key,
@@ -64,6 +84,13 @@ def _misp_headers(api_key: str) -> Dict[str, str]:
 
 def _misp_request(method: str, base_url: str, path: str, api_key: str, verify_ssl: bool, **kwargs) -> Any:
     url = f"{base_url}/{path.lstrip('/')}"
+    custom = _custom_url_in_server_mode(base_url)
+    if custom:
+        if net_safety.restrict_user_urls():
+            problem = net_safety.check_public_http_url(url, proxy_aware=True)
+            if problem:
+                raise ValueError(f"MISP URL not allowed in server mode: {problem}")
+        kwargs.setdefault("allow_redirects", False)
     headers = kwargs.pop("headers", {})
     merged_headers = _misp_headers(api_key)
     merged_headers.update(headers)
@@ -75,6 +102,8 @@ def _misp_request(method: str, base_url: str, path: str, api_key: str, verify_ss
         verify=verify_ssl,
         **kwargs,
     )
+    if custom and 300 <= int(getattr(resp, "status_code", 200) or 200) < 400:
+        raise RuntimeError(f"MISP answered with a redirect (HTTP {resp.status_code}); enter the final URL instead.")
     resp.raise_for_status()
     if not resp.text:
         return {}
@@ -333,18 +362,26 @@ def query_misp_ioc(indicator: str, query_type: str, misp_url: str = "", misp_key
         return {"error": "Empty indicator.", "configured": False}
 
     base_url = _resolve_misp_url(misp_url)
-    api_key = _resolve_misp_key(misp_key)
+    custom = _custom_url_in_server_mode(base_url)
+    # Địa chỉ do người dùng chọn chỉ đi cùng khóa của chính họ: khóa MISP của máy chủ chỉ được gửi tới địa chỉ MISP của máy chủ.
+    api_key = (misp_key or "").strip() if custom else _resolve_misp_key(misp_key)
     verify = _resolve_verify_ssl(verify_ssl)
+    not_configured = {"configured": False, "provider": "MISP", "passive_only": True, "read_only": True}
     if not base_url or not api_key:
+        if custom and base_url:
+            return {"error": "Enter your own MISP API key for this URL: the server's MISP key is only used with the server's own MISP URL.", **not_configured}
         return {
             "error": "MISP URL and API key are required. Configure them in Settings or set MISP_URL and MISP_API_KEY.",
-            "configured": False,
-            "provider": "MISP",
-            "passive_only": True,
-            "read_only": True,
+            **not_configured,
         }
+    if custom and net_safety.restrict_user_urls():
+        problem = net_safety.check_public_http_url(base_url, proxy_aware=True)
+        if problem:
+            return {"error": f"MISP URL not allowed in server mode: {problem}. An administrator can set MISP_URL on the server for an internal MISP.", **not_configured}
 
-    cache_key = (base_url, (query_type or "").lower(), value.lower())
+    # Khóa API là một phần của khóa bộ nhớ đệm: các khóa có quyền khác nhau không được dùng chung kết quả (chỉ băm, không lưu khóa).
+    key_fingerprint = hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:16]
+    cache_key = (base_url, (query_type or "").lower(), value.lower(), key_fingerprint)
     cached = _MISP_LIVE_CACHE.get(cache_key)
     now = time.time()
     if cached and now - cached[0] < MISP_CACHE_TTL_SECONDS:
