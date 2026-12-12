@@ -138,7 +138,7 @@ function makeApi() {
         queries: [], warnCalls: [], sightCalls: [], exports: [],
         inflight: new Map(), peakIocs: 0,
         plans: {}, // giá trị -> { nguồn -> dữ liệu | {__status, __detail|__body|__raw} | {__body200} | {__abort} | null (bị máy chủ bỏ qua) }
-        gate: null, gateFor: null, stixGate: null, warnGate: null,
+        gate: null, gateFor: null, stixGate: null, warnGate: null, sightGate: null,
         warn: {}, sightings: {}, warnStatus: 200, sightStatus: 200, stixStatus: 200,
     };
     // Giữ mọi yêu cầu truy vấn (của các giá trị trong `values`, hoặc tất cả) cho tới khi api.release().
@@ -158,6 +158,12 @@ function makeApi() {
         let release;
         api.warnGate = new Promise((resolve) => { release = resolve; });
         api.releaseWarn = () => { api.warnGate = null; release(); };
+    };
+    // Giữ phản hồi "đã thấy trong mạng": máy chủ này chậm hoặc treo thì bảng vẫn phải báo đúng trạng thái từng hàng.
+    api.holdSight = () => {
+        let release;
+        api.sightGate = new Promise((resolve) => { release = resolve; });
+        api.releaseSight = () => { api.sightGate = null; release(); };
     };
     api.handleQuery = async (route) => {
         const req = route.request();
@@ -202,13 +208,18 @@ function makeApi() {
             return undefined; // trang đã chuyển đi khi yêu cầu còn bị giữ
         }
     };
-    api.handleSighting = (route) => {
+    api.handleSighting = async (route) => {
         const body = JSON.parse(route.request().postData() || '{}');
         api.sightCalls.push(body.values);
-        if (api.sightStatus !== 200) return route.fulfill({ status: api.sightStatus, contentType: 'application/json', body: '{"detail":"x"}' });
-        const summaries = Object.fromEntries(body.values.map((v) => [v,
-            api.sightings[v] || { value: v, type: 'ip', count: 0, first_seen: null, last_seen: null, recent: [] }]));
-        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ summaries }) });
+        try {
+            if (api.sightGate) await api.sightGate;
+            if (api.sightStatus !== 200) return await route.fulfill({ status: api.sightStatus, contentType: 'application/json', body: '{"detail":"x"}' });
+            const summaries = Object.fromEntries(body.values.map((v) => [v,
+                api.sightings[v] || { value: v, type: 'ip', count: 0, first_seen: null, last_seen: null, recent: [] }]));
+            return await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ summaries }) });
+        } catch (_) {
+            return undefined; // trang đã chuyển đi khi yêu cầu còn bị giữ
+        }
     };
     api.handleStix = async (route) => {
         api.exports.push(JSON.parse(route.request().postData() || '{}'));
@@ -364,6 +375,40 @@ test('bulk-ioc.js trên Chromium thật', { timeout: 540000 }, async (t) => {
         const stixDone = () => page.waitForFunction(
             () => /^Đã xuất/.test((document.querySelector('[data-role="export-status"]') || {}).textContent || ''), null, { timeout: 10000 });
         const dialogClosed = () => page.waitForSelector('dialog.bulk-dialog:not([open])', { state: 'attached' });
+
+        // Chạy riêng vài ca khi sửa test: BULK_UI_ONLY='phần tên ca' node --test tests/js/bulk_ui.test.js (không đặt thì chạy hết).
+        if (process.env.BULK_UI_ONLY) {
+            const only = new RegExp(process.env.BULK_UI_ONLY);
+            const runSubtest = t.test.bind(t);
+            t.test = (name, ...rest) => (only.test(name) ? runSubtest(name, ...rest) : Promise.resolve());
+        }
+        // Bọc MetisVerdict.compute để thấy chính xác bulk-ioc.js đưa gì vào bộ đánh giá (kết quả từng nguồn và ngữ cảnh warninglist).
+        // Hàm này chạy trong trang (page.evaluate) nên không được dùng biến bên ngoài.
+        const spyCompute = () => {
+            window.__compute = [];
+            const original = window.MetisVerdict.compute;
+            window.MetisVerdict.compute = function (results, options) {
+                window.__compute.push({ results: JSON.parse(JSON.stringify(results)), options: JSON.parse(JSON.stringify(options || {})) });
+                return original.apply(this, arguments);
+            };
+        };
+        const computeCalls = () => page.evaluate(() => window.__compute);
+        // Ghi lại mọi hẹn giờ và mọi lần hủy hẹn giờ, để kiểm tra hẹn giờ chờ ngữ cảnh (1,5 giây) mà không dựa vào tốc độ máy.
+        const spyTimers = () => {
+            window.__timers = [];
+            window.__cleared = [];
+            const realSet = window.setTimeout;
+            window.setTimeout = function (fn, ms) {
+                const id = realSet.apply(this, arguments);
+                window.__timers.push({ id, ms });
+                return id;
+            };
+            const realClear = window.clearTimeout;
+            window.clearTimeout = function (id) {
+                window.__cleared.push(id);
+                return realClear.apply(this, arguments);
+            };
+        };
 
         await t.test('mở bằng nút: ô nhập được focus, phần tử ẩn thật sự không hiện, thuộc tính trợ năng đủ; Escape và bấm ra ngoài đóng; mở lại vẫn giữ nội dung', async () => {
             await boot();
@@ -757,8 +802,17 @@ test('bulk-ioc.js trên Chromium thật', { timeout: 540000 }, async (t) => {
                 a.sightings[MAL_IP] = { value: MAL_IP, type: 'ip', count: 2, first_seen: iso(Date.now() - 48 * HOUR), last_seen: lastSeen, recent: [] };
                 a.sightings[SUS_IP] = { value: SUS_IP, type: 'ip', count: 1, first_seen: null, last_seen: "=cmd|' /C calc'!A0", recent: [] };
             });
+            await page.evaluate(() => {
+                window.__saved = [];
+                const original = window.MetisExport.saveBlob;
+                window.MetisExport.saveBlob = function (blob, name) {
+                    window.__saved.push({ type: blob.type, name });
+                    return original.apply(this, arguments);
+                };
+            });
             const clickedAt = Date.now();
             const [download] = await Promise.all([page.waitForEvent('download'), page.click(role('export-csv'))]);
+            assert.deepStrictEqual((await page.evaluate(() => window.__saved)).map((s) => s.type), ['text/csv;charset=utf-8'], 'CSV được tạo với đúng kiểu MIME và bảng mã');
             const stamp = /^metis_bulk_(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})\.csv$/.exec(download.suggestedFilename());
             assert.ok(stamp, `tên tệp: ${download.suggestedFilename()}`);
             const named = new Date(Number(stamp[1]), Number(stamp[2]) - 1, Number(stamp[3]), Number(stamp[4]), Number(stamp[5]), Number(stamp[6])).getTime();
@@ -1126,6 +1180,8 @@ test('bulk-ioc.js trên Chromium thật', { timeout: 540000 }, async (t) => {
             await page.keyboard.press('Control+Enter');
             await sleep(100);
             assert.strictEqual(api.queries.length, 0);
+            assert.strictEqual(await page.isVisible(role('notice')), true);
+            assert.strictEqual(await text('notice'), 'Chưa sẵn sàng: màn tìm kiếm chưa nạp xong. Hãy tải lại trang.', 'bắt đầu bằng phím tắt khi thiếu cầu nối phải nêu đúng lý do');
 
             // cầu nối biến mất sau khi đã có xem trước: danh sách nguồn cũ không được để lại
             await boot();
@@ -1263,6 +1319,205 @@ test('bulk-ioc.js trên Chromium thật', { timeout: 540000 }, async (t) => {
             for (const cell of layout.cells) assert.ok(cell.left >= 0 && cell.right <= layout.inner, 'ô tràn ra ngoài màn hình');
             for (const b of layout.buttons) assert.ok(b.right <= layout.inner, `nút "${b.text}" tràn ra ngoài`);
             assert.deepStrictEqual(pageErrors, []);
+        });
+
+        // ── Bổ sung sau khi chạy kiểm thử đột biến: các nhánh lỗi mà các ca trên chưa phân biệt được ──────────────────
+
+        await t.test('HTTP 403 của một nguồn chỉ là lỗi của nguồn đó, không dừng cả đợt (chỉ 401 mới dừng)', async () => {
+            await run([SUS_IP, CLEAR_IP, MAL_IP, BAD_URL].join('\n'), (a) => {
+                scenario(a);
+                a.plans[SUS_IP] = { virustotal: { __status: 403, __detail: 'Tài khoản không có quyền' } };
+            });
+            assert.match(await text('status'), /^Xong 4\/4 IOC\./);
+            assert.strictEqual(await page.isVisible(role('notice')), false, 'không có thông báo phải đăng nhập lại');
+            const byIoc = Object.fromEntries((await rows()).map((r) => [r.ioc, r]));
+            assert.ok(Object.values(byIoc).every((r) => r.status === 'done'), 'không IOC nào bị hủy');
+            assert.strictEqual(byIoc[SUS_IP].metaTitle, 'VirusTotal: Tài khoản không có quyền');
+            assert.strictEqual(byIoc[MAL_IP].level, 'malicious');
+            assert.strictEqual(byIoc[BAD_URL].level, 'malicious', 'IOC xếp sau IOC bị 403 vẫn được tra cứu');
+        });
+
+        await t.test('lý do lỗi được gọn khoảng trắng và cắt ở 200 ký tự ngay khi nhận (chi tiết của máy chủ lẫn lỗi mạng), trước khi vào bộ đánh giá', async () => {
+            await boot({
+                mutate: (a) => {
+                    a.plans[CLEAR_IP] = {
+                        greynoise: { __status: 503, __detail: 'y'.repeat(500) },
+                        virustotal: { __status: 500, __detail: 'a   b\n\t c' },
+                    };
+                },
+                setup: () => {
+                    window.__compute = [];
+                    const original = window.MetisVerdict.compute;
+                    window.MetisVerdict.compute = function (results, options) {
+                        window.__compute.push({ results: JSON.parse(JSON.stringify(results)), options: JSON.parse(JSON.stringify(options || {})) });
+                        return original.apply(this, arguments);
+                    };
+                    const realFetch = window.fetch;
+                    window.fetch = function (url, init) {
+                        const body = init && typeof init.body === 'string' ? JSON.parse(init.body) : {};
+                        if (String(url).includes('/api/query/') && (body.sources || [])[0] === 'feodotracker') {
+                            return Promise.reject(new Error(`mạng ${'z'.repeat(500)}`)); // lỗi mạng mang thông điệp rất dài
+                        }
+                        return realFetch.apply(this, arguments);
+                    };
+                },
+            });
+            await open();
+            await fill(CLEAR_IP);
+            await start();
+            await finished();
+            const [call] = await computeCalls();
+            assert.strictEqual(call.results.greynoise.error, `${'y'.repeat(199)}…`, 'chi tiết dài bị cắt ở 200 ký tự, kết thúc bằng …');
+            assert.strictEqual(call.results.virustotal.error, 'a b c', 'khoảng trắng và xuống dòng được gộp');
+            assert.strictEqual(call.results.feodotracker.error.length, 200);
+            assert.ok(call.results.feodotracker.error.startsWith('mạng zzz') && call.results.feodotracker.error.endsWith('…'));
+        });
+
+        await t.test('ngữ cảnh warninglist (lành tính, thông tin và danh sách bị gạt sang bên) được chuyển nguyên cho bộ đánh giá', async () => {
+            await boot({
+                mutate: (a) => {
+                    a.warn[CLEAR_IP] = {
+                        type: 'ip',
+                        suppressed: ['tranco10k', 'danh-sach-la'],
+                        matches: [
+                            { list: 'rfc1918', label: 'Mạng riêng (RFC 1918)', kind: 'benign', text: 'Địa chỉ không định tuyến' },
+                            { list: 'tor', label: 'Tor exit node', kind: 'info', text: 'Nút thoát Tor' },
+                        ],
+                    };
+                },
+                setup: spyCompute,
+            });
+            await open();
+            await fill(CLEAR_IP);
+            await start();
+            await finished();
+            const [call] = await computeCalls();
+            assert.strictEqual(call.options.type, 'ip');
+            assert.deepStrictEqual(call.options.benignContext, [{ id: 'warninglist:rfc1918', label: 'Warninglist · Mạng riêng (RFC 1918)', text: 'Địa chỉ không định tuyến' }]);
+            assert.deepStrictEqual(call.options.infoContext, [{ id: 'warninglist:tor', label: 'Tor exit node', text: 'Nút thoát Tor' }]);
+            assert.deepStrictEqual(call.options.suppressedContext, [
+                { id: 'warninglist:tranco10k', label: 'Tranco top 10k' },
+                { id: 'warninglist:danh-sach-la', label: 'danh-sach-la' },
+            ]);
+        });
+
+        await t.test('bộ đánh giá hoặc bộ đọc ngữ cảnh ném lỗi: dòng đó thành "Không có dữ liệu" (hoặc vẫn có kết quả), cả đợt vẫn chạy tiếp', async () => {
+            await boot({
+                mutate: scenario,
+                setup: () => {
+                    const original = window.MetisVerdict.compute;
+                    window.MetisVerdict.compute = function (results) {
+                        if (results.feodotracker && results.feodotracker.found) throw new Error('đánh giá hỏng');
+                        return original.apply(this, arguments);
+                    };
+                },
+            });
+            await open();
+            await fill([MAL_IP, CLEAR_IP, SUS_IP].join('\n'));
+            await start();
+            await finished();
+            const byIoc = Object.fromEntries((await rows()).map((r) => [r.ioc, r]));
+            assert.deepStrictEqual([byIoc[MAL_IP].status, byIoc[MAL_IP].level, byIoc[MAL_IP].badge], ['done', 'nodata', 'Không có dữ liệu']);
+            assert.strictEqual(byIoc[CLEAR_IP].level, 'clear');
+            assert.strictEqual(byIoc[SUS_IP].level, 'suspicious');
+            assert.match(await text('status'), /^Xong 3\/3 IOC\./);
+
+            await boot({ setup: () => { window.MetisWarninglist.toContext = () => { throw new Error('ngữ cảnh hỏng'); }; } });
+            await open();
+            await fill(CLEAR_IP);
+            await start();
+            await finished();
+            const [only] = await rows();
+            assert.deepStrictEqual([only.status, only.level], ['done', 'clear'], 'ngữ cảnh chỉ là phần bổ sung: hỏng thì vẫn có kết quả');
+            assert.deepStrictEqual(pageErrors, []);
+        });
+
+        await t.test('IOC tới lượt sau cũng hiện "Đang tra cứu…" ngay khi bắt đầu hỏi, không đợi tới khi xong', async () => {
+            // Giữ cả phản hồi "đã thấy trong mạng": nếu không, lần vẽ lại khi phản hồi đó về sẽ che mất lỗi "quên báo trạng thái đang chạy".
+            await boot({ mutate: (a) => { scenario(a); a.hold([SUS_IP]); a.holdSight(); } });
+            await open();
+            await fill([CLEAR_IP, PART_IP, SUS_IP].join('\n'));
+            await start();
+            await waitUntil(() => (api.inflight.get(SUS_IP) || 0) > 0, 'yêu cầu của IOC thứ ba chưa tới máy chủ');
+            await waitUntil(async () => (await rows()).find((r) => r.ioc === SUS_IP).status === 'running', 'IOC thứ ba đã được hỏi nhưng bảng vẫn ghi "Chờ"');
+            const during = Object.fromEntries((await rows()).map((r) => [r.ioc, r]));
+            assert.deepStrictEqual([during[SUS_IP].badge, during[SUS_IP].spinner], ['Đang tra cứu…', true]);
+            assert.strictEqual(during[CLEAR_IP].status, 'done');
+            assert.strictEqual(api.sightGate !== null, true, 'phản hồi "đã thấy trong mạng" vẫn đang bị giữ');
+            api.release();
+            api.releaseSight();
+            await finished();
+        });
+
+        await t.test('hai IOC đầu cũng báo "Đang tra cứu…" ngay khi bắt đầu, dù máy chủ "đã thấy trong mạng" chưa trả lời', async () => {
+            await boot({ mutate: (a) => { scenario(a); a.hold(); a.holdSight(); } });
+            await open();
+            await fill([CLEAR_IP, PART_IP, SUS_IP].join('\n'));
+            await start();
+            await waitUntil(() => (api.inflight.get(CLEAR_IP) || 0) > 0 && (api.inflight.get(PART_IP) || 0) > 0, 'hai IOC đầu chưa tới máy chủ');
+            await waitUntil(async () => (await rows()).filter((r) => r.status === 'running').length === 2, 'hai IOC đầu đã được hỏi nhưng bảng vẫn ghi "Chờ"');
+            const during = await rows();
+            assert.deepStrictEqual(during.map((r) => r.status), ['running', 'running', 'pending']);
+            assert.deepStrictEqual(during.map((r) => r.spinner), [true, true, false]);
+            api.release();
+            api.releaseSight();
+            await finished();
+        });
+
+        await t.test('hẹn giờ chờ ngữ cảnh 1,5 giây luôn được hủy khi xong, và không được tạo ra cho IOC đã bị hủy từ trước', async () => {
+            await boot({ mutate: scenario, setup: spyTimers });
+            await open();
+            await fill([CLEAR_IP, MAL_IP].join('\n'));
+            await start();
+            await finished();
+            const normal = await page.evaluate(() => ({ waits: window.__timers.filter((x) => x.ms === 1500).map((x) => x.id), cleared: window.__cleared }));
+            assert.strictEqual(normal.waits.length, 2, 'mỗi IOC chờ ngữ cảnh đúng một lần');
+            for (const id of normal.waits) assert.ok(normal.cleared.includes(id), `hẹn giờ ${id} chưa được hủy sau khi xong`);
+
+            await boot({ mutate: (a) => { scenario(a); a.hold(); }, setup: spyTimers });
+            await open();
+            await fill([CLEAR_IP, MAL_IP].join('\n'));
+            await start();
+            await waitUntil(() => api.queries.length >= 2, 'chưa có yêu cầu nào tới máy chủ');
+            await page.click(role('cancel'));
+            api.release();
+            await finished();
+            assert.deepStrictEqual((await rows()).map((r) => r.level), ['cancelled', 'cancelled']);
+            const waits = await page.evaluate(() => window.__timers.filter((x) => x.ms === 1500).length);
+            assert.strictEqual(waits, 0, 'IOC đã bị hủy khi các nguồn đang trả lời thì không còn chờ ngữ cảnh warninglist');
+        });
+
+        await t.test('bắt đầu bằng phím tắt ngay sau khi gõ (xem trước chưa kịp cập nhật) vẫn tra cứu đúng nội dung ô nhập', async () => {
+            await boot({ mutate: scenario });
+            await open();
+            await page.$eval(role('text'), (node, value) => { node.value = value; }, SUS_IP); // gán thẳng, không phát sự kiện input: xem trước chưa biết
+            assert.strictEqual(await text('preview'), 'Chưa có IOC nào. Dán danh sách vào ô trên.');
+            await page.focus(role('text'));
+            await page.keyboard.press('Control+Enter');
+            await finished();
+            assert.deepStrictEqual((await rows()).map((r) => r.ioc), [SUS_IP]);
+            assert.ok(api.queries.length > 0 && api.queries.every((q) => q.value === SUS_IP));
+        });
+
+        await t.test('đang chạy dở thì chưa xuất được dù đã có IOC xong: đổi cách sắp xếp hay đóng rồi mở lại hộp thoại giữa chừng không bật nút xuất', async () => {
+            await boot({ mutate: (a) => { scenario(a); a.hold([SUS_IP]); } });
+            await open();
+            await fill([MAL_IP, SUS_IP].join('\n'));
+            await start();
+            await waitUntil(async () => (await rows()).find((r) => r.ioc === MAL_IP).status === 'done', 'IOC đầu chưa xong');
+            const exportLocked = () => page.evaluate(() => ({
+                csv: document.querySelector('[data-role="export-csv"]').disabled,
+                stix: document.querySelector('[data-role="export-stix"]').disabled,
+            }));
+            await page.click(role('sort'));
+            assert.deepStrictEqual(await exportLocked(), { csv: true, stix: true });
+            await page.keyboard.press('Escape');
+            await dialogClosed();
+            await open();
+            assert.deepStrictEqual(await exportLocked(), { csv: true, stix: true });
+            api.release();
+            await finished();
+            assert.deepStrictEqual(await exportLocked(), { csv: false, stix: false }, 'xong rồi thì xuất được');
         });
 
         assert.deepStrictEqual(pageErrors, [], 'không có lỗi JavaScript nào trong toàn bộ phiên');

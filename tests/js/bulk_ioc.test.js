@@ -203,6 +203,93 @@ test('đầu vào rỗng, null, không phải chuỗi, và bộ phân loại né
     assert.strictEqual(noValue.skipped[0].reason, 'invalid');
 });
 
+// ── Nhánh biên của bộ tách (bổ sung sau khi chạy kiểm thử đột biến) ────────────────────────────────────────────
+
+// Bộ phân loại "phản chiếu": giá trị trả về chính là mục đã được làm sạch, nên so sánh được từng bước của cleanToken.
+const ECHO = { classify: (t) => ({ type: 'domain', value: t }), normalize: (type, v) => v };
+const cleaned = (text) => plain(B.parseList(text, ECHO)).items.map((i) => i.value);
+// Viết bằng mã ký tự để công cụ soạn thảo không thể chuyển chúng thành ký tự vô hình trong tệp.
+const ZERO_WIDTH = [0x200b, 0x200c, 0x200d, 0x2060, 0xfeff].map((code) => String.fromCharCode(code));
+
+test('tùy chọn limit chỉ nhận số nguyên dương; 0, số âm, số lẻ, chuỗi, NaN, vô cực hay null quay về mặc định', () => {
+    const list = '203.0.113.1\n203.0.113.2\n203.0.113.3';
+    for (const limit of [0, -1, 2.5, '2', NaN, Infinity, null]) {
+        const r = parse(list, { limit });
+        assert.strictEqual(r.items.length, 3, `limit=${String(limit)}`);
+        assert.strictEqual(r.truncated, 0, `limit=${String(limit)}`);
+    }
+    const one = parse(list, { limit: 1 });
+    assert.strictEqual(one.items.length, 1);
+    assert.strictEqual(one.truncated, 2);
+});
+
+test('mọi ký tự rộng bằng không (U+200B, U+200C, U+200D, U+2060, BOM) nằm GIỮA mục đều bị bỏ trước khi phân loại', () => {
+    for (const ch of ZERO_WIDTH) {
+        const code = ch.charCodeAt(0).toString(16);
+        const r = parse(`203.0.113.${ch}7\nevil${ch}.example`);
+        assert.deepStrictEqual(values(r), ['ip:203.0.113.7', 'domain:evil.example'], `U+${code}`);
+    }
+});
+
+test('đầu vào dài hơn 200.000 ký tự chỉ được đọc phần đầu và báo đã cắt; đúng 200.000 thì đọc hết, không báo', () => {
+    const head = `203.0.113.1${' '.repeat(200000 - 11)}`;
+    assert.strictEqual(head.length, 200000);
+    const exact = parse(head);
+    assert.strictEqual(exact.clipped, false, 'đúng bằng giới hạn thì chưa phải cắt');
+    const over = parse(`${head}\n203.0.113.2`);
+    assert.strictEqual(over.clipped, true);
+    assert.deepStrictEqual(values(over), ['ip:203.0.113.1'], 'phần sau ký tự thứ 200.000 không được đọc');
+    const lastChar = parse(`${head}x`);
+    assert.strictEqual(lastChar.clipped, true, 'dài hơn giới hạn một ký tự cũng là đã cắt');
+});
+
+test('mọi kiểu xuống dòng (CRLF, CR cũ của Mac, LF) đều ngắt dòng: chú thích không nuốt dòng kế tiếp', () => {
+    const r = parse('# danh sách\r203.0.113.1 # c2\r\n// ghi chú\r203.0.113.2\n203.0.113.3');
+    assert.deepStrictEqual(values(r), ['ip:203.0.113.1', 'ip:203.0.113.2', 'ip:203.0.113.3']);
+});
+
+test('hash được viết thường sau chuẩn hóa kể cả khi hàm chuẩn hóa không làm việc đó', () => {
+    const r = plain(B.parseList(MD5.toUpperCase(), { classify: (t) => ({ type: 'hash', value: t }), normalize: (type, v) => v }));
+    assert.strictEqual(r.items[0].value, MD5);
+});
+
+test('khóa loại trùng gồm cả loại: cùng một giá trị nhưng khác loại là hai IOC khác nhau', () => {
+    const deps = { classify: (t) => ({ type: t.startsWith('u') ? 'url' : 'domain', value: 'same.example' }), normalize: (type, v) => v };
+    const r = plain(B.parseList('d1\nu1\nd2\nu2', deps));
+    assert.deepStrictEqual(r.items.map((i) => i.type), ['domain', 'url']);
+    assert.strictEqual(r.duplicates, 2);
+});
+
+test('làm sạch từng mục: bỏ lớp bao nhiều tầng, dấu câu cuối, ngoặc thừa; giữ ngoặc cân bằng và [.] ở giữa hay đầu mục', () => {
+    const cases = [
+        ['("evil.example")', 'evil.example'], // ngoặc rồi nháy: cần hai vòng
+        ['(("evil.example"))', 'evil.example'], // ba vòng
+        ['<"(evil.example)">.', 'evil.example'], // ba lớp và dấu chấm
+        ['evil.example!', 'evil.example'],
+        ['evil.example?!', 'evil.example'],
+        ['evil.example.,;', 'evil.example'],
+        ['(evil.example', 'evil.example'], // ngoặc mở thừa
+        ['[evil.example', 'evil.example'],
+        ['{evil.example', 'evil.example'],
+        ['evil.example)', 'evil.example'], // ngoặc đóng thừa
+        ['wiki/Foo_(bar)', 'wiki/Foo_(bar)'], // cặp ngoặc cân bằng được giữ
+        ['[.]evil.example', '[.]evil.example'], // ngoặc mở ở đầu đã có ngoặc đóng: không phải ngoặc thừa
+        ['evil[.]example', 'evil[.]example'],
+        ['"quoted"', 'quoted'],
+    ];
+    for (const [input, expected] of cases) assert.deepStrictEqual(cleaned(input), [expected], input);
+});
+
+test('raw: mục hợp lệ giữ tối đa 200 ký tự, mục bị bỏ qua tối đa 80; bị cắt thì kết thúc bằng …, ngắn thì giữ nguyên', () => {
+    const url = `http://a.example/${'p'.repeat(300)}`;
+    const r = parse(`${url}\n${'x'.repeat(100)}\n203.0.113.1`);
+    assert.strictEqual(r.items[0].raw, `${url.slice(0, 199)}…`);
+    assert.strictEqual(r.skipped[0].raw, `${'x'.repeat(79)}…`);
+    assert.strictEqual(r.items[1].raw, '203.0.113.1');
+    const edge = parse('x'.repeat(80));
+    assert.strictEqual(edge.skipped[0].raw, 'x'.repeat(80), 'đúng 80 ký tự thì không cắt');
+});
+
 // ── MetisBridge (mã thật trong app.js) ────────────────────────────────────────
 
 test('MetisBridge.requestValue chuẩn hóa như performSearch: domain/ip/url qua hàm chuẩn hóa, hash viết thường', () => {
@@ -283,6 +370,8 @@ test('csvCell: ô bắt đầu bằng = + - @ tab CR được thêm dấu \' đ�
     assert.strictEqual(B.csvCell('=HYPERLINK("http://x","y")'), '"\'=HYPERLINK(""http://x"",""y"")"');
     assert.strictEqual(B.csvCell('a,b'), '"a,b"');
     assert.strictEqual(B.csvCell('dòng 1\ndòng 2'), '"dòng 1\ndòng 2"');
+    assert.strictEqual(B.csvCell('a\rb'), '"a\rb"', 'CR giữa ô cũng phải được trích dẫn, nếu không Excel tách thành hai dòng');
+    assert.strictEqual(B.csvCell('a\r\nb'), '"a\r\nb"');
     assert.strictEqual(B.csvCell('nói "xin chào"'), '"nói ""xin chào"""');
     assert.strictEqual(B.csvCell('bình thường'), 'bình thường');
     assert.strictEqual(B.csvCell(0), '0');
@@ -365,6 +454,39 @@ test('tally đếm theo trạng thái, độc hại, đáng ngờ và số IOC c
     assert.deepStrictEqual(t, { total: 6, done: 3, cancelled: 1, running: 1, pending: 1, malicious: 1, suspicious: 1, withErrors: 1 });
 });
 
+test('sortRows: "không có nguồn" và "không có dữ liệu" cùng hạng; mức lạ xếp cuối; chưa có verdict tính điểm 0', () => {
+    const names = (list) => list.map((r) => r.value).join('');
+    const nosource = row({ index: 0, value: 'a', noSources: true });
+    const nodata = row({ index: 1, value: 'b' });
+    assert.strictEqual(names(B.sortRows([nodata, nosource], 'severity')), 'ab', 'cùng hạng thì theo thứ tự nhập, không phải theo loại');
+    assert.strictEqual(names(B.sortRows([nosource, nodata], 'severity')), 'ab');
+
+    const mystery = row({ index: 2, value: 'c', verdict: verdict({ level: 'mystery', score: 0.99 }) });
+    const pending = row({ index: 3, value: 'd', status: 'pending' });
+    assert.strictEqual(names(B.sortRows([mystery, pending, nodata, nosource], 'severity')), 'abdc', 'mức lạ xếp sau cả trạng thái chờ');
+
+    const without = row({ index: 4, value: 'x', status: 'pending' });
+    const withScore = row({ index: 5, value: 'y', status: 'pending', verdict: verdict({ score: 0.5 }) });
+    assert.strictEqual(names(B.sortRows([without, withScore], 'severity')), 'yx', 'dòng chưa có verdict được tính điểm 0 nên đứng sau dòng có điểm');
+});
+
+test('sortRows: cùng mức, cùng điểm thì theo thứ tự nhập dù mảng đầu vào bị đảo ngược', () => {
+    const rows = ['a', 'b', 'c', 'd'].map((value, index) => row({ index, value, verdict: verdict({ level: 'malicious', score: 0.9 }) }));
+    const names = (list) => list.map((r) => r.value).join('');
+    assert.strictEqual(names(B.sortRows(rows.slice().reverse(), 'severity')), 'abcd');
+    assert.strictEqual(names(B.sortRows([rows[2], rows[0], rows[3], rows[1]], 'severity')), 'abcd');
+});
+
+test('tally bỏ qua trạng thái lạ: không tạo khóa mới, không đụng vào thuộc tính thừa kế của đối tượng', () => {
+    const t = plain(B.tally([row({ status: 'weird' }), row({ status: 'toString' }), row({ status: 'constructor' }), row({ status: 'pending' })]));
+    assert.deepStrictEqual(t, { total: 4, done: 0, cancelled: 0, running: 0, pending: 1, malicious: 0, suspicious: 0, withErrors: 0 });
+});
+
+test('toCsv: mức lạ giữ nguyên chữ của mức làm nhãn thay vì để trống', () => {
+    const csv = B.toCsv([row({ verdict: verdict({ level: 'mystery' }) })]);
+    assert.ok(csv.split('\r\n')[1].startsWith('203.0.113.9,ip,mystery,mystery,'), csv);
+});
+
 test('nhãn mức lấy từ MetisVerdict.LEVELS nên banner và bảng luôn dùng cùng một chữ', () => {
     const csv = B.toCsv([row({ verdict: verdict({ level: 'benign_likely' }) })]);
     assert.ok(csv.includes(`,benign_likely,${V.LEVELS.benign_likely},`), csv);
@@ -411,6 +533,33 @@ test('runPool: signal bị hủy thì không bắt đầu việc mới; danh sá
     let one = 0;
     await B.runPool([1, 2, 3], async () => { one += 1; }, { concurrency: 0 });
     assert.strictEqual(one, 3, 'concurrency không hợp lệ về 1');
+});
+
+test('runPool: concurrency âm hay nhỏ hơn 1 vẫn chạy hết từng việc một; không truyền tùy chọn thì mặc định chạy tuần tự', async () => {
+    const track = () => {
+        const state = { done: 0, running: 0, peak: 0 };
+        state.worker = async () => {
+            state.running += 1;
+            state.peak = Math.max(state.peak, state.running);
+            await sleep(1);
+            state.running -= 1;
+            state.done += 1;
+        };
+        return state;
+    };
+    for (const concurrency of [-2, 0.5, NaN, undefined, null]) {
+        const s = track();
+        await B.runPool([1, 2, 3], s.worker, { concurrency });
+        assert.strictEqual(s.done, 3, `concurrency=${String(concurrency)}`);
+        assert.strictEqual(s.peak, 1, `concurrency=${String(concurrency)}`);
+    }
+    const bare = track();
+    await B.runPool([1, 2, 3], bare.worker);
+    assert.strictEqual(bare.done, 3);
+    assert.strictEqual(bare.peak, 1, 'không có tùy chọn thì chỉ một việc mỗi lần');
+    const empty = track();
+    await B.runPool([1, 2, 3], empty.worker, {});
+    assert.strictEqual(empty.peak, 1);
 });
 
 // ── Nối dây tĩnh ──────────────────────────────────────────────────────────────
