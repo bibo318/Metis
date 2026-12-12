@@ -11523,6 +11523,7 @@ i.spinner {
     margin: auto; /* `* { margin: 0 }` ở đầu tệp sẽ làm hộp thoại dính góc trên bên trái nếu thiếu dòng này */
     padding: 0;
     width: min(1120px, calc(100vw - 24px));
+    max-width: none; /* mặc định của <dialog> là calc(100% - 6px - 2em) và sẽ chặn chiều rộng đã đặt ở màn hẹp */
     max-height: calc(100vh - 24px);
     overflow: hidden;
     border: 1px solid var(--border-light);

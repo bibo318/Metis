@@ -885,6 +885,14 @@ test('bulk-ioc.js trên Chromium thật', { timeout: 540000 }, async (t) => {
             assert.strictEqual(byValue[WEAK_IP], 'weak');
             assert.strictEqual(byValue[SHA384], 'clear', 'hash 96 ký tự vẫn tra cứu được (3 nguồn sạch)');
 
+            // Ghi lại đúng thứ bulk giao cho mô-đun xuất (trước khi mô-đun đó tự chuẩn hóa): chỉ ba giá trị malicious/suspicious/unknown,
+            // không được lọt tên mức nội bộ như weak, clear, benign_likely.
+            await page.evaluate(() => {
+                const exporter = window.MetisExport;
+                const real = exporter.exportStix;
+                window.__stixItems = [];
+                exporter.exportStix = function (items) { window.__stixItems.push(JSON.parse(JSON.stringify(items))); return real.apply(this, arguments); };
+            });
             await page.selectOption(role('tlp'), 'amber');
             await page.click(role('export-stix'));
             await stixDone();
@@ -910,6 +918,13 @@ test('bulk-ioc.js trên Chromium thật', { timeout: 540000 }, async (t) => {
                 tlp: 'amber', source_name: 'Metis bulk lookup', include_sightings: true,
             });
             assert.strictEqual(await page.evaluate(() => window.MetisExport.getSightingsPreference()), true);
+            assert.deepStrictEqual(await page.evaluate(() => window.__stixItems), [
+                [{ value: MAL_IP, verdict: 'malicious' }, { value: SUS_IP, verdict: 'suspicious' }],
+                [
+                    { value: MAL_IP, verdict: 'malicious' }, { value: SUS_IP, verdict: 'suspicious' }, { value: WEAK_IP, verdict: 'unknown' },
+                    { value: CLEAR_IP, verdict: 'unknown' }, { value: PRIVATE_IP, verdict: 'unknown' },
+                ],
+            ], 'bulk chỉ giao ba giá trị đánh giá của STIX, không giao tên mức nội bộ');
         });
 
         await t.test('TLP và tùy chọn sighting được nhớ cho lần mở sau, kể cả sau khi tải lại trang', async () => {
@@ -1307,6 +1322,7 @@ test('bulk-ioc.js trên Chromium thật', { timeout: 540000 }, async (t) => {
             });
             assert.ok(layout.page <= layout.inner, `trang tràn ngang: ${layout.page} > ${layout.inner}`);
             assert.ok(layout.dialog.left >= 0 && layout.dialog.right <= layout.inner, JSON.stringify(layout.dialog));
+            assert.ok(layout.dialog.right - layout.dialog.left >= layout.inner - 16, `hộp thoại phải rộng gần hết màn hình điện thoại để các thẻ không bị bó hẹp: ${JSON.stringify(layout.dialog)}`);
             assert.strictEqual(layout.wrapOverflow, 0, 'bảng không có thanh cuộn ngang');
             assert.strictEqual(layout.wrapOverflowY, 'visible');
             assert.strictEqual(layout.wrapMaxHeight, 'none');
@@ -1557,6 +1573,51 @@ test('bulk-ioc.js trên Chromium thật', { timeout: 540000 }, async (t) => {
             await run([CLEAR_IP].join('\n'), scenario);
             const button = await page.$eval(`${role('row')}[data-index="0"] ${role('open-row')}`, (b) => ({ title: b.title, label: b.getAttribute('aria-label'), text: b.textContent }));
             assert.deepStrictEqual(button, { title: 'Mở trong màn tìm kiếm để xem đầy đủ từng nguồn', label: `Mở ${CLEAR_IP} trong màn tìm kiếm`, text: 'Chi tiết' });
+        });
+
+        await t.test('nguồn không có nhãn: phần xem trước ghi mã nguồn thay cho nhãn, nguồn vẫn được hỏi như thường', async () => {
+            await boot();
+            await page.evaluate(() => {
+                const real = window.MetisBridge.sourcesFor;
+                window.MetisBridge.sourcesFor = (type) => real(type).map((s) => (s.id === 'virustotal' || s.id === 'threatfox' ? { id: s.id } : s));
+            });
+            await open();
+            await fill(CLEAR_IP);
+            await expectText('sources', 'Nguồn sẽ hỏi · IP: virustotal, Feodo Tracker, AbuseIPDB, GreyNoise, threatfox, Criminal IP');
+            await start();
+            await finished();
+            assert.deepStrictEqual(api.queries.filter((q) => q.value === CLEAR_IP).map((q) => q.source).sort(), [...IP_SOURCES].sort(), 'hỏi theo mã nguồn, không phụ thuộc nhãn');
+            assert.deepStrictEqual(pageErrors, []);
+        });
+
+        await t.test('đợt chưa xong: dù nút xuất bị mở khóa ngoài ý muốn, bấm vào cũng không xuất hay báo gì (hàm tự kiểm tra trạng thái)', async () => {
+            await boot({ mutate: (a) => { scenario(a); a.hold(); } });
+            await open();
+            await fill(FULL_LIST);
+            await start();
+            await waitUntil(() => api.peakIocs >= 1, 'chưa có IOC nào được hỏi');
+            const calls = await page.evaluate(() => {
+                const exporter = window.MetisExport;
+                const counts = { stix: 0, file: 0 };
+                const realStix = exporter.exportStix;
+                const realSave = exporter.saveBlob;
+                exporter.exportStix = function () { counts.stix += 1; return realStix.apply(this, arguments); };
+                exporter.saveBlob = function () { counts.file += 1; return realSave.apply(this, arguments); };
+                for (const name of ['export-stix', 'export-csv']) {
+                    const button = document.querySelector(`[data-role="${name}"]`);
+                    button.disabled = false; // giả lập mã khác mở khóa nút (hoặc cuộc đua giữa hai lần vẽ lại thanh công cụ)
+                    button.click();
+                }
+                return counts;
+            });
+            await sleep(150);
+            assert.deepStrictEqual(calls, { stix: 0, file: 0 });
+            assert.strictEqual(api.exports.length, 0, 'không gửi yêu cầu xuất STIX');
+            assert.strictEqual(await text('export-status'), '', 'không có thông báo xuất nào');
+            api.release();
+            await finished();
+            assert.strictEqual(await page.$eval(role('export-stix'), (n) => n.disabled), false, 'xong đợt thì xuất được bình thường');
+            assert.deepStrictEqual(pageErrors, []);
         });
 
         await t.test('màn rất hẹp (320 px): tên mã độc dài không có chỗ ngắt được bẻ xuống dòng trong ô tóm tắt, không tràn ngang ra ngoài thẻ', async () => {

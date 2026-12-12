@@ -320,6 +320,8 @@ test('MetisBridge.sourcesFor: nguồn có quyền truy cập, trừ nguồn đã
             { id: 'greynoise', label: 'GreyNoise', key: 'greynoise' }, // có quyền, nhưng người dùng đã bỏ chọn
             { id: 'urlscan', label: 'urlscan.io', key: null }, // có quyền, nhưng ô bị khóa
             { id: 'shodan', key: null }, // thiếu nhãn thì lấy id
+            null, // phần tử hỏng trong bảng nguồn không được làm cả cầu nối ném lỗi
+            { label: 'Thiếu mã', key: null }, // không có id thì không thể hỏi nguồn này
         ],
     };
     const access = (src) => !src.key || src.key === 'vt' || src.key === 'greynoise';

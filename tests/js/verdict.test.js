@@ -755,6 +755,10 @@ test('providers: bảng nhà cung cấp công khai khớp với những gì comp
         assert.ok(typeof p.label === 'string' && p.label.length > 0, `${p.id} thiếu nhãn`);
     }
     assert.strictEqual(new Set(table.map((p) => p.id)).size, table.length, 'id nhà cung cấp phải duy nhất');
+    assert.deepStrictEqual(Object.fromEntries(table.map((p) => [p.id, p.label])), {
+        feodotracker: 'Feodo Tracker', malwarebazaar: 'MalwareBazaar', urlhaus: 'URLhaus', threatfox: 'ThreatFox',
+        virustotal: 'VirusTotal', abuseipdb: 'AbuseIPDB', greynoise: 'GreyNoise', criminalip: 'Criminal IP',
+    }, 'nhãn hiển thị là tên nguồn, không phải mã nội bộ');
 });
 
 test('app.js ghi nhận kết quả vào banner và index.html nạp verdict.js trước app.js', () => {

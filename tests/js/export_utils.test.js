@@ -27,7 +27,7 @@ function fakeDoc(title) {
     return doc;
 }
 
-function load({ fetchImpl, openImpl, navigatorImpl } = {}) {
+function load({ fetchImpl, openImpl, navigatorImpl, storage } = {}) {
     const created = [];
     const blobs = [];
     const opened = [];
@@ -62,7 +62,7 @@ function load({ fetchImpl, openImpl, navigatorImpl } = {}) {
             revokeObjectURL: (u) => revoked.push(u),
         }),
         ...(navigatorImpl ? { navigator: navigatorImpl } : {}),
-        localStorage: { getItem: () => null, setItem() {} },
+        localStorage: storage || { getItem: () => null, setItem() {} },
         setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
         Promise, Number, Math, String, Array, JSON, Blob, console, encodeURIComponent, decodeURIComponent,
     };
@@ -173,6 +173,46 @@ test('TLP: nhận white/clear/green/amber/red, còn lại là không gắn TLP',
     assert.strictEqual(api.normalizeTlp('CLEAR'), 'white');
     for (const ok of ['white', 'green', 'amber', 'red']) assert.strictEqual(api.normalizeTlp(` ${ok.toUpperCase()} `), ok);
     for (const bad of ['', null, undefined, 'purple', 'amber+strict', 'TLP:RED']) assert.strictEqual(api.normalizeTlp(bad), '');
+});
+
+test('lựa chọn xuất được nhớ: TLP chuẩn hóa cả khi ghi lẫn khi đọc, sighting là cờ 1/0, kho bị chặn không gây lỗi', () => {
+    const store = new Map();
+    const storage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, v) };
+    const { api } = load({ fetchImpl: async () => response(), storage });
+
+    assert.strictEqual(api.getTlpPreference(), '', 'chưa lưu gì thì không gắn TLP');
+    api.setTlpPreference(' AMBER ');
+    assert.strictEqual(store.get('metis_stix_tlp'), 'amber', 'ghi bản đã chuẩn hóa');
+    assert.strictEqual(api.getTlpPreference(), 'amber');
+    api.setTlpPreference('purple');
+    assert.strictEqual(store.get('metis_stix_tlp'), '', 'mức lạ được ghi thành "không gắn TLP"');
+
+    // Kho có thể do bản cũ hoặc người dùng sửa tay: đọc ra vẫn phải qua chuẩn hóa, không trả nguyên văn.
+    store.set('metis_stix_tlp', ' GREEN ');
+    assert.strictEqual(api.getTlpPreference(), 'green');
+    store.set('metis_stix_tlp', 'CLEAR');
+    assert.strictEqual(api.getTlpPreference(), 'white');
+    for (const bad of ['TLP:RED', 'purple', 'amber+strict', '0']) {
+        store.set('metis_stix_tlp', bad);
+        assert.strictEqual(api.getTlpPreference(), '', `giá trị lạ "${bad}" bị bỏ`);
+    }
+
+    assert.strictEqual(api.getSightingsPreference(), false, 'mặc định không kèm sighting');
+    api.setSightingsPreference(true);
+    assert.strictEqual(store.get('metis_stix_sightings'), '1');
+    assert.strictEqual(api.getSightingsPreference(), true);
+    api.setSightingsPreference(false);
+    assert.strictEqual(store.get('metis_stix_sightings'), '0');
+    assert.strictEqual(api.getSightingsPreference(), false, '"0" là đã tắt, không phải đã bật');
+    store.set('metis_stix_sightings', 'true');
+    assert.strictEqual(api.getSightingsPreference(), false, 'chỉ đúng "1" mới là bật');
+
+    const blocked = { getItem() { throw new Error('bị chặn'); }, setItem() { throw new Error('bị chặn'); } };
+    const { api: blockedApi } = load({ fetchImpl: async () => response(), storage: blocked });
+    assert.strictEqual(blockedApi.getTlpPreference(), '');
+    assert.strictEqual(blockedApi.getSightingsPreference(), false);
+    assert.doesNotThrow(() => blockedApi.setTlpPreference('red'));
+    assert.doesNotThrow(() => blockedApi.setSightingsPreference(true));
 });
 
 test('stixSupports: chỉ IP, domain, URL và hash có độ dài STIX hỗ trợ', () => {
