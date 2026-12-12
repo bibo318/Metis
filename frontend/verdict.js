@@ -452,16 +452,23 @@
         if (button) button.dataset.verdict = verdict ? verdict.stixVerdict : 'unknown';
     }
 
-    function update(wrapper, index, options) {
+    // Đánh giá hiện tại của một kết quả (kèm ngữ cảnh warninglist nếu đã có) mà không đụng tới DOM:
+    // Lịch sử tra cứu dùng để lưu kèm bản tóm tắt đúng với banner người dùng đã thấy.
+    function peek(wrapper, options) {
         if (!wrapper) return null;
         const results = resultStore.get(wrapper) || {};
         const context = contextStore.get(wrapper) || {};
-        const verdict = compute(results, {
+        return compute(results, {
             type: (options && options.type) || results.type || context.type || '',
             benignContext: context.benign || [],
             infoContext: context.info || [],
             suppressedContext: context.suppressed || [],
         });
+    }
+
+    function update(wrapper, index, options) {
+        if (!wrapper) return null;
+        const verdict = peek(wrapper, options);
         renderBanner(wrapper, index, verdict);
         syncExportVerdict(wrapper, verdict);
         return verdict;
@@ -472,6 +479,7 @@
         record,
         setContext,
         setBenignContext,
+        peek,
         update,
         LEVELS,
         thresholds: { malicious: MALICIOUS_AT, suspicious: SUSPICIOUS_AT, minObservedForClear: MIN_OBSERVED_FOR_CLEAR },

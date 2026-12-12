@@ -5489,6 +5489,71 @@ button.todays-row {
     line-height: 1.45;
 }
 
+/* Lịch sử tra cứu: thanh lọc và chip đánh giá (cùng bảng màu với banner verdict, luôn kèm nhãn chữ). */
+.hist-filterbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.hist-filter-input {
+    flex: 1 1 260px;
+    min-width: 0;
+    min-height: 34px;
+    padding: 6px 10px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 6px;
+    color: var(--text-main);
+    font-family: var(--font-mono);
+    font-size: 0.85rem;
+}
+
+.hist-filter-select {
+    min-height: 34px;
+    max-width: 100%;
+    padding-left: 10px;
+    font-size: 0.85rem;
+}
+
+.hist-filter-input:focus-visible,
+.hist-filter-select:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+
+.hist-filter-count {
+    color: var(--text-muted);
+    font-size: 0.78rem;
+    white-space: nowrap;
+}
+
+.hist-verdict-chip {
+    --verdict-color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 9px;
+    border: 1px solid var(--verdict-color);
+    border-radius: 999px;
+    color: var(--verdict-color);
+    font-family: var(--font-ui);
+    font-size: 0.72rem;
+    font-weight: 700;
+    white-space: nowrap;
+    flex-shrink: 0;
+    cursor: help;
+}
+
+.hist-verdict-chip[data-level="malicious"] { --verdict-color: #ff4757; }
+.hist-verdict-chip[data-level="suspicious"] { --verdict-color: #f59e0b; }
+.hist-verdict-chip[data-level="weak"] { --verdict-color: #eab308; }
+.hist-verdict-chip[data-level="benign_likely"] { --verdict-color: #22c55e; }
+.hist-verdict-chip[data-level="clear"] { --verdict-color: #60a5fa; }
+
+
 @media (max-width: 640px) {
     .verdict-signal {
         grid-template-columns: 100px 1fr 40px;

@@ -1660,9 +1660,15 @@
 
                         </div>
 
+                        <div id="history-filterbar" class="hist-filterbar">
+                            <input id="history-filter-input" class="hist-filter-input" type="search" autocomplete="off" spellcheck="false"
+                                placeholder="Lọc theo IOC (ví dụ 203.0.113 hoặc evil.example)" aria-label="Lọc lịch sử tra cứu">
+                            <select id="history-level-filter" class="hist-filter-select" aria-label="Lọc theo đánh giá"></select>
+                            <span id="history-filter-count" class="hist-filter-count" aria-live="polite"></span>
+                        </div>
                         <div id="history-grid" class="dark-scroll"
 
-                            style="flex: 1; overflow-y: auto; display: grid; grid-template-columns: 1fr; gap: 15px; align-content: start; padding-right: 5px;">
+                            style="flex: 1; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 15px; align-content: start; padding-right: 5px;">
 
                             <!-- History items will be injected here -->
 
@@ -5125,6 +5131,8 @@
     <script src="export-utils.js"></script>
 
     <script src="verdict.js"></script>
+    <script src="history-utils.js"></script>
+    <script src="history-store.js"></script>
     <script src="warninglist.js"></script>
 
     <script src="app.js"></script>

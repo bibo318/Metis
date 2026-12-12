@@ -56221,7 +56221,7 @@ if (data.misp) {
 
 
                 ensureResultNavGroup(i, { indicator: requestIndicator, type: actualType }, 'loading');
-                window.MetisWarninglist?.attach(wrapper, i, requestIndicator, actualType);
+                const warninglistReady = window.MetisWarninglist?.attach(wrapper, i, requestIndicator, actualType);
 
 
 
@@ -56483,7 +56483,12 @@ if (data.misp) {
 
 
 
-                    window.saveHistory(actualType, requestIndicator, currentResults).catch(e => console.error("Lỗi lưu lịch sử:", e));
+                    // Ngữ cảnh warninglist về bất đồng bộ và làm đổi banner (ví dụ IP riêng hạ "độc hại" xuống "đáng ngờ"): chờ nó, tối đa 1,5 giây,
+                    // để mục lịch sử mang đúng đánh giá người dùng đã thấy thay vì bản chụp trước khi ngữ cảnh về.
+                    let contextTimer = null;
+                    await Promise.race([Promise.resolve(warninglistReady).catch(() => null), new Promise((resolve) => { contextTimer = setTimeout(resolve, 1500); })]);
+                    clearTimeout(contextTimer);
+                    window.saveHistory(actualType, requestIndicator, currentResults, { verdict: window.MetisVerdict?.peek(wrapper) }).catch(e => console.error("Lỗi lưu lịch sử:", e));
 
 
 
@@ -75197,335 +75202,45 @@ if (data.misp) {
 
 
 
-    const DB_NAME = 'MantisHistoryDB';
-
-
-
-    const DB_VERSION = 1;
-
-
-
-    let mantisDB = null;
-
-
-
-
-
-
-
-    function initHistoryDB() {
-
-
-
-        return new Promise((resolve, reject) => {
-
-
-
-            if (mantisDB) return resolve(mantisDB);
-
-
-
-            const request = indexedDB.open(DB_NAME, DB_VERSION);
-
-
-
-            request.onerror = (e) => reject(e.target.error);
-
-
-
-            request.onsuccess = (e) => {
-
-
-
-                mantisDB = e.target.result;
-
-
-
-                resolve(mantisDB);
-
-
-
-            };
-
-
-
-            request.onupgradeneeded = (e) => {
-
-
-
-                const db = e.target.result;
-
-
-
-                if (!db.objectStoreNames.contains('history')) {
-
-
-
-                    const store = db.createObjectStore('history', { keyPath: 'id', autoIncrement: true });
-
-
-
-                    store.createIndex('type', 'type', { unique: false });
-
-
-
-                    store.createIndex('t', 't', { unique: false });
-
-
-
-                }
-
-
-
-            };
-
-
-
-        });
-
-
-
-    }
-
-
-
-
-
-
-
-    async function getHistory(type) {
-
-
-
-        await initHistoryDB();
-
-
-
-        return new Promise((resolve, reject) => {
-
-
-
-            const tx = mantisDB.transaction(['history'], 'readonly');
-
-
-
-            const store = tx.objectStore('history');
-
-
-
-            const index = store.index('type');
-
-
-
-            const req = index.getAll(IDBKeyRange.only(type));
-
-
-
-            req.onsuccess = (e) => {
-
-
-
-                const records = e.target.result || [];
-
-
-
-                records.sort((a, b) => b.t - a.t);
-
-
-
-                resolve(records);
-
-
-
-            };
-
-
-
-            req.onerror = (e) => reject(e.target.error);
-
-
-
-        });
-
-
-
-    }
-
-
-
-
-
-
-
-    async function saveHistory(type, queryStr, dataObj) {
-
-
-
-        if (!['hash', 'domain', 'ip', 'url', 'keyword', 'infra'].includes(type)) return;
-
-
-
-
-
-
-
-        // Deep copy dataObj to avoid storing non-clonable elements or DOM references if any exist
-
-
-
-        // (Though intelligence results are pure JSON)
-
-
-
-        let cleanData;
-
-
-
-        try {
-
-
-
-            cleanData = JSON.parse(JSON.stringify(dataObj));
-
-
-
-        } catch (e) {
-
-
-
-            console.error("Could not clone history data", e);
-
-
-
-            return;
-
-
-
+    // Lưu trữ IndexedDB của Lịch sử nằm ở history-store.js (kiểm thử bằng trình duyệt thật); ở đây chỉ nối vào giao diện.
+    const historyStore = window.MetisHistoryStore.create();
+    const listHistory = (type) => historyStore.list(type);
+    const getHistoryRecord = (id) => historyStore.get(id);
+    window.saveHistory = (type, queryStr, dataObj, meta) => historyStore.save(type, queryStr, dataObj, meta); // export for performSearch
+    let historyRenderSeq = 0; // bỏ kết quả của lần vẽ đã bị lần vẽ mới hơn thay thế (gõ lọc nhanh, đổi tab)
+    let historyCache = { tab: null, items: null }; // danh sách của tab đang mở: lọc tức thời mà không đọc lại IndexedDB hay gọi API
+    const historyFilter = { query: '', level: '' };
+
+    // Thanh lọc: ô chọn mức đánh giá (kèm số lượng; ẩn khi tab không có đánh giá nào) và dòng đếm.
+    function updateHistoryFilterBar(all, shown, hasLevels, noun) {
+        const select = document.getElementById('history-level-filter');
+        const count = document.getElementById('history-filter-count');
+        const mh = window.MetisHistory;
+        if (select) {
+            select.style.display = hasLevels ? '' : 'none';
+            if (hasLevels) {
+                const labels = (window.MetisVerdict && window.MetisVerdict.LEVELS) || {};
+                const counts = mh.countLevels(all, (it) => mh.verdictOf(it));
+                const options = [['', `Mọi đánh giá (${all.length})`]];
+                mh.LEVELS.forEach((level) => {
+                    if (counts[level] || historyFilter.level === level) options.push([level, `${labels[level] || level} (${counts[level]})`]);
+                });
+                if (counts.none || historyFilter.level === 'none') options.push(['none', `Chưa có đánh giá (${counts.none})`]);
+                select.replaceChildren(...options.map(([value, text]) => {
+                    const option = document.createElement('option');
+                    option.value = value;
+                    option.textContent = text;
+                    return option;
+                }));
+                select.value = historyFilter.level;
+            }
         }
-
-
-
-
-
-
-
-        await initHistoryDB();
-
-
-
-        return new Promise((resolve, reject) => {
-
-
-
-            const tx = mantisDB.transaction(['history'], 'readwrite');
-
-
-
-            const store = tx.objectStore('history');
-
-
-
-
-
-
-
-            const idx = store.index('type');
-
-
-
-            const req = idx.getAll(IDBKeyRange.only(type));
-
-
-
-            req.onsuccess = (e) => {
-
-
-
-                let records = e.target.result || [];
-
-
-
-
-
-
-
-                const dupes = records.filter(r => r.q === queryStr);
-
-
-
-                dupes.forEach(d => store.delete(d.id));
-
-
-
-
-
-
-
-                store.add({ type: type, q: queryStr, t: Date.now(), data: cleanData });
-
-
-
-
-
-
-
-                records = records.filter(r => r.q !== queryStr);
-
-
-
-                records.push({ type: type, q: queryStr, t: Date.now(), data: cleanData }); // placeholder for counting
-
-
-
-                records.sort((a, b) => b.t - a.t);
-
-
-
-                if (records.length > 10) {
-
-
-
-                    const toDelete = records.slice(10);
-
-
-
-                    toDelete.forEach(d => {
-
-
-
-                        if (d.id) store.delete(d.id);
-
-
-
-                    });
-
-
-
-                }
-
-
-
-            };
-
-
-
-            tx.oncomplete = () => resolve();
-
-
-
-            tx.onerror = (e) => reject(e.target.error);
-
-
-
-        });
-
-
-
+        if (count) {
+            if (!all.length) count.textContent = '';
+            else if (shown === all.length) count.textContent = `${all.length} ${noun}`;
+            else count.textContent = `Hiển thị ${shown}/${all.length} ${noun}`;
+        }
     }
-
-
-
-    window.saveHistory = saveHistory; // export for performSearch
 
 
 
@@ -75565,15 +75280,23 @@ if (data.misp) {
 
 
 
-    async function renderHistoryGrid() {
+    // Chip đánh giá của một mục lịch sử: nhãn chữ (không chỉ màu), điểm trong gợi ý; chuỗi cố định nên an toàn khi chèn HTML.
+    function historyVerdictChip(verdict) {
+        const labels = (window.MetisVerdict && window.MetisVerdict.LEVELS) || {};
+        if (!verdict || !labels[verdict.level]) return '';
+        return `<span class="hist-verdict-chip" data-level="${esc(verdict.level)}" title="Tóm tắt heuristic của Metis lúc tra cứu (điểm ${Number(verdict.score).toFixed(2)}); không phải kết luận của nhà cung cấp">${esc(labels[verdict.level])}</span>`;
+    }
+    async function renderHistoryGrid(options) {
 
 
 
+        const reload = !(options && options.reload === false); // false: chỉ lọc lại dữ liệu đã nạp
+        const seq = ++historyRenderSeq;
         const grid = document.getElementById('history-grid');
 
 
 
-        grid.innerHTML = '<div style="grid-column: 1 / -1; padding: 24px; color: var(--text-muted); text-align: center;"><i class="fa-solid fa-circle-notch mantis-spin"></i> Đang tải...</div>';
+        if (reload) grid.innerHTML = '<div style="grid-column: 1 / -1; padding: 24px; color: var(--text-muted); text-align: center;"><i class="fa-solid fa-circle-notch mantis-spin"></i> Đang tải...</div>';
 
 
 
@@ -75589,19 +75312,27 @@ if (data.misp) {
 
 
 
-                const res = await fetch(`${API_BASE}/api/ai/reports`);
+                let reports;
+                if (!reload && historyCache.tab === 'ai_reports' && historyCache.items) {
+                    reports = historyCache.items;
+                } else {
+                    const res = await fetch(`${API_BASE}/api/ai/reports`);
+                    const data = await res.json();
+                    reports = data.reports || [];
+                    if (seq !== historyRenderSeq) return;
+                    historyCache = { tab: 'ai_reports', items: reports };
+                }
+                const allReports = reports;
+                historyFilter.level = '';
+                reports = window.MetisHistory.filterItems(allReports, {
+                    query: historyFilter.query,
+                    text: window.MetisHistory.reportText,
+                });
+                updateHistoryFilterBar(allReports, reports.length, false, 'báo cáo');
 
 
 
-                const data = await res.json();
-
-
-
-                const reports = data.reports || [];
-
-
-
-                if (reports.length === 0) {
+                if (allReports.length === 0) {
 
 
 
@@ -75617,15 +75348,19 @@ if (data.misp) {
 
 
 
+                if (reports.length === 0) {
+                    grid.innerHTML = '<div style="grid-column: 1 / -1; color: var(--text-muted); text-align: center; padding: 30px;">Không có báo cáo nào khớp bộ lọc.</div>';
+                    return;
+                }
                 grid.innerHTML = reports.map((item) => `
 
 
 
-                    <div class="galaxy-card" style="padding: 16px 20px; display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 15px; background: rgba(0,0,0,0.25); border: 1px solid var(--border); border-radius: 8px;">
+                    <div class="galaxy-card" style="padding: 16px 20px; display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 15px; background: rgba(0,0,0,0.25); border: 1px solid var(--border); border-radius: 8px;">
 
 
 
-                        <div style="display: flex; flex-direction: column; gap: 6px; overflow: hidden; flex: 1; min-width: 0;">
+                        <div style="display: flex; flex-direction: column; gap: 6px; overflow: hidden; flex: 1 1 220px; min-width: 0;">
 
 
 
@@ -75681,7 +75416,7 @@ if (data.misp) {
 
 
 
-                            ${window.authHasRole && window.authHasRole('analyst') ? `<button class="btn-secondary hist-del-ai-report" data-fname="${item.filename}" title="Xóa báo cáo" style="font-size: 0.82rem; padding: 7px 12px; border-radius: 6px; color: var(--danger); cursor: pointer;"><i class="fa-solid fa-trash"></i></button>` : ''}
+                            ${window.authHasRole && window.authHasRole('analyst') ? `<button class="btn-secondary hist-del-ai-report" data-fname="${esc(item.filename)}" title="Xóa báo cáo" style="font-size: 0.82rem; padding: 7px 12px; border-radius: 6px; color: var(--danger); cursor: pointer;"><i class="fa-solid fa-trash"></i></button>` : ''}
 
 
 
@@ -75880,46 +75615,30 @@ if (data.misp) {
 
 
 
-        let items = [];
-
-
-
-        try {
-
-
-
-            items = await getHistory(historyActiveTab);
-
-
-
-        } catch (e) {
-
-
-
-            console.error("Không thể tải lịch sử", e);
-
-
-
+        const verdictOf = (item) => window.MetisHistory.verdictOf(item);
+        let allItems = [];
+        if (!reload && historyCache.tab === historyActiveTab && historyCache.items) {
+            allItems = historyCache.items;
+        } else {
+            try {
+                allItems = await listHistory(historyActiveTab);
+            } catch (e) {
+                console.error("Không thể tải lịch sử", e);
+            }
+            if (seq !== historyRenderSeq) return;
+            historyCache = { tab: historyActiveTab, items: allItems };
         }
-
-
-
-
-
-
-
-        if (items.length === 0) {
-
-
-
+        const hasLevels = allItems.some((item) => item.verdict);
+        if (!hasLevels) historyFilter.level = '';
+        const items = window.MetisHistory.filterItems(allItems, { query: historyFilter.query, level: historyFilter.level, verdict: verdictOf });
+        updateHistoryFilterBar(allItems, items.length, hasLevels, 'mục');
+        if (allItems.length === 0) {
             grid.innerHTML = `<div style="grid-column: 1 / -1; color: var(--text-muted); text-align: center; padding: 40px;"><i class="fa-solid fa-clock-rotate-left" style="font-size: 3rem; margin-bottom: 10px; opacity: 0.5;"></i><br>Chưa có lịch sử ${historyActiveTab.toUpperCase()} nào.</div>`;
-
-
-
             return;
-
-
-
+        }
+        if (items.length === 0) {
+            grid.innerHTML = '<div style="grid-column: 1 / -1; color: var(--text-muted); text-align: center; padding: 30px;">Không có mục nào khớp bộ lọc.</div>';
+            return;
         }
 
 
@@ -75932,15 +75651,18 @@ if (data.misp) {
 
 
 
-            <div class="galaxy-card" style="padding: 15px 20px; display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 15px; background: rgba(0,0,0,0.2); border: 1px solid var(--border); border-radius: 8px;">
+            <div class="galaxy-card" style="padding: 15px 20px; display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 15px; background: rgba(0,0,0,0.2); border: 1px solid var(--border); border-radius: 8px;">
 
 
 
-                <div style="display: flex; flex-direction: column; gap: 4px; overflow: hidden; flex: 1; min-width: 0;">
+                <div style="display: flex; flex-direction: column; gap: 4px; overflow: hidden; flex: 1 1 220px; min-width: 0;">
 
 
 
-                    <div style="font-size: 1.1rem; font-weight: bold; color: var(--text-main); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono);">${esc(item.q)}</div>
+                    <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
+                        <div style="font-size: 1.1rem; font-weight: bold; color: var(--text-main); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono); min-width: 0;">${esc(item.q)}</div>
+                        ${historyVerdictChip(verdictOf(item))}
+                    </div>
 
 
 
@@ -75988,11 +75710,18 @@ if (data.misp) {
 
 
 
-            btn.addEventListener('click', (e) => {
+            btn.addEventListener('click', async (e) => {
 
 
 
-                const item = items[parseInt(btn.dataset.idx)];
+                const meta = items[parseInt(btn.dataset.idx)];
+                // Danh sách chỉ giữ thông tin tóm tắt: nạp đầy đủ (kèm kết quả của mọi nguồn) đúng một bản ghi được chọn.
+                let item = null;
+                try { item = await getHistoryRecord(meta.id); } catch (err) { console.error('Không đọc được bản ghi lịch sử', err); }
+                if (!item) {
+                    if (typeof showNotification === 'function') showNotification('Không đọc được bản ghi lịch sử này.');
+                    return;
+                }
 
 
 
@@ -76297,6 +76026,10 @@ if (data.misp) {
 
 
             historyActiveTab = btn.dataset.histtype;
+            historyFilter.query = '';
+            historyFilter.level = '';
+            const filterInput = document.getElementById('history-filter-input');
+            if (filterInput) filterInput.value = '';
 
 
 
@@ -76316,6 +76049,22 @@ if (data.misp) {
 
 
 
+    (function initHistoryFilter() {
+        const input = document.getElementById('history-filter-input');
+        const select = document.getElementById('history-level-filter');
+        let timer = null;
+        input?.addEventListener('input', () => {
+            clearTimeout(timer);
+            timer = setTimeout(() => {
+                historyFilter.query = input.value;
+                renderHistoryGrid({ reload: false });
+            }, 120);
+        });
+        select?.addEventListener('change', () => {
+            historyFilter.level = select.value;
+            renderHistoryGrid({ reload: false });
+        });
+    })();
     document.getElementById('btn-clear-history')?.addEventListener('click', async () => {
 
 
@@ -76388,31 +76137,15 @@ if (data.misp) {
 
 
 
-        await initHistoryDB();
-
-
-
-        const tx = mantisDB.transaction(['history'], 'readwrite');
-
-
-
-        tx.objectStore('history').clear();
-
-
-
-        tx.oncomplete = () => {
-
-
-
-            openHistoryPane();
-
-
-
-            showNotification('Đã xóa lịch sử');
-
-
-
-        };
+        try {
+            await historyStore.clear();
+        } catch (err) {
+            console.error('Không xóa được lịch sử', err);
+            showNotification('Xóa lịch sử thất bại: ' + (err && err.message ? err.message : err));
+            return;
+        }
+        openHistoryPane();
+        showNotification('Đã xóa lịch sử');
 
 
 

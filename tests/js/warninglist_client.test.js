@@ -311,7 +311,8 @@ test('các trường mà client đọc có thật trong backend', () => {
 test('app.js gọi attach cho cả luồng tra cứu mới lẫn luồng dựng lại kết quả (lịch sử, nhập JSON)', () => {
     const app = read('frontend', 'app.js');
     assert.match(app, /window\.MetisVerdict\?\.record\(wrapper, data\);\s*window\.MetisWarninglist\?\.attach\(wrapper, index, data\?\.indicator, data\?\.type\);/);
-    assert.match(app, /ensureResultNavGroup\(i, \{ indicator: requestIndicator, type: actualType \}, 'loading'\);\s*window\.MetisWarninglist\?\.attach\(wrapper, i, requestIndicator, actualType\);/);
+    // Lời hứa được giữ lại để Lịch sử chờ ngữ cảnh warninglist trước khi chụp đánh giá (xem tests/js/history_utils.test.js).
+    assert.match(app, /ensureResultNavGroup\(i, \{ indicator: requestIndicator, type: actualType \}, 'loading'\);\s*const warninglistReady = window\.MetisWarninglist\?\.attach\(wrapper, i, requestIndicator, actualType\);/);
     assert.strictEqual(app.split('MetisWarninglist?.attach').length - 1, 2, 'đúng hai điểm gọi');
     const html = read('frontend', 'index.html');
     const at = (name) => html.indexOf(`<script src="${name}"></script>`);
