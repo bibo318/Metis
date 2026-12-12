@@ -13,16 +13,34 @@ const read = (...parts) => fs.readFileSync(path.join(ROOT, ...parts), 'utf8');
 const EXPORT_JS = read('frontend', 'export-utils.js');
 const ORIGIN = 'http://metis.test';
 
-function load({ fetchImpl, openImpl } = {}) {
+// DOM tối thiểu cho buildIsolatedPage: ghi lại cấu trúc node để kiểm tra (độ đúng của việc escape là việc của
+// trình duyệt, được thử thật trong kiểm thử chạy thật).
+function fakeNode(tag) {
+    const node = { tag, attrs: {}, children: [], textContent: '' };
+    node.setAttribute = (k, v) => { node.attrs[k] = String(v); };
+    node.appendChild = (child) => { node.children.push(child); return child; };
+    return node;
+}
+function fakeDoc(title) {
+    const doc = { title, head: fakeNode('head'), body: fakeNode('body'), createElement: fakeNode };
+    doc.documentElement = { get outerHTML() { return `<html>${JSON.stringify({ head: doc.head, body: doc.body })}</html>`; } };
+    return doc;
+}
+
+function load({ fetchImpl, openImpl, navigatorImpl } = {}) {
     const created = [];
     const blobs = [];
     const opened = [];
+    const listeners = {};
+    const builtDocs = [];
+    const notices = [];
     const revoked = [];
     const timers = [];
     const fetchCalls = [];
     const clicked = [];
     const document = {
-        addEventListener() {},
+        addEventListener: (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); },
+        implementation: { createHTMLDocument: (title) => { const d = fakeDoc(title); builtDocs.push(d); return d; } },
         createElement: () => {
             const node = { style: {}, click() { clicked.push(node); }, remove() { node.removed = true; } };
             created.push(node);
@@ -34,26 +52,35 @@ function load({ fetchImpl, openImpl } = {}) {
         location: { protocol: 'http:', origin: ORIGIN },
         fetch: (url, init) => { fetchCalls.push({ url, init }); return fetchImpl(url, init); },
         open: (...args) => { opened.push(args); return openImpl ? openImpl(...args) : null; },
+        showNotification: (m) => { notices.push(m); },
     };
     const sandbox = {
-        window: win, document, URL: {
+        window: win, document,
+        // URL thật (apiLinkSpec cần phân tích địa chỉ) cộng hai hàm Blob giả.
+        URL: Object.assign(function URLShim(...args) { return new globalThis.URL(...args); }, {
             createObjectURL: (blob) => { blobs.push(blob); return `blob:fake/${created.length}-${blob.size}`; },
             revokeObjectURL: (u) => revoked.push(u),
-        },
+        }),
+        ...(navigatorImpl ? { navigator: navigatorImpl } : {}),
         localStorage: { getItem: () => null, setItem() {} },
         setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
         Promise, Number, Math, String, Array, JSON, Blob, console, encodeURIComponent, decodeURIComponent,
     };
     vm.createContext(sandbox);
     vm.runInContext(EXPORT_JS, sandbox);
-    return { api: win.MetisExport, fetchCalls, created, clicked, revoked, timers, blobs, opened };
+    return { api: win.MetisExport, fetchCalls, created, clicked, revoked, timers, blobs, opened, listeners, builtDocs, notices };
 }
 
-const response = ({ ok = true, status = 200, disposition = null, body = null, text = '' } = {}) => ({
+const response = ({ ok = true, status = 200, disposition = null, body = null, text = '', type = null, csp = null } = {}) => ({
     ok, status,
-    headers: { get: (name) => (/content-disposition/i.test(name) ? disposition : null) },
+    headers: {
+        get: (name) => (/content-disposition/i.test(name) ? disposition
+            : /content-type/i.test(name) ? type
+                : /content-security-policy/i.test(name) ? csp : null),
+    },
     json: async () => { if (body === null) throw new SyntaxError('not json'); return body; },
-    blob: async () => ({ size: text.length }),
+    text: async () => text,
+    blob: async () => new Blob([text], { type: type || '' }),
 });
 
 // ── Tên tệp ───────────────────────────────────────────────────────────────────
@@ -333,6 +360,290 @@ test('openHtml: không thu hồi Blob ngay (tab còn tải lại được), ch�
     assert.deepStrictEqual(Array.from(revoked), hrefs.slice(0, 3), 'bỏ theo thứ tự cũ nhất trước');
 });
 
+// ── Mở tài nguyên không tin cậy (artifact Binary Lab): cách ly, đúng MIME, hoặc tải về ───────────
+
+const BL_CSP = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:";
+
+test('mimeOf: bỏ tham số, về chữ thường', () => {
+    const { api } = load({ fetchImpl: async () => response() });
+    assert.strictEqual(api.mimeOf('Text/HTML; charset=utf-8'), 'text/html');
+    assert.strictEqual(api.mimeOf('  application/pdf '), 'application/pdf');
+    assert.strictEqual(api.mimeOf(null), '');
+});
+
+test('cspForMeta: giữ chính sách của máy chủ, bỏ directive mà <meta> không hỗ trợ, thiếu thì dùng mặc định chặt', () => {
+    const { api } = load({ fetchImpl: async () => response() });
+    assert.strictEqual(api.cspForMeta(BL_CSP), "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:");
+    assert.strictEqual(api.cspForMeta("default-src 'none'; frame-ancestors 'none'; report-uri /x; report-to y; img-src data:"), "default-src 'none'; img-src data:");
+    assert.strictEqual(api.cspForMeta('SANDBOX allow-scripts; Default-Src \'self\''), "Default-Src 'self'");
+    const strict = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:";
+    for (const missing of [null, undefined, '', '   ', 'sandbox', ' ; sandbox allow-scripts ; ']) {
+        assert.strictEqual(api.cspForMeta(missing), strict, `header ${JSON.stringify(missing)} phải về mặc định chặt`);
+    }
+});
+
+test('buildIsolatedPage: iframe sandbox rỗng + CSP, nội dung đi qua srcdoc bằng setAttribute (không nối chuỗi HTML)', () => {
+    const { api, builtDocs } = load({ fetchImpl: async () => response() });
+    const hostile = '"><script>alert(1)</script><img src=x onerror=alert(2)>';
+    const page = api.buildIsolatedPage(hostile, "default-src 'none'", 'report.html');
+    assert.match(page, /^<!doctype html><html>/);
+    assert.strictEqual(builtDocs.length, 1);
+    const doc = builtDocs[0];
+    assert.strictEqual(doc.title, 'report.html');
+    const [charset, policy] = doc.head.children;
+    assert.strictEqual(charset.attrs.charset, 'utf-8');
+    assert.strictEqual(policy.attrs['http-equiv'], 'Content-Security-Policy');
+    assert.strictEqual(policy.attrs.content, "default-src 'none'");
+    assert.strictEqual(doc.head.children[0], charset, 'meta CSP đứng trong <head>, trước nội dung báo cáo');
+    assert.strictEqual(doc.body.children.length, 1, 'thân trang chỉ có đúng một iframe');
+    const frame = doc.body.children[0];
+    assert.strictEqual(frame.tag, 'iframe');
+    assert.strictEqual(frame.attrs.sandbox, '', 'sandbox rỗng: không script, không form, không popup, không same-origin');
+    assert.strictEqual(frame.attrs.srcdoc, hostile);
+    assert.strictEqual(frame.attrs.referrerpolicy, 'no-referrer');
+    assert.ok(!Object.keys(frame.attrs).some((k) => /^on/i.test(k)), 'không gắn trình xử lý sự kiện');
+});
+
+test('openPage: HTML được bọc cách ly, dùng đúng CSP của máy chủ, tab mở ngay lúc bấm', async () => {
+    const tab = fakeTab();
+    const html = '<!doctype html><title>Báo cáo</title><script>window.stolen = localStorage.token</script><p>tiếng Việt</p>';
+    const { api, fetchCalls, opened, blobs, builtDocs } = load({
+        openImpl: () => tab,
+        fetchImpl: async () => response({ type: 'text/html; charset=utf-8', csp: BL_CSP, text: html }),
+    });
+    const pending = api.openPage('/api/binary-lab/jobs/bl_0123456789abcdef/artifacts/out%2Freport.html');
+    assert.deepStrictEqual(Array.from(opened[0]), ['', '_blank'], 'mở tab đồng bộ với cú bấm');
+    const result = await pending;
+    assert.strictEqual(fetchCalls[0].url, `${ORIGIN}/api/binary-lab/jobs/bl_0123456789abcdef/artifacts/out%2Freport.html`);
+    assert.strictEqual(result.action, 'open');
+    assert.deepStrictEqual(tab.replaced, [result.href]);
+    assert.strictEqual(blobs[0].type, 'text/html;charset=utf-8');
+    // Tab chỉ nhận trang bọc, không bao giờ nhận HTML gốc: Blob URL cùng origin với Metis nên script gốc đọc được token.
+    assert.match(await blobs[0].text(), /^<!doctype html><html>/);
+    // Trong cây DOM đã dựng, HTML gốc chỉ được xuất hiện ở đúng một chỗ: thuộc tính srcdoc của iframe cách ly.
+    const holders = [];
+    const walk = (n) => {
+        for (const [k, v] of Object.entries(n.attrs || {})) if (String(v).includes('localStorage.token')) holders.push(`${n.tag}[${k}]`);
+        if (String(n.textContent || '').includes('localStorage.token')) holders.push(`${n.tag}.textContent`);
+        (n.children || []).forEach(walk);
+    };
+    walk(builtDocs[0].head);
+    walk(builtDocs[0].body);
+    assert.deepStrictEqual(holders, ['iframe[srcdoc]']);
+    const frame = builtDocs[0].body.children[0];
+    assert.strictEqual(frame.attrs.sandbox, '');
+    assert.strictEqual(frame.attrs.srcdoc, html);
+    assert.strictEqual(builtDocs[0].head.children[1].attrs.content, "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:");
+    assert.strictEqual(builtDocs[0].title, 'report.html', 'tiêu đề tab là tên tệp, đã bỏ đường dẫn');
+});
+
+test('openPage: PDF, văn bản, JSON và ảnh raster mở bằng Blob đúng MIME, không bọc', async () => {
+    const cases = [
+        ['application/pdf', 'application/pdf'],
+        ['text/plain', 'text/plain;charset=utf-8'],
+        ['text/plain; charset=utf-8', 'text/plain;charset=utf-8'],
+        ['application/json', 'application/json'],
+        ['image/png', 'image/png'],
+        ['image/jpeg', 'image/jpeg'],
+        ['image/gif', 'image/gif'],
+        ['image/webp', 'image/webp'],
+    ];
+    for (const [type, expected] of cases) {
+        const tab = fakeTab();
+        const { api, blobs, builtDocs, created } = load({ openImpl: () => tab, fetchImpl: async () => response({ type, text: 'noi dung' }) });
+        const result = await api.openPage('/api/binary-lab/jobs/bl_0123456789abcdef/artifacts/x');
+        assert.strictEqual(result.action, 'open', type);
+        assert.strictEqual(blobs[0].type, expected, type);
+        assert.strictEqual(builtDocs.length, 0, `${type} không cần bọc`);
+        assert.strictEqual(created.filter((n) => n.download).length, 0, `${type} không bị tải về`);
+        assert.deepStrictEqual(tab.replaced, [result.href], type);
+    }
+});
+
+test('openPage: loại có thể chạy script với origin của Metis (SVG/XML/XHTML) và mọi loại lạ bị tải về, không mở', async () => {
+    const risky = ['image/svg+xml', 'text/xml', 'application/xml', 'application/xhtml+xml', 'text/javascript',
+        'application/javascript', 'text/css', 'text/csv', 'application/zip', 'application/octet-stream',
+        'application/x-msdownload', 'multipart/x-mixed-replace', 'video/mp4', '', 'image/svg+xml; charset=utf-8'];
+    for (const type of risky) {
+        const tab = fakeTab();
+        const { api, created, clicked, builtDocs } = load({
+            openImpl: () => tab,
+            fetchImpl: async () => response({ type: type || null, text: '<svg onload="alert(1)"/>' }),
+        });
+        const result = await api.openPage('/api/binary-lab/jobs/bl_0123456789abcdef/artifacts/dir/evil.svg');
+        assert.deepStrictEqual({ ...result }, { action: 'download', name: 'evil.svg' }, `loại ${JSON.stringify(type)}`);
+        assert.strictEqual(tab.closed, true, `tab trống phải đóng (${JSON.stringify(type)})`);
+        assert.strictEqual(tab.replaced.length, 0, `không được hiển thị ${JSON.stringify(type)}`);
+        assert.strictEqual(builtDocs.length, 0);
+        assert.strictEqual(clicked.length, 1);
+        assert.strictEqual(created.find((n) => n.download).download, 'evil.svg');
+    }
+});
+
+test('openPage: PDF chỉ mở khi trình duyệt có bộ xem PDF, không thì tải về đúng tên và không để lại tab trống', async () => {
+    const run = async (navigatorImpl) => {
+        const tab = fakeTab();
+        const env = load({ openImpl: () => tab, navigatorImpl, fetchImpl: async () => response({ type: 'application/pdf', text: '%PDF' }) });
+        const result = await env.api.openPage('/api/binary-lab/jobs/bl_0123456789abcdef/artifacts/bao%20cao.pdf');
+        return { result: { ...result }, tab, env };
+    };
+    const noViewer = await run({ pdfViewerEnabled: false });
+    assert.deepStrictEqual(noViewer.result, { action: 'download', name: 'bao cao.pdf' });
+    assert.strictEqual(noViewer.tab.closed, true, 'tab trống phải đóng');
+    assert.strictEqual(noViewer.tab.replaced.length, 0);
+    assert.strictEqual(noViewer.env.created.find((n) => n.download).download, 'bao cao.pdf');
+    // Có bộ xem, hoặc trình duyệt không khai báo (cũ): giữ hành vi mở trong tab.
+    for (const nav of [{ pdfViewerEnabled: true }, {}, undefined]) {
+        const shown = await run(nav);
+        assert.strictEqual(shown.result.action, 'open', JSON.stringify(nav));
+        assert.strictEqual(shown.tab.replaced.length, 1);
+        assert.strictEqual(shown.env.created.filter((n) => n.download).length, 0);
+    }
+    // Chỉ PDF bị ảnh hưởng: văn bản vẫn mở dù không có bộ xem PDF.
+    const tab = fakeTab();
+    const { api } = load({ openImpl: () => tab, navigatorImpl: { pdfViewerEnabled: false }, fetchImpl: async () => response({ type: 'text/plain', text: 'x' }) });
+    assert.strictEqual((await api.openPage('/api/binary-lab/jobs/bl_0123456789abcdef/artifacts/r.md')).action, 'open');
+});
+
+test('openPage: Content-Disposition attachment luôn tải về, lấy tên từ máy chủ', async () => {
+    const tab = fakeTab();
+    const { api, created } = load({
+        openImpl: () => tab,
+        fetchImpl: async () => response({ type: 'application/pdf', disposition: 'attachment; filename="bao cao.pdf"', text: '%PDF' }),
+    });
+    const result = await api.openPage('/api/binary-lab/jobs/bl_0123456789abcdef/artifacts/x.pdf?download=true');
+    assert.deepStrictEqual({ ...result }, { action: 'download', name: 'bao cao.pdf' });
+    assert.strictEqual(tab.closed, true);
+    assert.strictEqual(created.find((n) => n.download).download, 'bao cao.pdf');
+});
+
+test('openPage: lỗi HTTP đóng tab trống, báo thông báo của backend và không tạo Blob', async () => {
+    const tab = fakeTab();
+    const { api, blobs, builtDocs } = load({
+        openImpl: () => tab,
+        fetchImpl: async () => response({ ok: false, status: 404, body: { detail: 'Artifact not found.' } }),
+    });
+    await assert.rejects(api.openPage('/api/binary-lab/jobs/bl_0123456789abcdef/artifacts/nope.html'), /Artifact not found\./);
+    assert.strictEqual(tab.closed, true);
+    assert.strictEqual(blobs.length, 0);
+    assert.strictEqual(builtDocs.length, 0);
+});
+
+test('openPage: popup bị chặn thì mở sau khi tải xong; bị chặn hẳn thì báo lỗi rõ ràng', async () => {
+    const second = fakeTab();
+    const ok = load({ openImpl: (url) => (url === '' ? null : second), fetchImpl: async () => response({ type: 'text/plain', text: 'x' }) });
+    const result = await ok.api.openPage('/api/binary-lab/jobs/bl_0123456789abcdef/artifacts/r.md');
+    assert.deepStrictEqual(Array.from(ok.opened[1]), [result.href, '_blank', 'noopener']);
+    const blocked = load({ openImpl: () => null, fetchImpl: async () => response({ type: 'text/plain', text: 'x' }) });
+    await assert.rejects(blocked.api.openPage('/api/binary-lab/jobs/bl_0123456789abcdef/artifacts/r.md'), /chặn tab mới/);
+});
+
+// ── Liên kết <a> trỏ vào API ──────────────────────────────────────────────────
+
+function fakeAnchor(attrs) {
+    return { getAttribute: (k) => (k in attrs ? attrs[k] : null), hasAttribute: (k) => k in attrs };
+}
+
+test('apiLinkSpec: chỉ nhận <a> cùng origin trỏ /api/ mà mở tab mới hoặc tải về', () => {
+    const { api } = load({ fetchImpl: async () => response() });
+    const api1 = `${ORIGIN}/api/binary-lab/jobs/bl_0123456789abcdef/artifacts/out/r%20a.html`;
+    assert.deepStrictEqual({ ...api.apiLinkSpec(fakeAnchor({ href: api1, target: '_blank' })) }, { url: api1, download: false, name: 'r a.html' });
+    // href tương đối cũng được hiểu theo origin của API
+    assert.strictEqual(api.apiLinkSpec(fakeAnchor({ href: '/api/x/report.pdf', target: '_blank' })).url, `${ORIGIN}/api/x/report.pdf`);
+    // tải về: thuộc tính download, đuôi /download hoặc ?download=true
+    assert.strictEqual(api.apiLinkSpec(fakeAnchor({ href: `${ORIGIN}/api/binary-lab/jobs/bl_0123456789abcdef/download`, target: '_blank' })).download, true);
+    assert.strictEqual(api.apiLinkSpec(fakeAnchor({ href: '/api/x/file.bin', download: '' })).download, true);
+    assert.strictEqual(api.apiLinkSpec(fakeAnchor({ href: '/api/x/file.bin?download=true', target: '_blank' })).download, true);
+    assert.strictEqual(api.apiLinkSpec(fakeAnchor({ href: '/api/x/file.bin?download=false', target: '_blank' })).download, false);
+    // Không phải diện cần token: để trình duyệt xử lý như thường.
+    const skipped = [
+        { href: `${ORIGIN}/api/x/y` },                                   // cùng tab, không tải về
+        { href: `${ORIGIN}/api/x/y`, target: '_self' },
+        { href: 'https://evil.example/api/x/y', target: '_blank' },      // origin khác: không gửi token cho họ
+        { href: `${ORIGIN}.evil.example/api/x`, target: '_blank' },
+        { href: `${ORIGIN}/apix/y`, target: '_blank' },
+        { href: `${ORIGIN}/api`, target: '_blank' },
+        { href: `${ORIGIN}/static/app.js`, target: '_blank' },
+        { href: 'https://attack.mitre.org/techniques/T1059/', target: '_blank' },
+        { href: 'blob:http://metis.test/0b9a', download: 'r.html' },
+        { href: 'javascript:alert(1)', target: '_blank' },
+        { href: 'mailto:a@b.c', target: '_blank' },
+        { href: '#top', target: '_blank' },
+        { target: '_blank' },
+        { href: '', target: '_blank' },
+    ];
+    for (const attrs of skipped) assert.strictEqual(api.apiLinkSpec(fakeAnchor(attrs)), null, JSON.stringify(attrs));
+    assert.strictEqual(api.apiLinkSpec(null), null);
+    assert.strictEqual(api.apiLinkSpec({}), null);
+});
+
+function clickEvent(anchor, extra = {}) {
+    const ev = {
+        type: 'click', button: 0, defaultPrevented: false, prevented: 0,
+        preventDefault() { ev.defaultPrevented = true; ev.prevented += 1; },
+        target: { closest: (sel) => (sel === 'a[href]' ? anchor : null) },
+        ...extra,
+    };
+    return ev;
+}
+
+test('ủy quyền click: <a target=_blank> trỏ API đi qua fetch có token; liên kết khác không bị đụng', async () => {
+    const tab = fakeTab();
+    const { api, listeners, fetchCalls } = load({
+        openImpl: () => tab,
+        fetchImpl: async () => response({ type: 'text/plain', text: 'x' }),
+    });
+    assert.ok(listeners.click && listeners.auxclick, 'chưa đăng ký click/auxclick ở document');
+    const run = (ev) => { for (const fn of listeners[ev.type]) fn(ev); return ev; };
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+    const apiLink = fakeAnchor({ href: `${ORIGIN}/api/binary-lab/jobs/bl_0123456789abcdef/artifacts/r.md`, target: '_blank' });
+    const ev1 = run(clickEvent(apiLink));
+    assert.strictEqual(ev1.prevented, 1, 'phải chặn điều hướng mặc định (không token)');
+    await settle();
+    assert.strictEqual(fetchCalls.length, 1);
+    assert.strictEqual(fetchCalls[0].url, `${ORIGIN}/api/binary-lab/jobs/bl_0123456789abcdef/artifacts/r.md`);
+    assert.strictEqual(tab.replaced.length, 1);
+
+    // Chuột giữa (auxclick) cũng bị chặn; chuột phải thì không.
+    assert.strictEqual(run(clickEvent(apiLink, { type: 'auxclick', button: 1 })).prevented, 1);
+    assert.strictEqual(run(clickEvent(apiLink, { type: 'auxclick', button: 2 })).prevented, 0);
+    assert.strictEqual(run(clickEvent(apiLink, { button: 2 })).prevented, 0);
+    await settle();
+    assert.strictEqual(fetchCalls.length, 2);
+
+    // Liên kết ngoài, liên kết cùng tab, sự kiện đã bị chặn trước đó, hay không có <a> đều để yên.
+    const outside = fakeAnchor({ href: 'https://attack.mitre.org/techniques/T1059/', target: '_blank' });
+    assert.strictEqual(run(clickEvent(outside)).prevented, 0);
+    assert.strictEqual(run(clickEvent(fakeAnchor({ href: '/api/x/y' }))).prevented, 0);
+    assert.strictEqual(run(clickEvent(apiLink, { defaultPrevented: true })).prevented, 0);
+    assert.strictEqual(run(clickEvent(null)).prevented, 0);
+    assert.strictEqual(run({ type: 'click', button: 0, defaultPrevented: false, preventDefault() { throw new Error('không được gọi'); }, target: {} }).defaultPrevented, false);
+    await settle();
+    assert.strictEqual(fetchCalls.length, 2, 'không có yêu cầu thừa');
+    assert.ok(api.openPage);
+});
+
+test('ủy quyền click: liên kết tải về dùng download(), lỗi được báo bằng thông báo', async () => {
+    const { listeners, fetchCalls, created, notices } = load({
+        openImpl: () => null,
+        fetchImpl: async (url) => (/missing/.test(url)
+            ? response({ ok: false, status: 404, body: { detail: 'Artifact not found.' } })
+            : response({ disposition: 'attachment; filename="bl_0123456789abcdef.zip"', type: 'application/zip', text: 'PK' })),
+    });
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+    const run = (anchor) => { const ev = clickEvent(anchor); for (const fn of listeners.click) fn(ev); return ev; };
+
+    run(fakeAnchor({ href: `${ORIGIN}/api/binary-lab/jobs/bl_0123456789abcdef/download`, target: '_blank' }));
+    await settle();
+    assert.strictEqual(fetchCalls[0].init.method, 'GET');
+    assert.strictEqual(created.find((n) => n.download).download, 'bl_0123456789abcdef.zip');
+
+    run(fakeAnchor({ href: `${ORIGIN}/api/binary-lab/jobs/bl_0123456789abcdef/artifacts/missing.bin`, download: '' }));
+    await settle();
+    assert.deepStrictEqual(notices, ['Không mở được tệp: Artifact not found.']);
+});
+
 test('exportStix: POST JSON tới /api/export/stix với đánh giá và TLP đã chuẩn hóa', async () => {
     const { api, fetchCalls } = load({
         fetchImpl: async () => response({ disposition: 'attachment; filename="metis_export.stix2.json"', text: '{}' }),
@@ -410,6 +721,48 @@ test('Lịch sử: nút mở báo cáo AI ở tab mới đi qua MetisExport.open
     const main = read('backend', 'main.py');
     assert.match(main, /@app\.get\("\/api\/ai\/reports\/\{filename\}"\)\s*\ndef ai_report_get_file\(filename: str, _user: dict = Depends\(require_role\("viewer"\)\)\)/);
     assert.ok(read('backend', 'ai_case_service.py').includes('"url": f"/api/ai/reports/{fname}"'));
+});
+
+test('binary-lab.js: mọi <a target=_blank> trỏ vào API đều được ủy quyền click nhận (không còn 401 ở server mode)', () => {
+    const src = read('frontend', 'binary-lab.js');
+    // Biến *Url được khởi tạo bằng đường dẫn API (kể cả dạng điều kiện: pdfUrl = cond ? `${API_BASE}/api/...` : null).
+    const apiVars = new Set([...src.matchAll(/(?:const|let)\s+(\w+Url)\s*=\s*(?:[^`;\n]*\?\s*)?`\$\{API_BASE\}\/api\//g)].map((m) => m[1]));
+    for (const name of ['htmlUrl', 'pdfUrl', 'mdUrl', 'attrUrl']) assert.ok(apiVars.has(name), `${name} không còn là đường dẫn API?`);
+    const { api } = load({ fetchImpl: async () => response() });
+    let seen = 0;
+    for (const tag of [...src.matchAll(/<a\b[^>]*\btarget="_blank"[^>]*>/g)].map((m) => m[0])) {
+        const href = (tag.match(/\bhref="([^"]*)"/) || [])[1];
+        if (href === undefined) continue;
+        const variable = href.match(/^\$\{(\w+)\}$/);
+        const isApi = variable ? apiVars.has(variable[1]) : href.startsWith('${API_BASE}/api/');
+        if (!isApi) continue;
+        seen += 1;
+        const concrete = variable
+            ? `${ORIGIN}/api/binary-lab/jobs/bl_0123456789abcdef/artifacts/x`
+            : href.replace('${API_BASE}', ORIGIN).replace(/\$\{[^}]*\}/g, 'x');
+        const spec = api.apiLinkSpec(fakeAnchor({ href: concrete, target: '_blank' }));
+        assert.ok(spec, `ủy quyền click bỏ sót: ${tag.slice(0, 140)}`);
+    }
+    assert.ok(seen >= 10, `chỉ thấy ${seen} liên kết API trong binary-lab.js (kỳ vọng ≥ 10): regex có còn khớp mã nguồn?`);
+    // Hai nút tải ZIP phải được hiểu là tải về, không phải mở tab.
+    const zip = src.match(/href="\$\{API_BASE\}\/api\/binary-lab\/jobs\/\$\{[^}]*\}\/download"/g) || [];
+    assert.ok(zip.length >= 2, 'không thấy các nút Download ZIP');
+    assert.strictEqual(api.apiLinkSpec(fakeAnchor({ href: `${ORIGIN}/api/binary-lab/jobs/bl_0123456789abcdef/download`, target: '_blank' })).download, true);
+});
+
+test('route Binary Lab mà giao diện mở bằng liên kết đều cần đăng nhập (nên mới phải kèm token)', () => {
+    const main = read('backend', 'main.py');
+    for (const sig of [
+        '@app.get("/api/binary-lab/jobs/{job_id}/artifacts/{artifact_path:path}")\ndef binary_lab_job_artifact(',
+        '@app.get("/api/binary-lab/jobs/{job_id}/download")\ndef binary_lab_download_job(',
+    ]) {
+        const at = main.indexOf(sig);
+        assert.ok(at >= 0, `không thấy route: ${sig.split('\n')[0]}`);
+        const header = main.slice(at, main.indexOf(':\n', at + sig.length));
+        assert.match(header, /Depends\(require_role\("analyst"\)\)/, sig.split('\n')[0]);
+    }
+    // Backend gắn CSP cho artifact HTML: openPage() phải giữ được mức cách ly này khi mở bằng Blob.
+    assert.match(main, /headers\["Content-Security-Policy"\] = \(\s*"sandbox; default-src 'none'; style-src 'unsafe-inline'; "\s*"img-src data:; font-src data:"/);
 });
 
 test('báo cáo HTML mở lại ở tab mới từ Blob phải khai báo charset UTF-8', () => {

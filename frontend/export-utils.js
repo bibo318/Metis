@@ -131,7 +131,7 @@
         return filename;
     }
 
-    // ── Mở trang HTML do API trả về trong tab mới ────────────────────────────
+    // ── Mở nội dung do API trả về trong tab mới ──────────────────────────────
 
     const OPENED_LIMIT = 20;
     const openedUrls = [];
@@ -143,10 +143,9 @@
     }
 
     // <a target="_blank" href=API> và window.open(API) mở tab mới không gửi Authorization, nên ở server mode bị 401.
-    // Tải trang bằng fetch (đã có token) rồi mở Blob. Tab được mở ngay lúc người dùng bấm (mở sau khi chờ mạng thì
-    // trình duyệt dễ coi là cửa sổ bật lên và chặn), rồi trỏ sang Blob khi trang đã về. Trả về URL của Blob.
-    async function openHtml(url, init) {
-        const target = /^https?:\/\//i.test(url) ? url : API_BASE + url;
+    // Cách làm: tải bằng fetch (đã có token) rồi mở Blob. Tab phải được mở ngay lúc người dùng bấm (mở sau khi chờ
+    // mạng thì trình duyệt dễ coi là cửa sổ bật lên và chặn), rồi trỏ sang Blob khi nội dung đã về.
+    function openBlankTab() {
         let tab = null;
         try {
             tab = window.open('', '_blank');
@@ -156,24 +155,159 @@
                 tab.document.body.textContent = 'Đang tải…';
             }
         } catch (_) { /* không trang trí được tab trống: vẫn dùng tiếp */ }
+        return tab;
+    }
+
+    function closeTab(tab) {
+        if (!tab || tab.closed) return;
+        try { tab.close(); } catch (_) { /* tab đã đóng */ }
+    }
+
+    function showInTab(tab, href) {
+        if (tab && !tab.closed) tab.location.replace(href);
+        else if (!window.open(href, '_blank', 'noopener')) {
+            throw new Error('Trình duyệt đã chặn tab mới. Hãy cho phép cửa sổ bật lên cho Metis rồi thử lại.');
+        }
+    }
+
+    function apiUrl(url) {
+        return /^https?:\/\//i.test(url) ? url : API_BASE + url;
+    }
+
+    function lastSegment(value) {
+        const part = String(value || '').split(/[?#]/)[0].split('/').filter(Boolean).pop() || '';
+        try { return decodeURIComponent(part); } catch (_) { return part; }
+    }
+
+    // Trang HTML do CHÍNH Metis sinh (báo cáo AI, cần chạy script của nó). Không dùng cho nội dung không tin cậy:
+    // Blob URL dùng chung origin với Metis, script trong đó đọc được token. Với nội dung khác dùng openPage().
+    async function openHtml(url, init) {
+        const tab = openBlankTab();
         try {
-            const resp = await window.fetch(target, init || { method: 'GET' });
+            const resp = await window.fetch(apiUrl(url), init || { method: 'GET' });
             if (!resp.ok) throw new Error(await errorText(resp));
             const html = await resp.text();
             // Blob URL không có tiêu đề Content-Type của máy chủ: thiếu charset thì tiếng Việt bị đọc sai.
             const href = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
             rememberOpened(href);
-            if (tab && !tab.closed) tab.location.replace(href);
-            else if (!window.open(href, '_blank', 'noopener')) {
-                throw new Error('Trình duyệt đã chặn tab mới. Hãy cho phép cửa sổ bật lên cho Metis rồi thử lại.');
-            }
+            showInTab(tab, href);
             return href;
         } catch (err) {
-            if (tab && !tab.closed) {
-                try { tab.close(); } catch (_) { /* tab đã đóng */ }
-            }
+            closeTab(tab);
             throw err;
         }
+    }
+
+    // ── Mở tài nguyên không tin cậy (artifact của Binary Lab: báo cáo sinh từ mẫu mã độc) ────
+
+    // Chỉ các loại này được hiển thị thẳng trong tab. HTML được bọc cách ly (buildIsolatedPage); mọi loại khác
+    // (zip, svg, xml, tệp thực thi...) được tải về, vì SVG/XML mở bằng Blob URL sẽ chạy script với origin của Metis.
+    const INLINE_TYPES = ['application/pdf', 'application/json', 'text/plain', 'image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+    const DEFAULT_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:";
+    const META_CSP_UNSUPPORTED = ['sandbox', 'frame-ancestors', 'report-uri', 'report-to']; // thẻ <meta> bỏ qua các directive này
+
+    // Loại có thể hiển thị trong tab. PDF cần bộ xem PDF của trình duyệt: không có thì Blob bị tải về với tên là UUID
+    // và để lại một tab trống, nên coi như tệp tải về (tên đúng, đóng tab).
+    function canShow(mime) {
+        if (mime === 'text/html') return true;
+        if (!INLINE_TYPES.includes(mime)) return false;
+        if (mime === 'application/pdf' && typeof navigator !== 'undefined' && navigator && navigator.pdfViewerEnabled === false) return false;
+        return true;
+    }
+
+    function mimeOf(contentType) {
+        return String(contentType || '').split(';')[0].trim().toLowerCase();
+    }
+
+    // CSP của máy chủ dùng được trong thẻ <meta>: bỏ các directive mà <meta> không hỗ trợ. Thiếu thì dùng mặc định chặt.
+    function cspForMeta(header) {
+        const kept = String(header || '').split(';').map((part) => part.trim()).filter(Boolean)
+            .filter((part) => !META_CSP_UNSUPPORTED.includes(part.split(/\s+/)[0].toLowerCase()));
+        return kept.length ? kept.join('; ') : DEFAULT_CSP;
+    }
+
+    // Trang bọc: iframe sandbox rỗng (không script, không form, không popup, origin mờ không đọc được token) cộng với
+    // CSP của máy chủ; iframe srcdoc kế thừa CSP này. Dựng bằng DOM để trình duyệt tự escape nội dung srcdoc.
+    function buildIsolatedPage(html, csp, title) {
+        const doc = document.implementation.createHTMLDocument(String(title || 'Metis'));
+        const charset = doc.createElement('meta');
+        charset.setAttribute('charset', 'utf-8');
+        const policy = doc.createElement('meta');
+        policy.setAttribute('http-equiv', 'Content-Security-Policy');
+        policy.setAttribute('content', csp);
+        const style = doc.createElement('style');
+        style.textContent = 'html,body{margin:0;height:100%}iframe{display:block;border:0;width:100%;height:100%}';
+        doc.head.appendChild(charset);
+        doc.head.appendChild(policy);
+        doc.head.appendChild(style);
+        const frame = doc.createElement('iframe');
+        frame.setAttribute('sandbox', '');
+        frame.setAttribute('referrerpolicy', 'no-referrer');
+        frame.setAttribute('srcdoc', html);
+        doc.body.appendChild(frame);
+        return '<!doctype html>' + doc.documentElement.outerHTML;
+    }
+
+    // Tải bằng fetch có token rồi hiển thị an toàn trong tab mới, hoặc tải về nếu loại tệp không hiển thị được.
+    // Trả về { action: 'open', href } hoặc { action: 'download', name }.
+    async function openPage(url, init) {
+        const target = apiUrl(url);
+        const tab = openBlankTab();
+        try {
+            const resp = await window.fetch(target, init || { method: 'GET' });
+            if (!resp.ok) throw new Error(await errorText(resp));
+            const header = (name) => (resp.headers && typeof resp.headers.get === 'function' ? resp.headers.get(name) : null) || '';
+            const disposition = header('Content-Disposition');
+            const mime = mimeOf(header('Content-Type'));
+            const blob = await resp.blob();
+            if (/^\s*attachment/i.test(disposition) || !canShow(mime)) {
+                const name = filenameFrom(disposition, lastSegment(target));
+                closeTab(tab);
+                saveBlob(blob, name);
+                return { action: 'download', name };
+            }
+            let page;
+            if (mime === 'text/html') {
+                const title = filenameFrom(disposition, lastSegment(target));
+                page = new Blob([buildIsolatedPage(await blob.text(), cspForMeta(header('Content-Security-Policy')), title)], { type: 'text/html;charset=utf-8' });
+            } else {
+                page = new Blob([blob], { type: mime.startsWith('text/') ? `${mime};charset=utf-8` : mime });
+            }
+            const href = URL.createObjectURL(page);
+            rememberOpened(href);
+            showInTab(tab, href);
+            return { action: 'open', href };
+        } catch (err) {
+            closeTab(tab);
+            throw err;
+        }
+    }
+
+    // ── Liên kết <a> trỏ vào API ──────────────────────────────────────────────
+
+    const API_ORIGIN = (() => { try { return new URL(API_BASE).origin; } catch (_) { return ''; } })();
+
+    // <a target="_blank" href=API> hoặc <a download href=API> cần token mà trình duyệt không gửi. Trả về cách xử lý,
+    // hoặc null nếu không phải liên kết như vậy (liên kết ra ngoài, liên kết cùng tab, blob:, javascript:...).
+    function apiLinkSpec(anchor) {
+        if (!anchor || typeof anchor.getAttribute !== 'function') return null;
+        let url;
+        try { url = new URL(anchor.getAttribute('href') || '', API_BASE + '/'); } catch (_) { return null; }
+        if (url.origin !== API_ORIGIN || !url.pathname.startsWith('/api/')) return null;
+        const download = anchor.hasAttribute('download') || /\/download$/.test(url.pathname) || url.searchParams.get('download') === 'true';
+        if (!download && anchor.getAttribute('target') !== '_blank') return null;
+        return { url: url.href, download, name: lastSegment(url.pathname) };
+    }
+
+    function onApiLinkClick(ev) {
+        if (!ev || ev.defaultPrevented) return;
+        if (ev.type === 'click' ? ev.button !== 0 : ev.button !== 1) return; // chuột trái hoặc chuột giữa
+        const anchor = ev.target && typeof ev.target.closest === 'function' ? ev.target.closest('a[href]') : null;
+        const spec = apiLinkSpec(anchor);
+        if (!spec) return;
+        ev.preventDefault();
+        const job = spec.download ? download(spec.url, { method: 'GET' }, spec.name) : openPage(spec.url);
+        job.catch((err) => notify(`Không mở được tệp: ${err && err.message ? err.message : err}`));
     }
 
     function exportStix(indicators, options) {
@@ -349,6 +483,10 @@
         toggleStixMenu(target);
     });
 
+    // Ủy quyền ở document: mọi <a> trỏ vào API (kể cả liên kết app.js/binary-lab.js dựng lại bất cứ lúc nào) đều có token.
+    document.addEventListener('click', onApiLinkClick);
+    document.addEventListener('auxclick', onApiLinkClick);
+
     window.MetisExport = {
         filenameFrom,
         safeFilename,
@@ -360,6 +498,11 @@
         saveBlob,
         download,
         openHtml,
+        openPage,
+        mimeOf,
+        cspForMeta,
+        buildIsolatedPage,
+        apiLinkSpec,
         exportStix,
         exportCaseStix,
         openStixMenu,
