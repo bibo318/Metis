@@ -2518,9 +2518,20 @@
 
 
 
+    // Cài đặt dùng chung cho cả máy chủ (đường dẫn công cụ, tệp thực thi, địa chỉ API, ngân sách token): ở server mode chỉ admin được lưu.
+    // Chỉ khóa khi ĐÃ biết người dùng không phải admin; chưa biết (máy trạm, auth.js chưa chạy xong) thì để backend quyết định.
+    function settingsLockedForRole() {
+        const user = typeof window.authGetUser === 'function' ? window.authGetUser() : null;
+        return !!(user && user.role !== 'admin');
+    }
+
+
+
     function renderSettings() {
 
         const s = state.settings;
+
+        const locked = settingsLockedForRole();
 
         return `<form id="bl-settings" class="bl-grid">
 
@@ -2632,7 +2643,7 @@
 
             <section class="bl-card bl-card-wide"><div class="bl-card-head"><div><h2>Default Pipeline</h2><p>Applied to each new job and still adjustable before launch.</p></div></div>${optionGrid('bl-set')}<div class="bl-inline-fields"><label class="bl-field"><span>.NET assemblies</span><select id="bl-set-dotnet"><option value="decompile" ${s.dotnet_mode === 'decompile' ? 'selected' : ''}>Decompile and export</option><option value="skip" ${s.dotnet_mode === 'skip' ? 'selected' : ''}>Skip</option></select></label></div></section>
 
-            <section class="bl-card bl-card-wide bl-actions"><span id="bl-settings-note"></span><button class="btn-primary" type="submit"><i class="fa-solid fa-floppy-disk"></i> Save Settings</button></section>
+            <section class="bl-card bl-card-wide bl-actions"><span id="bl-settings-note">${locked ? 'Only administrators can save Binary Lab settings. Options for a single run are still available on the New Analysis tab.' : ''}</span><button class="btn-primary" type="submit" ${locked ? 'disabled' : ''}><i class="fa-solid fa-floppy-disk"></i> Save Settings</button></section>
 
         </form>`;
 
@@ -2729,6 +2740,8 @@
     async function saveEngineSettings(event) {
 
         event.preventDefault();
+
+        if (settingsLockedForRole()) return showNotification('Only administrators can save Binary Lab settings.');
 
         const payload = {
 

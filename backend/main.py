@@ -536,6 +536,35 @@ def require_role(min_role: str = "viewer"):
     return _dep
 
 
+def _lock_sensitive_settings(user: dict, payload: Any, load_saved, keys, public_values=None) -> Any:
+    """Các khóa nhạy cảm (tệp thực thi máy chủ sẽ chạy, endpoint nhận khóa API) chỉ admin được đổi.
+
+    Admin: trả nguyên payload. Vai trò thấp hơn chỉ được gửi lại giá trị đã lưu (giao diện luôn gửi cả biểu mẫu) hoặc một giá trị công khai do
+    `public_values(khóa, payload, đã_lưu)` liệt kê; giá trị khác thì 403 và nêu tên khóa bị chặn. Bản trả về mang đúng chuỗi đã được kiểm (đã
+    cắt khoảng trắng), nên phần xử lý phía sau không thấy giá trị nào khác. `load_saved` chỉ được gọi khi payload có một trong các khóa này
+    (đọc cài đặt có thể dò công cụ trên đĩa)."""
+    if not isinstance(payload, dict) or (user or {}).get("role") == "admin":
+        return payload
+    present = [k for k in keys if k in payload]
+    if not present:
+        return payload
+    saved = load_saved() or {}
+
+    def norm(value: Any) -> str:
+        return str(value or "").strip()
+
+    changed = []
+    for key in present:
+        accepted = {norm(saved.get(key))}
+        if public_values is not None:
+            accepted.update(norm(v) for v in public_values(key, payload, saved))
+        if norm(payload[key]) not in accepted:
+            changed.append(key)
+    if changed:
+        raise HTTPException(status_code=403, detail="Chỉ quản trị viên được đổi: " + ", ".join(changed) + ".")
+    return {**payload, **{k: norm(payload[k]) for k in present}}
+
+
 # MTProto routes act through the server's own Telegram session, so they need a login too.
 app.include_router(tg_mtproto.router, dependencies=[Depends(require_role("analyst"))])
 
@@ -1437,8 +1466,15 @@ def ai_settings_save(req: dict, user: dict = Depends(require_role("admin"))):
 
 @app.post("/api/ai/test")
 def ai_test_connection(req: Optional[dict] = None, user: dict = Depends(require_role("analyst"))):
+    # Bản thử dùng khóa API đã lưu của tổ chức: nếu analyst được chọn endpoint/nhà cung cấp thì khóa sẽ bị gửi tới máy chủ của kẻ tấn công.
+    # Chỉ admin (người lưu cài đặt) được thử đích khác với cấu hình đã lưu.
+    if isinstance(req, dict) and not req.get("provider"):
+        req = {k: v for k, v in req.items() if k != "provider"}
+    req = _lock_sensitive_settings(user, req, lambda: ai_mod.get_settings(mask=False), ("provider", "endpoint"))
     try:
         return ai_mod.test_connection(req or None)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except ai_mod.AIUnavailable as e:
         raise HTTPException(status_code=400, detail=str(e))
     except TimeoutError as e:
@@ -4064,7 +4100,7 @@ def yara_corpus_test_route(req: YaraCorpusRequest, _u: dict = Depends(require_ro
 
 
 @app.post("/api/yara/workbench/test-path")
-def yara_workbench_test_path(req: YaraTestPathRequest, _u: dict = Depends(require_role("analyst"))):
+def yara_workbench_test_path(req: YaraTestPathRequest, _u: dict = Depends(require_role("admin"))):
     # Test the Workbench rule against a server-local file or folder.
     # Plain JSON (no multipart): files are read straight from the given path
     # and scanned in memory, never written anywhere or submitted externally.
@@ -4084,7 +4120,7 @@ def yara_workbench_test_path(req: YaraTestPathRequest, _u: dict = Depends(requir
 
 
 @app.get("/api/yara/browse-path")
-def yara_browse_path(path: str = "", _user: dict = Depends(require_role("viewer"))):
+def yara_browse_path(path: str = "", _user: dict = Depends(require_role("admin"))):
     # Read-only server filesystem browser for picking test targets.
     # Returns names only (never file contents); local-only deployment.
     import string as _string
@@ -5232,7 +5268,7 @@ def similarity_settings_save(req: dict, _u: dict = Depends(require_role("admin")
 
 
 @app.get("/api/similarity/select-ida")
-def similarity_select_ida(initial: str = "", _u: dict = Depends(require_role("viewer"))):
+def similarity_select_ida(initial: str = "", _u: dict = Depends(require_role("admin"))):
     ida_names = {"ida.exe", "ida64.exe", "idat.exe", "idat64.exe", "idal.exe", "idal64.exe"}
     if os.name != "nt":
         raise HTTPException(status_code=501, detail="Native file selection is only available on Windows.")
@@ -5283,7 +5319,7 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
 
 
 @app.get("/api/similarity/browse-path")
-def similarity_browse_path(path: str = "", _user: dict = Depends(require_role("viewer"))):
+def similarity_browse_path(path: str = "", _user: dict = Depends(require_role("admin"))):
     import string as _string
     raw = (path or "").strip().strip('"').strip("'")
     if not raw:
@@ -5772,7 +5808,7 @@ def ai_report_delete_file(filename: str, _user: dict = Depends(require_role("adm
 
 
 @app.get("/api/binary-lab/select-ghidra")
-def binary_lab_select_ghidra(initial: str = "", mode: str = "folder", _user: dict = Depends(require_role("viewer"))):
+def binary_lab_select_ghidra(initial: str = "", mode: str = "folder", _user: dict = Depends(require_role("admin"))):
     if os.name != "nt":
         raise HTTPException(status_code=501, detail="Native selection is only available on Windows.")
     start = (initial or "").strip().strip('"').strip("'")
@@ -5835,7 +5871,7 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
 
 
 @app.get("/api/binary-lab/select-ida")
-def binary_lab_select_ida(initial: str = "", _user: dict = Depends(require_role("viewer"))):
+def binary_lab_select_ida(initial: str = "", _user: dict = Depends(require_role("admin"))):
     if os.name != "nt":
         raise HTTPException(status_code=501, detail="Native file selection is only available on Windows.")
     start = (initial or "").strip().strip('"').strip("'")
@@ -5883,7 +5919,7 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
 
 
 @app.get("/api/binary-lab/select-goresym")
-def binary_lab_select_goresym(initial: str = "", _user: dict = Depends(require_role("viewer"))):
+def binary_lab_select_goresym(initial: str = "", _user: dict = Depends(require_role("admin"))):
     if os.name != "nt":
         raise HTTPException(status_code=501, detail="Native file selection is only available on Windows.")
     start = (initial or "").strip().strip('"').strip("'")
@@ -5931,7 +5967,7 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
 
 
 @app.get("/api/binary-lab/select-ilspycmd")
-def binary_lab_select_ilspycmd(initial: str = "", _user: dict = Depends(require_role("viewer"))):
+def binary_lab_select_ilspycmd(initial: str = "", _user: dict = Depends(require_role("admin"))):
     if os.name != "nt":
         raise HTTPException(status_code=501, detail="Native file selection is only available on Windows.")
     start = (initial or "").strip().strip('"').strip("'")
@@ -5980,7 +6016,7 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
 
 
 @app.get("/api/binary-lab/select-folder")
-def binary_lab_select_folder(initial: str = "", _user: dict = Depends(require_role("viewer"))):
+def binary_lab_select_folder(initial: str = "", _user: dict = Depends(require_role("admin"))):
     if os.name != "nt":
         raise HTTPException(status_code=501, detail="Native folder selection is only available on Windows.")
     start = (initial or "").strip().strip('"').strip("'")
@@ -6034,17 +6070,43 @@ def binary_lab_settings(_user: dict = Depends(require_role("viewer"))):
 
 
 @app.post("/api/binary-lab/settings")
-def binary_lab_settings_save(req: dict, _user: dict = Depends(require_role("analyst"))):
+def binary_lab_settings_save(req: dict, _user: dict = Depends(require_role("admin"))):
     try:
         return binary_lab_mod.save_settings(req or {})
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+# Khóa cài đặt Binary Lab làm máy chủ chạy một tệp do người gọi chọn, hoặc gửi khóa API của tổ chức tới địa chỉ do người gọi chọn.
+# Admin đặt được; vai trò thấp hơn chỉ gửi lại đúng giá trị đã lưu (cả khi lưu cài đặt, ghi đè theo job và thử kết nối).
+_BINARY_LAB_SENSITIVE_KEYS = ("ida_path", "ghidra_path", "goresym_path", "ilspycmd_path",
+                              "executable", "fallback_executable", "api_url", "fallback_api_url")
+
+
+def _binary_lab_public_values(key: str, payload: dict, saved: dict):
+    """Giá trị công khai analyst vẫn được dùng cho một lần chạy: địa chỉ và tệp thực thi mặc định của nhà cung cấp đang chọn (giao diện điền
+    sẵn các giá trị này khi đổi nhà cung cấp). Đó là địa chỉ nhà cung cấp đã biết hoặc tên CLI cố định, không do người gọi đặt. Đường dẫn công
+    cụ (IDA, Ghidra...) không có giá trị công khai nào."""
+    if key in ("api_url", "executable"):
+        provider = payload.get("provider") or saved.get("provider")
+    elif key in ("fallback_api_url", "fallback_executable"):
+        provider = payload.get("fallback_provider") or saved.get("fallback_provider")
+    else:
+        return ()
+    api_url, _model, executable = binary_lab_mod.provider_defaults(str(provider or ""))
+    return ("", api_url if key.endswith("api_url") else executable)
+
+
+def _binary_lab_lock(user: dict, payload: Any) -> Any:
+    return _lock_sensitive_settings(user, payload, lambda: binary_lab_mod.get_settings(mask=False),
+                                    _BINARY_LAB_SENSITIVE_KEYS, _binary_lab_public_values)
+
+
 @app.post("/api/binary-lab/test-provider")
-def binary_lab_test_provider(req: dict = None, _user: dict = Depends(require_role("analyst"))):
+def binary_lab_test_provider(req: dict = None, user: dict = Depends(require_role("analyst"))):
+    payload = _binary_lab_lock(user, req or {})
     try:
-        return binary_lab_mod.test_provider_connection(req or {})
+        return binary_lab_mod.test_provider_connection(payload)
     except Exception as exc:
         logger.exception("Binary lab provider test failed")
         raise HTTPException(status_code=500, detail="Lỗi xử lý yêu cầu, vui lòng thử lại.")
@@ -6080,36 +6142,40 @@ def binary_lab_job_ida_log(job_id: str, sample_index: int = 0, _user: dict = Dep
 
 
 @app.post("/api/binary-lab/jobs/path")
-def binary_lab_start_path(payload: dict, _user: dict = Depends(require_role("analyst"))):
+def binary_lab_start_path(payload: dict, user: dict = Depends(require_role("analyst"))):
     from pathlib import Path
     path = str(payload.get("path") or "").strip()
     if not path:
         raise HTTPException(status_code=400, detail="Missing path")
-    # Chỉ cho phép path trong thư mục data của ứng dụng (ngăn path traversal)
+    overrides = _binary_lab_lock(user, payload.get("settings") or {})
+    # Chỉ cho phép path trong thư mục data của ứng dụng (ngăn path traversal). So theo thành phần đường dẫn, không theo tiền tố chuỗi:
+    # ".../binary_lab_evil" có chung tiền tố với ".../binary_lab" nhưng không nằm trong đó.
     try:
         resolved = Path(path).resolve()
         allowed_roots = [
             Path(binary_lab_mod.DATA_DIR).resolve(),
             Path(binary_lab_mod.UPLOADS_DIR).resolve(),
         ]
-        if not any(str(resolved).startswith(str(r)) for r in allowed_roots):
+        if not any(resolved == r or r in resolved.parents for r in allowed_roots):
             raise HTTPException(status_code=403, detail="Đường dẫn không được phép")
     except (OSError, ValueError):
         raise HTTPException(status_code=400, detail="Đường dẫn không hợp lệ")
     try:
-        return binary_lab_mod.create_job_from_path(path, payload.get("settings") or {})
+        # Dùng đường dẫn đã giải quyết: thứ được kiểm tra cũng là thứ được phân tích.
+        return binary_lab_mod.create_job_from_path(str(resolved), overrides)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.post("/api/binary-lab/jobs/upload")
-def binary_lab_start_upload(files: List[UploadFile] = File(...), config: str = Form(None), _user: dict = Depends(require_role("analyst"))):
+def binary_lab_start_upload(files: List[UploadFile] = File(...), config: str = Form(None), user: dict = Depends(require_role("analyst"))):
     if not files:
         raise HTTPException(status_code=400, detail="No files uploaded")
     try:
         overrides = json.loads(config or "{}")
     except json.JSONDecodeError as exc:
         raise HTTPException(status_code=400, detail=f"Invalid config JSON: {exc}")
+    overrides = _binary_lab_lock(user, overrides)
     try:
         return binary_lab_mod.create_job_from_uploads(files, overrides)
     except ValueError as exc:
