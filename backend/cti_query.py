@@ -302,12 +302,18 @@ def article_mentions(kind: str, value: str, limit: int = 10) -> dict:
          "url": r.get("url", "")} for r in ordered]}
 
 
+# Cửa sổ thời gian tối đa tính bằng giờ. 50 năm đã vượt xa mọi bản ghi có thể có; lớn hơn thì
+# `time.gmtime(time.time() - hours * 3600)` tràn ("timestamp out of range") và route trả 500.
+MAX_WINDOW_HOURS = 24 * 365 * 50
+
+
 def recent(source_id: str = "", hours: int = 0, limit: int = 50,
            offset: int = 0, category: str = "") -> dict:
     """Newest-first article feed with optional source / time filters."""
     db.init_db()
     since = ""
     if hours and hours > 0:
+        hours = min(hours, MAX_WINDOW_HOURS)
         since = time.strftime("%Y-%m-%dT%H:%M:%S",
                               time.gmtime(time.time() - hours * 3600))
     conn = db.connect()

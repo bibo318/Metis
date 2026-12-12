@@ -16,6 +16,7 @@ from yara_updater import download_yara_forge, download_elastic_yara
 from rss_manager import update_feeds
 import cti_collect as cti_collect_mod
 import net_safety
+import param_guard
 import cti_catalog as cti_catalog_mod
 import cti_db as cti_db_mod
 import cti_query as cti_query_mod
@@ -340,6 +341,8 @@ def _env_flag(name: str) -> bool:
 _DOCS_ENABLED = not _env_flag("METIS_SERVER_MODE") or _env_flag("METIS_ENABLE_DOCS")
 app = FastAPI(
     title="MANTIS",
+    # Chạy cho mọi route (kể cả router được include, mọi phương thức): tham số int quá lớn thì 422 thay vì làm SQLite ném OverflowError (500).
+    dependencies=[Depends(param_guard.reject_oversized_integers)],
     docs_url="/docs" if _DOCS_ENABLED else None,
     redoc_url="/redoc" if _DOCS_ENABLED else None,
     openapi_url="/openapi.json" if _DOCS_ENABLED else None,
