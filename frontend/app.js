@@ -37791,6 +37791,15 @@ const renderVtExtendedInfo = (data) => {
 
 
 
+    // Một lỗi ở banner không được làm hỏng trang kết quả: bỏ qua và ghi debug.
+    function updateVerdictBanner(index, wrapper) {
+        try {
+            window.MetisVerdict?.update(wrapper, index);
+        } catch (err) {
+            console.debug('Verdict banner skipped:', err);
+        }
+    }
+
     const rebuildResultSubNav = (index, wrapper) => {
 
 
@@ -38008,6 +38017,7 @@ const renderVtExtendedInfo = (data) => {
 
 
         inlineTabs.style.display = sortedSources.length > 1 ? 'flex' : 'none';
+        updateVerdictBanner(index, wrapper);
 
 
 
@@ -53421,6 +53431,9 @@ const renderVtExtendedInfo = (data) => {
 
         const wrapper = existingWrapper || document.createElement('div');
 
+        // Banner verdict (verdict.js) tổng hợp từ kết quả của mọi nguồn đã trả lời cho IOC này; mỗi lần gọi chỉ mang một nguồn.
+        window.MetisVerdict?.record(wrapper, data);
+
 
 
         if (!existingWrapper) {
@@ -56351,6 +56364,7 @@ if (data.misp) {
 
 
                             currentResults = { ...(currentResults || { indicator: requestIndicator, type: actualType }), [source]: partialResult };
+                            window.MetisVerdict?.record(wrapper, { type: actualType, [source]: partialResult });
 
 
 
@@ -56427,6 +56441,7 @@ if (data.misp) {
 
 
                         sourcePlaceholders[source].classList.add('error-placeholder');
+                        window.MetisVerdict?.record(wrapper, { type: actualType, [source]: { error: String((e && e.message) || e) } });
 
 
 

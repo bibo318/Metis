@@ -5349,6 +5349,128 @@ button.todays-row {
     }
 }
 
+/* Tóm tắt đánh giá IOC (verdict.js): màu theo mức, luôn kèm nhãn chữ nên không chỉ dựa vào màu. */
+.verdict-banner {
+    --verdict-color: var(--text-muted);
+    --verdict-bg: rgba(148, 163, 184, 0.08);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 14px;
+    background: var(--verdict-bg);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-left: 4px solid var(--verdict-color);
+    border-radius: 8px;
+}
+
+.verdict-banner[data-level="malicious"] { --verdict-color: #ff4757; --verdict-bg: rgba(255, 71, 87, 0.1); }
+.verdict-banner[data-level="suspicious"] { --verdict-color: #f59e0b; --verdict-bg: rgba(245, 158, 11, 0.1); }
+.verdict-banner[data-level="weak"] { --verdict-color: #eab308; --verdict-bg: rgba(234, 179, 8, 0.06); }
+.verdict-banner[data-level="benign_likely"] { --verdict-color: #22c55e; --verdict-bg: rgba(34, 197, 94, 0.08); }
+.verdict-banner[data-level="clear"] { --verdict-color: #60a5fa; --verdict-bg: rgba(96, 165, 250, 0.07); }
+
+.verdict-main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+}
+
+.verdict-badge {
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--verdict-color);
+    color: #111;
+    font-size: 0.76rem;
+    font-weight: 800;
+    white-space: nowrap;
+}
+
+.verdict-summary {
+    flex: 1 1 260px;
+    min-width: 0;
+    color: var(--text-main);
+    font-size: 0.84rem;
+    overflow-wrap: anywhere;
+}
+
+.verdict-meta {
+    color: var(--text-muted);
+    font-size: 0.72rem;
+    white-space: nowrap;
+}
+
+.verdict-toggle {
+    color: var(--text-muted);
+    font-size: 0.74rem;
+    font-weight: 700;
+    cursor: pointer;
+    user-select: none;
+}
+
+.verdict-toggle:hover,
+.verdict-toggle:focus-visible {
+    color: var(--accent);
+}
+
+.verdict-signals {
+    list-style: none;
+    margin: 8px 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.verdict-signal {
+    display: grid;
+    grid-template-columns: 130px 1fr 44px;
+    gap: 10px;
+    align-items: baseline;
+    font-size: 0.78rem;
+    color: var(--text-muted);
+}
+
+.verdict-signal-name {
+    font-weight: 700;
+    color: var(--text-main);
+}
+
+.verdict-signal-text {
+    overflow-wrap: anywhere;
+}
+
+.verdict-signal-p {
+    text-align: right;
+    font-family: var(--font-mono);
+}
+
+.verdict-signal[data-state="hit"] .verdict-signal-name,
+.verdict-signal[data-state="hit"] .verdict-signal-p {
+    color: var(--verdict-color);
+}
+
+.verdict-signal[data-state="benign"] .verdict-signal-name {
+    color: #22c55e;
+}
+
+.verdict-signal[data-state="error"] .verdict-signal-text {
+    color: var(--danger);
+}
+
+.verdict-note {
+    margin: 10px 0 0;
+    color: var(--text-muted);
+    font-size: 0.72rem;
+    line-height: 1.45;
+}
+
+@media (max-width: 640px) {
+    .verdict-signal {
+        grid-template-columns: 100px 1fr 40px;
+    }
+}
+
 .result-source-tabs {
     background: rgba(10, 14, 20, 0.72);
     border: 1px solid rgba(255,255,255,0.08);

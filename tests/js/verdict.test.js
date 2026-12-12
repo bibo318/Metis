@@ -1,0 +1,579 @@
+'use strict';
+// verdict.js tóm tắt đánh giá một IOC từ các nguồn đã trả lời. Dự án vốn không kết luận ngầm "độc hại/lành tính",
+// nên các test ở đây khóa chặt: mỗi tín hiệu đọc đúng trường thật của backend, nguồn im lặng không kéo điểm xuống,
+// "chưa thấy dấu hiệu" không bao giờ thành "lành tính", và mọi dữ liệu lạ đều không làm hỏng trang kết quả.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const ROOT = path.join(__dirname, '..', '..');
+const read = (...parts) => fs.readFileSync(path.join(ROOT, ...parts), 'utf8');
+const VERDICT_JS = read('frontend', 'verdict.js');
+
+// ── DOM giả đủ dùng cho phần banner ───────────────────────────────────────────
+class FakeNode {
+    constructor(tag) {
+        this.tagName = String(tag).toUpperCase();
+        this.children = [];
+        this.parentNode = null;
+        this.className = '';
+        this.dataset = {};
+        this.attrs = {};
+        this.id = '';
+        this.open = false;
+        this._text = '';
+    }
+    get textContent() { return this._text + this.children.map((c) => c.textContent).join(''); }
+    set textContent(v) { this._text = String(v); this.children = []; }
+    get nextSibling() {
+        if (!this.parentNode) return null;
+        const siblings = this.parentNode.children;
+        return siblings[siblings.indexOf(this) + 1] || null;
+    }
+    _take(node) { node.remove(); node.parentNode = this; }
+    append(...nodes) { for (const n of nodes) { this._take(n); this.children.push(n); } }
+    prepend(node) { this._take(node); this.children.unshift(node); }
+    insertBefore(node, ref) {
+        this._take(node);
+        const at = ref ? this.children.indexOf(ref) : -1;
+        if (at < 0) this.children.push(node); else this.children.splice(at, 0, node);
+    }
+    replaceChildren(...nodes) {
+        this.children.forEach((c) => { c.parentNode = null; });
+        this.children = [];
+        this._text = '';
+        this.append(...nodes);
+    }
+    remove() {
+        if (!this.parentNode) return;
+        const siblings = this.parentNode.children;
+        siblings.splice(siblings.indexOf(this), 1);
+        this.parentNode = null;
+    }
+    setAttribute(name, value) { this.attrs[name] = String(value); }
+    querySelector(selector) {
+        const m = selector.match(/^\[data-action="([^"]+)"\]$/);
+        const wanted = m && m[1];
+        const walk = (node) => {
+            for (const child of node.children) {
+                if (wanted && child.attrs['data-action'] === wanted) return child;
+                const found = walk(child);
+                if (found) return found;
+            }
+            return null;
+        };
+        return walk(this);
+    }
+}
+
+function load() {
+    const document = { createElement: (tag) => new FakeNode(tag) };
+    const win = {};
+    const sandbox = { window: win, document, Object, Array, Number, String, JSON, Math, WeakMap, Promise };
+    vm.createContext(sandbox);
+    vm.runInContext(VERDICT_JS, sandbox);
+    return { V: win.MetisVerdict, document };
+}
+
+const { V } = load();
+const near = (actual, expected, msg) => assert.ok(Math.abs(actual - expected) < 1e-9, `${msg || ''} ${actual} != ${expected}`);
+const signalOf = (verdict, id) => verdict.signals.find((s) => s.id === id);
+// verdict.js chạy trong một realm vm riêng nên mảng nó trả về có prototype khác; Array.from tạo mảng ở realm của test.
+const ids = (verdict) => Array.from(verdict.signals, (s) => s.id);
+
+// ── Mẫu dữ liệu đúng hình dạng backend trả về ─────────────────────────────────
+const vt = (m, s = 0, h = 60, u = 10) => ({ data: { attributes: { last_analysis_stats: { malicious: m, suspicious: s, harmless: h, undetected: u, timeout: 0 } } } });
+const feodo = { source: 'Feodo Tracker', ip: '203.0.113.9', found: true, malware: 'Emotet', status: 'online', port: 8080, as_name: 'EXAMPLE' };
+const feodoMiss = { source: 'Feodo Tracker', ip: '203.0.113.9', found: false, message: 'IP not found in Feodo Tracker C2 blocklist.' };
+const tf = (confidence, extra = {}) => ({ query_status: 'ok', data: [Object.assign({ ioc: '203.0.113.9:443', malware_printable: 'Cobalt Strike', threat_type: 'botnet_cc', confidence_level: confidence }, extra)] });
+const tfNone = { query_status: 'no_result', data: 'Your search did not yield any results' };
+const abuse = (score, reports = 10, whitelist = false) => ({ data: {}, normalized: { source: 'AbuseIPDB', score, total_reports: reports, whitelist } });
+const gn = (over = {}) => Object.assign({ source: 'GreyNoise', ip: '203.0.113.9', noise: false, riot: false, classification: 'unknown', name: '' }, over);
+const cip = (level) => ({ source: 'Criminal IP', ip: '203.0.113.9', risk_level: level });
+const ip = (extra) => Object.assign({ indicator: '203.0.113.9', type: 'ip' }, extra);
+
+// ── Phạm vi áp dụng ───────────────────────────────────────────────────────────
+
+test('chỉ IP, domain, URL và hash có verdict; chưa có nguồn nào thì không có banner', () => {
+    assert.strictEqual(V.compute(ip({}), {}), null);
+    assert.strictEqual(V.compute({ type: 'ip' }), null);
+    for (const type of ['keyword', 'infra', 'ransomware', '', 'IP6']) {
+        assert.strictEqual(V.compute({ type, virustotal: vt(9) }), null, `type ${type}`);
+    }
+    assert.strictEqual(V.compute(null), null);
+    assert.strictEqual(V.compute('ip'), null);
+    assert.ok(V.compute({ type: 'ip', virustotal: vt(9) }));
+    assert.ok(V.compute({ virustotal: vt(9) }, { type: 'hash' }), 'type lấy từ options khi kết quả không có');
+    // Ngữ cảnh lành tính không bị lọc theo nhà cung cấp, nên chính cổng loại IOC phải chặn: infra/keyword không bao giờ có verdict.
+    const context = [{ id: 'warninglist:x', label: 'Danh sách X', text: 'khớp' }];
+    for (const type of ['infra', 'keyword', 'ransomware']) assert.strictEqual(V.compute({ type }, { benignContext: context }), null, type);
+    assert.ok(V.compute({ type: 'domain' }, { benignContext: context }), 'domain có ngữ cảnh thì có verdict');
+});
+
+test('mỗi nhà cung cấp chỉ được đọc với loại IOC mà nó hỗ trợ', () => {
+    const domain = V.compute({ type: 'domain', feodotracker: feodo, abuseipdb: abuse(100), greynoise: gn({ classification: 'malicious' }), virustotal: vt(0) });
+    assert.deepStrictEqual(ids(domain), ['virustotal'], 'Feodo, AbuseIPDB, GreyNoise chỉ dành cho IP');
+    const hash = V.compute({ type: 'hash', malwarebazaar: { query_status: 'ok', data: [{ signature: 'Emotet' }] }, urlhaus: { status: 'online', threat: 'malware_download' }, criminalip: cip('Critical') });
+    assert.deepStrictEqual(ids(hash), ['malwarebazaar'], 'URLhaus chỉ cho URL, Criminal IP chỉ cho IP/domain');
+    const url = V.compute({ type: 'url', urlhaus: { status: 'online', threat: 'malware_download' }, malwarebazaar: { query_status: 'ok', data: [{}] } });
+    assert.deepStrictEqual(ids(url), ['urlhaus']);
+});
+
+// ── Từng nhà cung cấp ─────────────────────────────────────────────────────────
+
+test('VirusTotal: tỉ lệ engine báo độc hại → mức p, và ít engine thì không kết luận', () => {
+    const read = (r) => signalOf(V.compute(ip({ virustotal: r })), 'virustotal');
+    assert.strictEqual(read(vt(0)).state, 'clean');
+    assert.strictEqual(read(vt(0)).text, '0/70 engine báo độc hại');
+    near(read(vt(1)).p, 0.95 / 6);
+    near(read(vt(3)).p, 0.475);
+    near(read(vt(5)).p, 0.95 * 5 / 6);
+    near(read(vt(2, 2)).p, 0.475, 'đáng ngờ tính nửa điểm');
+    near(read(vt(12, 3)).p, 0.95, 'đạt trần 0,95');
+    assert.strictEqual(read(vt(5)).text, '5/75 engine báo độc hại');
+    assert.strictEqual(read(vt(2, 1)).text, '2/73 engine báo độc hại, 1 đáng ngờ');
+    assert.strictEqual(read(vt(1, 0, 2, 1)).state, 'unknown', 'chỉ 4 engine phản hồi');
+    assert.strictEqual(read({ data: { attributes: {} } }).state, 'unknown');
+    assert.strictEqual(read({ data: {} }).state, 'unknown');
+    assert.strictEqual(read({ error: 'Not Found' }).state, 'unknown', 'chưa từng thấy IOC không phải lỗi');
+    assert.strictEqual(read({ error: 'No API Key provided' }).state, 'error');
+    assert.strictEqual(read({ error: 'Status 429' }).text, 'Status 429');
+});
+
+test('Feodo Tracker: có trong blocklist C2 là tín hiệu cứng, vắng mặt thì không nói lên điều gì', () => {
+    const hit = V.compute(ip({ feodotracker: feodo }));
+    assert.strictEqual(hit.level, 'malicious', 'một mình Feodo đã đủ');
+    assert.strictEqual(hit.hard, true);
+    assert.strictEqual(signalOf(hit, 'feodotracker').text, 'Có trong blocklist C2 Feodo: Emotet, online, cổng 8080');
+    const miss = V.compute(ip({ feodotracker: feodoMiss }));
+    assert.strictEqual(signalOf(miss, 'feodotracker').state, 'nohit');
+    assert.strictEqual(miss.level, 'insufficient');
+    assert.strictEqual(V.compute(ip({ feodotracker: { error: 'Feodo Tracker: blocklist feed unavailable, try again later.' } })).signals[0].state, 'error');
+    assert.strictEqual(signalOf(V.compute(ip({ feodotracker: { found: 'yes' } })), 'feodotracker').state, 'unknown');
+});
+
+test('ThreatFox: độ tin cậy quyết định p; từ 75 trở lên là tín hiệu cứng; không có IOC khớp thì vắng mặt', () => {
+    const read = (r) => V.compute(ip({ threatfox: r }));
+    const high = read(tf(100));
+    near(signalOf(high, 'threatfox').p, 0.9);
+    assert.strictEqual(high.hard, true);
+    assert.strictEqual(high.level, 'malicious');
+    assert.strictEqual(signalOf(high, 'threatfox').text, '1 IOC khớp: Cobalt Strike, tin cậy 100%');
+    const mid = read(tf(50));
+    near(signalOf(mid, 'threatfox').p, 0.45);
+    assert.strictEqual(mid.hard, false);
+    assert.strictEqual(mid.level, 'suspicious');
+    assert.strictEqual(read(tf('75')).hard, true, 'confidence_level dạng chuỗi vẫn đọc được');
+    const unknownConfidence = read({ query_status: 'ok', data: [{ ioc: 'x', malware: 'Foo' }] });
+    near(signalOf(unknownConfidence, 'threatfox').p, 0.675, 'thiếu độ tin cậy: giả định 75% nhưng không cứng');
+    assert.strictEqual(unknownConfidence.hard, false);
+    const best = read({ query_status: 'ok', data: [{ confidence_level: 30, malware_printable: 'Low' }, { confidence_level: 90, malware_printable: 'High' }, { malware_printable: 'None' }] });
+    assert.match(signalOf(best, 'threatfox').text, /^3 IOC khớp: High, tin cậy 90%$/);
+    assert.strictEqual(signalOf(read(tfNone), 'threatfox').state, 'nohit', 'data là chuỗi thông báo, không phải danh sách');
+    assert.strictEqual(signalOf(read({ query_status: 'illegal_search_term', data: 'bad' }), 'threatfox').state, 'unknown');
+    assert.strictEqual(signalOf(read({ error: 'ThreatFox: Auth-Key required in Settings' }), 'threatfox').state, 'error');
+});
+
+test('AbuseIPDB: điểm abuse confidence của riêng nó, whitelist là ngữ cảnh lành tính', () => {
+    const read = (r) => V.compute(ip({ abuseipdb: r }));
+    near(signalOf(read(abuse(100)), 'abuseipdb').p, 0.8);
+    assert.strictEqual(read(abuse(100)).level, 'malicious');
+    near(signalOf(read(abuse(50)), 'abuseipdb').p, 0.4);
+    assert.strictEqual(read(abuse(50)).level, 'suspicious');
+    assert.strictEqual(signalOf(read(abuse(0, 0)), 'abuseipdb').text, 'Chưa có báo cáo lạm dụng');
+    assert.strictEqual(signalOf(read(abuse(0, 4)), 'abuseipdb').state, 'clean');
+    assert.strictEqual(signalOf(read(abuse(87, 120)), 'abuseipdb').text, 'Điểm lạm dụng 87%, 120 báo cáo');
+    const white = read(abuse(0, 0, true));
+    assert.strictEqual(signalOf(white, 'abuseipdb').state, 'benign');
+    assert.strictEqual(white.level, 'benign_likely');
+    assert.strictEqual(signalOf(read({ data: {} }), 'abuseipdb').state, 'unknown');
+    assert.strictEqual(signalOf(read({ normalized: 5 }), 'abuseipdb').state, 'unknown');
+    near(signalOf(read(abuse(900)), 'abuseipdb').p, 0.8, 'điểm ngoài khoảng được kẹp');
+});
+
+test('GreyNoise: classification malicious, benign/riot, noise và trường hợp không có bản ghi', () => {
+    const read = (r) => V.compute(ip({ greynoise: r }));
+    const bad = read(gn({ classification: 'malicious', name: 'Mirai' }));
+    near(signalOf(bad, 'greynoise').p, 0.6);
+    assert.strictEqual(bad.level, 'suspicious', 'một mình GreyNoise chưa đủ để kết luận độc hại');
+    assert.strictEqual(signalOf(bad, 'greynoise').text, 'Phân loại "malicious" (Mirai)');
+    assert.strictEqual(signalOf(read(gn({ classification: 'benign', name: 'Shodan' })), 'greynoise').state, 'benign');
+    const riot = read(gn({ riot: true, name: 'Google Public DNS' }));
+    assert.strictEqual(signalOf(riot, 'greynoise').state, 'benign');
+    assert.strictEqual(riot.level, 'benign_likely');
+    assert.strictEqual(signalOf(riot, 'greynoise').text, 'RIOT: dịch vụ đã biết (Google Public DNS)');
+    const noise = read(gn({ noise: true }));
+    near(signalOf(noise, 'greynoise').p, 0.15);
+    assert.strictEqual(noise.level, 'weak');
+    assert.strictEqual(signalOf(read(gn()), 'greynoise').state, 'nohit');
+    assert.strictEqual(signalOf(read({ source: 'GreyNoise', ip: '203.0.113.9', data: [], note: 'IP not observed scanning the internet' }), 'greynoise').state, 'nohit');
+    assert.match(signalOf(read(gn({ classification: 'malicious', riot: true })), 'greynoise').text, /nhưng nằm trong RIOT/);
+});
+
+test('Criminal IP: ánh xạ năm mức rủi ro, không phân biệt hoa thường và an toàn với tên thuộc tính của Object', () => {
+    const read = (level) => signalOf(V.compute(ip({ criminalip: cip(level) })), 'criminalip');
+    assert.strictEqual(read('Safe').state, 'clean');
+    assert.strictEqual(read('Low').state, 'clean');
+    near(read('Moderate').p, 0.35);
+    near(read('Dangerous').p, 0.595);
+    near(read('critical').p, 0.7);
+    assert.strictEqual(read('Moderate').text, 'Mức rủi ro Moderate');
+    for (const level of ['', 'Unknown', 'constructor', 'toString', '__proto__', null, 7]) {
+        assert.strictEqual(read(level).state, 'unknown', `risk_level ${String(level)}`);
+    }
+    assert.strictEqual(V.compute(ip({ criminalip: cip('Critical') })).level, 'malicious');
+    assert.strictEqual(V.compute(ip({ criminalip: cip('Moderate') })).level, 'suspicious');
+});
+
+test('MalwareBazaar và URLhaus: có trong kho mã độc là tín hiệu cứng khi đang hoạt động', () => {
+    const mb = (r) => signalOf(V.compute({ type: 'hash', malwarebazaar: r }), 'malwarebazaar');
+    const found = V.compute({ type: 'hash', malwarebazaar: { query_status: 'ok', data: [{ signature: 'AgentTesla', sha256_hash: 'a' }] } });
+    assert.strictEqual(found.level, 'malicious');
+    assert.strictEqual(found.hard, true);
+    assert.strictEqual(signalOf(found, 'malwarebazaar').text, 'Mẫu có trong MalwareBazaar: AgentTesla');
+    assert.strictEqual(mb({ query_status: 'hash_not_found' }).state, 'nohit');
+    assert.strictEqual(mb({ query_status: 'illegal_hash' }).state, 'unknown');
+    const online = V.compute({ type: 'url', urlhaus: { source: 'URLhaus', url: 'http://x.test/a', status: 'online', threat: 'malware_download' } });
+    assert.strictEqual(online.level, 'malicious');
+    assert.strictEqual(online.hard, true);
+    assert.strictEqual(signalOf(online, 'urlhaus').text, 'malware_download (online)');
+    const offline = V.compute({ type: 'url', urlhaus: { status: 'offline', threat: 'malware_download' } });
+    assert.strictEqual(offline.hard, false);
+    near(signalOf(offline, 'urlhaus').p, 0.75);
+    assert.strictEqual(offline.level, 'malicious', '0,75 ≥ ngưỡng độc hại');
+    assert.strictEqual(signalOf(V.compute({ type: 'url', urlhaus: { source: 'URLhaus', url: 'x', data: [], note: 'No URLhaus record' } }), 'urlhaus').state, 'nohit');
+});
+
+// ── Kết hợp tín hiệu ──────────────────────────────────────────────────────────
+
+test('noisy-OR: nhiều nguồn cùng báo thì tăng, nguồn im lặng hay bị lỗi không kéo điểm xuống', () => {
+    const base = V.compute(ip({ virustotal: vt(3), abuseipdb: abuse(50) }));
+    assert.strictEqual(base.score, 0.69, '1 - (1 - 0,475)(1 - 0,4) = 0,685');
+    assert.strictEqual(base.level, 'suspicious');
+    const withSilence = V.compute(ip({ virustotal: vt(3), abuseipdb: abuse(50), greynoise: gn(), feodotracker: feodoMiss, threatfox: tfNone, criminalip: cip('Safe') }));
+    assert.strictEqual(withSilence.score, base.score, 'nguồn "không có gì" không làm loãng điểm');
+    const withErrors = V.compute(ip({ virustotal: vt(3), abuseipdb: abuse(50), threatfox: { error: 'Status 500' } }));
+    assert.strictEqual(withErrors.score, base.score);
+    const reversed = V.compute(ip({ abuseipdb: abuse(50), virustotal: vt(3) }));
+    assert.strictEqual(reversed.score, base.score, 'thứ tự khóa không ảnh hưởng');
+    assert.strictEqual(V.compute(ip({ virustotal: vt(5), abuseipdb: abuse(50) })).level, 'malicious');
+    const many = V.compute(ip({ virustotal: vt(40), feodotracker: feodo, threatfox: tf(100), abuseipdb: abuse(100), greynoise: gn({ classification: 'malicious' }), criminalip: cip('Critical') }));
+    assert.strictEqual(many.score, 0.99, 'nhiều nguồn cùng báo thì điểm tiến sát nhưng không bao giờ hiện 1.00');
+    assert.strictEqual(V.compute(ip({ feodotracker: feodo })).score, 0.95, 'giới hạn 0,99 không đụng tới điểm thấp hơn');
+});
+
+test('thang nhãn: tín hiệu yếu, đáng ngờ, độc hại và ranh giới 0,35 / 0,70', () => {
+    assert.strictEqual(V.compute(ip({ virustotal: vt(1) })).level, 'weak');
+    assert.strictEqual(V.compute(ip({ virustotal: vt(2) })).level, 'weak', '2 engine: 0,317 < 0,35');
+    assert.strictEqual(V.compute(ip({ virustotal: vt(3) })).level, 'suspicious');
+    assert.strictEqual(V.compute(ip({ virustotal: vt(4) })).level, 'suspicious');
+    assert.strictEqual(V.compute(ip({ virustotal: vt(5) })).level, 'malicious');
+    assert.strictEqual(V.compute(ip({ criminalip: cip('Moderate') })).score, 0.35);
+    assert.strictEqual(V.compute(ip({ criminalip: cip('Moderate') })).level, 'suspicious', 'đúng 0,35 là đáng ngờ');
+    assert.strictEqual(V.compute(ip({ criminalip: cip('Critical') })).score, 0.7);
+    assert.strictEqual(V.compute(ip({ criminalip: cip('Critical') })).level, 'malicious', 'đúng 0,70 là độc hại');
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(V.thresholds)), { malicious: 0.7, suspicious: 0.35, minObservedForClear: 2 });
+});
+
+test('"chưa thấy dấu hiệu" cần ít nhất hai nguồn đã trả lời và không bao giờ thành "lành tính"', () => {
+    const one = V.compute(ip({ virustotal: vt(0) }));
+    assert.strictEqual(one.level, 'insufficient');
+    assert.match(one.summary, /Mới có 1 nguồn trả lời/);
+    const two = V.compute(ip({ virustotal: vt(0), abuseipdb: abuse(0, 0) }));
+    assert.strictEqual(two.level, 'clear');
+    assert.strictEqual(two.label, 'Chưa thấy dấu hiệu');
+    assert.strictEqual(two.stixVerdict, 'unknown');
+    assert.strictEqual(two.observed, 2);
+    const narrow = V.compute(ip({ feodotracker: feodoMiss, threatfox: tfNone }));
+    assert.strictEqual(narrow.level, 'clear', 'hai blocklist hẹp cùng không thấy gì vẫn chỉ là "chưa thấy dấu hiệu"');
+    const failing = V.compute(ip({ virustotal: { error: 'Status 500' }, abuseipdb: { error: 'Status 500' } }));
+    assert.strictEqual(failing.level, 'insufficient');
+    assert.strictEqual(failing.observed, 0);
+    assert.match(failing.summary, /Chưa nguồn nào trả về dữ liệu dùng được/);
+    for (const level of Object.keys(V.LEVELS)) assert.notStrictEqual(V.LEVELS[level], 'Lành tính', 'không có nhãn "Lành tính" khẳng định');
+    assert.strictEqual(V.LEVELS.benign_likely, 'Có thể lành tính');
+});
+
+test('ngữ cảnh lành tính chặn nhãn, chỉ tín hiệu cứng mới vượt qua, và mâu thuẫn được báo rõ', () => {
+    const riot = gn({ riot: true, name: 'Cloudflare' });
+    const quiet = V.compute(ip({ greynoise: riot, abuseipdb: abuse(20, 3) }));
+    assert.strictEqual(quiet.level, 'benign_likely');
+    assert.strictEqual(quiet.conflict, false, 'tín hiệu xấu quá yếu để gọi là trái chiều');
+    const loud = V.compute(ip({ greynoise: riot, virustotal: vt(12) }));
+    assert.strictEqual(loud.level, 'suspicious', 'bằng chứng xấu mạnh: không để ngữ cảnh lành tính che mất');
+    assert.strictEqual(loud.conflict, true);
+    assert.match(loud.summary, /Trái chiều: GreyNoise: RIOT/);
+    const hard = V.compute(ip({ greynoise: riot, feodotracker: feodo }));
+    assert.strictEqual(hard.level, 'malicious', 'tín hiệu cứng thắng ngữ cảnh lành tính');
+    assert.strictEqual(hard.conflict, true);
+    const warn = V.compute({ type: 'domain', virustotal: vt(0) }, { benignContext: [{ id: 'warninglist:tranco', label: 'Tranco top 10k', text: 'Có trong danh sách tên miền phổ biến' }] });
+    assert.strictEqual(warn.level, 'benign_likely');
+    assert.strictEqual(signalOf(warn, 'warninglist:tranco').state, 'benign');
+    assert.match(warn.summary, /Tranco top 10k: Có trong danh sách tên miền phổ biến/);
+    const ignored = V.compute({ type: 'domain', virustotal: vt(0) }, { benignContext: [null, 7, { id: 'x' }, { label: '' }] });
+    assert.strictEqual(ignored.signals.length, 1, 'mục thiếu nhãn bị bỏ qua');
+    const mixed = V.compute({ type: 'domain', virustotal: vt(12) }, { benignContext: [{ label: 'CDN' }] });
+    assert.strictEqual(mixed.level, 'suspicious');
+    assert.strictEqual(mixed.conflict, true);
+});
+
+test('stixVerdict chỉ khẳng định độc hại/đáng ngờ khi chính nhãn là vậy', () => {
+    const level = (results, opts) => V.compute(results, opts);
+    assert.strictEqual(level(ip({ feodotracker: feodo })).stixVerdict, 'malicious');
+    assert.strictEqual(level(ip({ virustotal: vt(3) })).stixVerdict, 'suspicious');
+    for (const results of [ip({ virustotal: vt(1) }), ip({ virustotal: vt(0), abuseipdb: abuse(0, 0) }), ip({ greynoise: gn({ riot: true }) }), ip({ feodotracker: feodoMiss })]) {
+        assert.strictEqual(level(results).stixVerdict, 'unknown');
+    }
+});
+
+test('sắp xếp tín hiệu: bằng chứng xấu mạnh nhất lên đầu, lỗi xuống cuối; tóm tắt nêu tối đa ba nguồn', () => {
+    const v = V.compute(ip({
+        virustotal: vt(3), feodotracker: feodo, abuseipdb: abuse(50), greynoise: gn(), threatfox: { error: 'Status 500' }, criminalip: cip('Moderate'),
+    }));
+    assert.deepStrictEqual(ids(v), ['feodotracker', 'virustotal', 'abuseipdb', 'criminalip', 'greynoise', 'threatfox']);
+    assert.strictEqual(v.summary.split(' · ').length, 3, 'tóm tắt giữ ba nguồn mạnh nhất');
+    assert.match(v.summary, /^Feodo Tracker: Có trong blocklist C2 Feodo: Emotet/);
+    assert.strictEqual(v.observed, 5);
+    assert.strictEqual(v.total, 6);
+});
+
+// ── Độ bền với dữ liệu lạ ─────────────────────────────────────────────────────
+
+test('dữ liệu sai hình dạng không bao giờ làm compute ném lỗi', () => {
+    const junk = [null, undefined, 0, 7, 'text', true, [], [1, 2], {}, { error: 5 }, { error: { nested: 1 } }, { data: 'x' }, { data: [null, 1, 'a'] },
+        { normalized: null }, { found: {} }, { classification: [] }, { risk_level: {} }, { query_status: {} }, { data: { attributes: { last_analysis_stats: 'x' } } },
+        { data: { attributes: { last_analysis_stats: { malicious: 'abc', harmless: -4, undetected: Infinity } } } }];
+    for (const type of ['ip', 'domain', 'url', 'hash']) {
+        for (const value of junk) {
+            const results = { type };
+            for (const id of ['virustotal', 'feodotracker', 'threatfox', 'abuseipdb', 'greynoise', 'criminalip', 'malwarebazaar', 'urlhaus']) results[id] = value;
+            assert.doesNotThrow(() => V.compute(results), `${type} / ${JSON.stringify(value)}`);
+        }
+    }
+    // Bộ đọc của một nguồn ném lỗi (getter ném, đối tượng không chuyển được sang chuỗi) chỉ làm nguồn đó thành "unknown".
+    const boom = Object.defineProperty({}, 'found', { enumerable: true, get() { throw new Error('boom'); } });
+    const noPrototype = Object.create(null);
+    const hostile = V.compute(ip({ feodotracker: boom, threatfox: { data: [{ malware_printable: noPrototype, confidence_level: 90 }] }, virustotal: vt(0) }));
+    assert.strictEqual(signalOf(hostile, 'feodotracker').state, 'unknown');
+    assert.strictEqual(signalOf(hostile, 'feodotracker').text, 'Phản hồi không đọc được');
+    assert.strictEqual(signalOf(hostile, 'threatfox').state, 'unknown');
+    assert.strictEqual(signalOf(hostile, 'virustotal').state, 'clean', 'nguồn khác vẫn đọc bình thường');
+    const nasty = V.compute({ type: 'ip', virustotal: { data: { attributes: { last_analysis_stats: { malicious: 'abc', suspicious: null, harmless: -4, undetected: Infinity } } } } });
+    assert.strictEqual(nasty.signals[0].state, 'unknown');
+    assert.ok(Number.isFinite(nasty.score));
+});
+
+test('văn bản từ nhà cung cấp được cắt ngắn và giữ nguyên là văn bản thường', () => {
+    const long = 'x'.repeat(500);
+    const v = V.compute(ip({ threatfox: tf(90, { malware_printable: `<img src=x onerror=alert(1)>${long}` }), abuseipdb: { error: long } }));
+    for (const s of v.signals) assert.ok(s.text.length <= 140, `${s.id}: ${s.text.length}`);
+    assert.ok(v.summary.length <= 320);
+    assert.match(signalOf(v, 'threatfox').text, /<img src=x onerror=alert\(1\)>/, 'không bị diễn giải, chỉ là chuỗi');
+    assert.strictEqual(signalOf(V.compute(ip({ greynoise: gn({ classification: 'malicious', name: 'a\n\n  b\tc' }) })), 'greynoise').text, 'Phân loại "malicious" (a b c)');
+});
+
+// ── Banner ────────────────────────────────────────────────────────────────────
+
+function makeWrapper(document) {
+    const wrapper = document.createElement('div');
+    const header = document.createElement('div');
+    header.className = 'result-entry-header';
+    const stix = document.createElement('button');
+    stix.attrs['data-action'] = 'export-stix';
+    header.append(stix);
+    const tabs = document.createElement('div');
+    tabs.className = 'result-source-tabs dark-scroll';
+    const card = document.createElement('div');
+    card.className = 'intel-card';
+    wrapper.append(header, tabs, card);
+    return { wrapper, header, stix, tabs, card };
+}
+
+test('banner nằm giữa tiêu đề và thanh tab nguồn, dùng textContent và gắn đánh giá cho nút STIX', () => {
+    const { V: v, document } = load();
+    const { wrapper, header, stix, tabs } = makeWrapper(document);
+    v.record(wrapper, ip({ feodotracker: feodo }));
+    const verdict = v.update(wrapper, 0);
+    assert.strictEqual(verdict.level, 'malicious');
+    assert.deepStrictEqual(wrapper.children.map((c) => c.className.split(' ')[0]), ['result-entry-header', 'verdict-banner', 'result-source-tabs', 'intel-card']);
+    const banner = wrapper.children[1];
+    assert.strictEqual(banner.id, 'verdict-banner-0');
+    assert.strictEqual(banner.dataset.level, 'malicious');
+    assert.strictEqual(banner.attrs['aria-label'], 'Tóm tắt đánh giá IOC');
+    assert.match(banner.textContent, /Độc hại/);
+    assert.match(banner.textContent, /Tóm tắt heuristic · 1\/1 nguồn có dữ liệu/);
+    assert.match(banner.textContent, /Feodo Tracker/);
+    assert.match(banner.textContent, /không phải kết luận của nhà cung cấp/);
+    assert.match(banner.textContent, /Chưa thấy dấu hiệu" không có nghĩa là lành tính/);
+    assert.strictEqual(stix.dataset.verdict, 'malicious');
+    assert.strictEqual(header.nextSibling, banner);
+    assert.strictEqual(banner.nextSibling, tabs);
+});
+
+test('banner không dựng lại khi nội dung không đổi và giữ trạng thái mở của phần chi tiết', () => {
+    const { V: v, document } = load();
+    const { wrapper } = makeWrapper(document);
+    v.record(wrapper, ip({ virustotal: vt(3) }));
+    v.update(wrapper, 0);
+    const banner = wrapper.children[1];
+    const firstMain = banner.children[0];
+    v.update(wrapper, 0);
+    v.update(wrapper, 0);
+    assert.strictEqual(banner.children[0], firstMain, 'cùng dữ liệu thì không thay phần tử (rebuildResultSubNav gọi rất thường)');
+    assert.strictEqual(wrapper.children.filter((c) => c.className === 'verdict-banner').length, 1);
+    banner.children[1].open = true; // người dùng mở "Chi tiết tín hiệu"
+    v.record(wrapper, { abuseipdb: abuse(50) }); // một nguồn nữa về
+    v.update(wrapper, 0);
+    assert.notStrictEqual(banner.children[0], firstMain, 'có nguồn mới thì banner được cập nhật');
+    assert.strictEqual(wrapper.children[1], banner, 'vẫn là cùng một banner');
+    assert.strictEqual(banner.children[1].open, true, 'trạng thái mở được giữ');
+    assert.match(banner.textContent, /Điểm kết hợp 0\.69/);
+    assert.strictEqual(wrapper.children.filter((c) => c.className === 'verdict-banner').length, 1);
+});
+
+test('banner biến mất khi không còn verdict (loại IOC khác) và nút STIX quay về "unknown"', () => {
+    const { V: v, document } = load();
+    const { wrapper, stix } = makeWrapper(document);
+    v.record(wrapper, ip({ virustotal: vt(9) }));
+    v.update(wrapper, 0);
+    assert.strictEqual(stix.dataset.verdict, 'malicious');
+    v.record(wrapper, { type: 'keyword' });
+    assert.strictEqual(v.update(wrapper, 0), null);
+    assert.strictEqual(wrapper.children.some((c) => String(c.className).includes('verdict-banner')), false);
+    assert.strictEqual(stix.dataset.verdict, 'unknown');
+    const other = makeWrapper(document);
+    assert.strictEqual(v.update(other.wrapper, 1), null, 'chưa ghi nhận dữ liệu nào');
+    assert.strictEqual(v.update(null, 0), null);
+});
+
+test('nguồn lỗi hiện trong banner như tín hiệu lỗi nhưng không được tính là đã trả lời', () => {
+    const { V: v, document } = load();
+    const { wrapper, stix } = makeWrapper(document);
+    // performSearch ghi nhận lỗi HTTP/mạng của từng nguồn bằng { type, [nguồn]: { error } } vì renderResults không được gọi cho nguồn đó.
+    v.record(wrapper, { type: 'ip', indicator: '203.0.113.9', feodotracker: feodoMiss });
+    v.record(wrapper, { type: 'ip', threatfox: { error: 'Status 401', error_source: 'threatfox' } });
+    v.record(wrapper, { type: 'ip', virustotal: { error: 'Server returned 500', error_source: 'virustotal' } });
+    const verdict = v.update(wrapper, 0);
+    assert.strictEqual(verdict.level, 'insufficient', 'một nguồn trả lời + hai nguồn lỗi chưa đủ để nói "chưa thấy dấu hiệu"');
+    assert.strictEqual(verdict.observed, 1);
+    assert.strictEqual(verdict.total, 3);
+    assert.strictEqual(stix.dataset.verdict, 'unknown');
+    const banner = wrapper.children[1];
+    assert.match(banner.textContent, /1\/3 nguồn có dữ liệu/);
+    assert.match(banner.textContent, /Status 401/);
+    assert.match(banner.textContent, /Server returned 500/);
+    // Chỉ có nguồn lỗi (type có trong bản ghi lỗi) vẫn dựng được banner "Không đủ dữ liệu" thay vì im lặng.
+    const only = makeWrapper(document);
+    v.record(only.wrapper, { type: 'domain', virustotal: { error: 'Failed to fetch', error_source: 'virustotal' } });
+    assert.strictEqual(v.update(only.wrapper, 1).level, 'insufficient');
+    assert.match(only.wrapper.children[1].textContent, /0\/1 nguồn có dữ liệu/);
+    // Nguồn lỗi về sau không xóa kết quả tốt của nguồn khác, và kết quả tốt về sau thay thế lỗi cũ của cùng nguồn.
+    v.record(wrapper, { type: 'ip', threatfox: tfNone });
+    assert.strictEqual(v.update(wrapper, 0).level, 'clear');
+    assert.strictEqual(signalOf(v.update(wrapper, 0), 'threatfox').state, 'nohit');
+});
+
+test('dữ liệu độc hại trong kết quả không bao giờ trở thành HTML của banner', () => {
+    const { V: v, document } = load();
+    const { wrapper } = makeWrapper(document);
+    v.record(wrapper, ip({ threatfox: tf(95, { malware_printable: '<script>alert(1)</script>' }) }));
+    v.update(wrapper, 0);
+    const banner = wrapper.children[1];
+    assert.match(banner.textContent, /<script>alert\(1\)<\/script>/);
+    const tags = [];
+    const walk = (n) => { tags.push(n.tagName); n.children.forEach(walk); };
+    walk(banner);
+    assert.ok(!tags.includes('SCRIPT'), 'không có phần tử <script> nào được tạo');
+    assert.doesNotMatch(VERDICT_JS, /innerHTML|insertAdjacentHTML|outerHTML|document\.write/);
+});
+
+test('benign context từ warninglist được truyền qua setBenignContext', () => {
+    const { V: v, document } = load();
+    const { wrapper } = makeWrapper(document);
+    v.record(wrapper, { type: 'domain', indicator: 'example.com', virustotal: vt(0) });
+    v.setBenignContext(wrapper, [{ id: 'warninglist:tranco', label: 'Tranco top 10k', text: 'Tên miền phổ biến' }]);
+    assert.strictEqual(v.update(wrapper, 0).level, 'benign_likely');
+    assert.match(wrapper.children[1].textContent, /Có thể lành tính/);
+});
+
+// ── Khớp với backend và nối vào giao diện ─────────────────────────────────────
+
+test('tên trường đọc ở verdict.js có thật trong backend (chống lệch khi backend đổi)', () => {
+    const py = read('backend', 'intel_query.py');
+    const fn = (name) => {
+        const m = py.match(new RegExp(`^def ${name}\\([\\s\\S]*?(?=^def |^class |^[A-Z_]+ = )`, 'm'));
+        assert.ok(m, `không thấy ${name}`);
+        return m[0];
+    };
+    const feodoSrc = fn('query_feodotracker_ip');
+    for (const field of ['"found": True', '"found": False', '"malware"', '"status"', '"port"']) assert.ok(feodoSrc.includes(field), `Feodo thiếu ${field}`);
+    const gnSrc = fn('query_greynoise');
+    for (const field of ['"noise"', '"riot"', '"classification"', '"name"', '"note"']) assert.ok(gnSrc.includes(field), `GreyNoise thiếu ${field}`);
+    const abuseSrc = fn('normalize_abuseipdb_check');
+    for (const field of ['"score"', '"whitelist"', '"total_reports"']) assert.ok(abuseSrc.includes(field), `AbuseIPDB thiếu ${field}`);
+    assert.ok(fn('query_abuseipdb').includes('"normalized"'));
+    const tfSrc = fn('query_threatfox');
+    assert.ok(tfSrc.includes('"query_status": "no_result"') && tfSrc.includes('"data"'));
+    assert.ok(read('frontend', 'app.js').includes('confidence_level'), 'thẻ ThreatFox đọc confidence_level');
+    assert.ok(fn('query_malwarebazaar').includes('"query_status") == "ok"'));
+    const uh = fn('query_urlhaus_url');
+    for (const field of ['"status"', '"threat"', '"data": []']) assert.ok(uh.includes(field), `URLhaus thiếu ${field}`);
+    assert.ok(read('frontend', 'app.js').includes('last_analysis_stats'), 'VirusTotal: last_analysis_stats');
+    // Năm mức rủi ro của Criminal IP đúng bằng bảng ở backend.
+    const levels = py.match(/^_CIP_LEVELS = \(([^)]*)\)/m);
+    assert.ok(levels, 'không thấy _CIP_LEVELS');
+    const names = [...levels[1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
+    assert.deepStrictEqual(names, ['Safe', 'Low', 'Moderate', 'Dangerous', 'Critical']);
+    for (const name of names) assert.notStrictEqual(signalOf(V.compute(ip({ criminalip: cip(name) })), 'criminalip').state, 'unknown', name);
+    assert.ok(py.includes('"risk_level": max((inbound, outbound), key=_cip_rank)'));
+});
+
+test('khóa nhà cung cấp trong verdict.js trùng với khóa mà do_*_intel đặt trong kết quả', () => {
+    const py = read('backend', 'intel_query.py');
+    const expected = {
+        ip: ['feodotracker', 'threatfox', 'virustotal', 'abuseipdb', 'greynoise', 'criminalip'],
+        domain: ['threatfox', 'virustotal', 'criminalip'],
+        url: ['urlhaus', 'threatfox', 'virustotal'],
+        hash: ['malwarebazaar', 'threatfox', 'virustotal'],
+    };
+    for (const [type, providers] of Object.entries(expected)) {
+        const results = { type };
+        for (const id of providers) results[id] = { error: 'x' };
+        assert.deepStrictEqual(ids(V.compute(results)).sort(), [...providers].sort(), `${type}: verdict.js bỏ sót nguồn`);
+        for (const id of providers) assert.ok(py.includes(`futures["${id}"]`), `backend không đặt khóa ${id}`);
+    }
+});
+
+test('app.js ghi nhận kết quả vào banner và index.html nạp verdict.js trước app.js', () => {
+    const app = read('frontend', 'app.js');
+    const render = app.match(/const renderResults = \(data, index = 0, existingWrapper = null\) => \{[\s\S]{0,900}/);
+    assert.ok(render, 'không thấy renderResults');
+    assert.match(render[0], /window\.MetisVerdict\?\.record\(wrapper, data\);/);
+    assert.ok(render[0].indexOf('document.createElement(\'div\')') < render[0].indexOf('MetisVerdict'), 'record phải đứng sau khi wrapper đã có');
+    const sub = app.match(/const rebuildResultSubNav = \(index, wrapper\) => \{[\s\S]*?\n    \};/);
+    assert.ok(sub, 'không thấy rebuildResultSubNav');
+    assert.match(sub[0], /inlineTabs\.style\.display = [^\n]*\n\s*updateVerdictBanner\(index, wrapper\);/, 'banner cập nhật ngay sau khi thanh tab đã dựng xong, trước khi kích hoạt tab');
+    assert.match(app, /function updateVerdictBanner\(index, wrapper\) \{\s*try \{\s*window\.MetisVerdict\?\.update\(wrapper, index\);\s*\} catch/, 'lỗi banner không được làm hỏng trang kết quả');
+    const search = app.slice(app.indexOf('const fetchPromises = sourcesToFetch.map'));
+    assert.ok(search.length > 100, 'không thấy fetchPromises của performSearch');
+    assert.match(search, /window\.MetisVerdict\?\.record\(wrapper, \{ type: actualType, \[source\]: partialResult \}\);/, 'nguồn trả lỗi HTTP vẫn được ghi nhận');
+    assert.match(search, /window\.MetisVerdict\?\.record\(wrapper, \{ type: actualType, \[source\]: \{ error: String\(\(e && e\.message\) \|\| e\) \} \}\);/, 'nguồn lỗi mạng vẫn được ghi nhận');
+    const html = read('frontend', 'index.html');
+    const at = html.indexOf('<script src="verdict.js"></script>');
+    assert.ok(at > 0 && at < html.indexOf('<script src="app.js"></script>'));
+    const css = read('frontend', 'styles.css');
+    for (const level of Object.keys(V.LEVELS).filter((l) => l !== 'insufficient')) {
+        assert.ok(css.includes(`.verdict-banner[data-level="${level}"]`), `CSS thiếu mức ${level}`);
+    }
+    assert.ok(css.includes('.verdict-signal[data-state="error"]'));
+});
+
+test('export-utils.js dùng data-verdict mà banner điền sẵn cho nút STIX', () => {
+    const exportJs = read('frontend', 'export-utils.js');
+    assert.match(exportJs, /normalizeVerdict\(anchor\.dataset && anchor\.dataset\.verdict\)/);
+    for (const verdict of ['unknown', 'suspicious', 'malicious']) {
+        assert.ok(exportJs.includes(`'${verdict}'`), `export-utils.js không nhận ${verdict}`);
+    }
+});

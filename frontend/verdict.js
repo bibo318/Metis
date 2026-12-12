@@ -1,0 +1,420 @@
+/*
+ * Tóm tắt đánh giá (verdict) cho một IOC từ các nguồn đã trả lời, kèm giải thích từng tín hiệu.
+ *
+ * Dự án chủ ý KHÔNG suy ra "độc hại/lành tính" ngầm từ một nguồn đơn lẻ: mỗi thẻ nhà cung cấp chỉ hiện dữ liệu
+ * của chính nó. Bản tóm tắt này vì vậy luôn (1) liệt kê từng tín hiệu đóng góp, (2) ghi rõ đây là heuristic của
+ * Metis chứ không phải kết luận của nhà cung cấp, (3) không coi "không thấy dấu hiệu" là lành tính.
+ *
+ * Cách kết hợp "noisy-OR": mỗi tín hiệu có mức p trong [0, 1] (đã gồm độ tin cậy của nhà cung cấp) và điểm chung
+ * là 1 - Π(1 - p). Nhiều nguồn độc lập cùng báo thì điểm tăng dần; nguồn im lặng KHÔNG kéo điểm xuống (khác trung
+ * bình có trọng số, vốn làm loãng một tín hiệu cứng như Feodo hay ThreatFox khi các nguồn khác chưa biết gì).
+ *
+ * Phần logic (compute) là hàm thuần, kiểm thử bằng `node --test`; phần DOM chỉ dựng banner bằng textContent.
+ */
+(function () {
+    'use strict';
+
+    // ── Ngưỡng và hệ số (heuristic, ghi rõ trong phần chi tiết của banner) ──
+    const MALICIOUS_AT = 0.7;
+    const SUSPICIOUS_AT = 0.35;
+    const MIN_OBSERVED_FOR_CLEAR = 2; // cần ít nhất 2 nguồn đã trả lời mới dám nói "chưa thấy dấu hiệu"
+    const MAX_TEXT = 140;
+    const MAX_SCORE = 0.99; // heuristic không bao giờ hiện "1.00": đó là tuyên bố chắc chắn tuyệt đối mà Metis không đưa ra
+
+    const VT_MAX_P = 0.95;
+    const VT_FULL_AT = 6; // m + 0,5 * s >= 6 coi như bị phát hiện đầy đủ
+    const VT_MIN_ENGINES = 5; // ít engine hơn thì không đủ để nói gì
+    const ABUSE_MAX_P = 0.8;
+    const THREATFOX_MAX_P = 0.9;
+    const THREATFOX_HARD_CONFIDENCE = 75;
+    const CRIMINALIP_MAX_P = 0.7;
+    const CRIMINALIP_LEVELS = { safe: 0, low: 0.2, moderate: 0.5, dangerous: 0.85, critical: 1 };
+    const FEODO_P = 0.95;
+    const MALWAREBAZAAR_P = 0.95;
+    const URLHAUS_ONLINE_P = 0.9;
+    const URLHAUS_OFFLINE_P = 0.75;
+    const GREYNOISE_MALICIOUS_P = 0.6;
+    const GREYNOISE_NOISE_P = 0.15;
+
+    const SUPPORTED_TYPES = ['ip', 'domain', 'url', 'hash'];
+
+    const LEVELS = {
+        malicious: 'Độc hại',
+        suspicious: 'Đáng ngờ',
+        weak: 'Tín hiệu yếu',
+        benign_likely: 'Có thể lành tính',
+        clear: 'Chưa thấy dấu hiệu',
+        insufficient: 'Không đủ dữ liệu',
+    };
+
+    const STATE_ORDER = { hit: 0, benign: 1, clean: 2, nohit: 3, unknown: 4, error: 5 };
+
+    // ── Tiện ích thuần ──
+    const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+    function toNumber(v) {
+        if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+        if (typeof v === 'string' && v.trim() !== '') {
+            const n = Number(v);
+            return Number.isFinite(n) ? n : null;
+        }
+        return null;
+    }
+
+    const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+
+    function short(value, max) {
+        const limit = max || MAX_TEXT;
+        const s = String(value === null || value === undefined ? '' : value).replace(/\s+/g, ' ').trim();
+        return s.length > limit ? `${s.slice(0, limit - 1)}…` : s;
+    }
+
+    // ── Đọc tín hiệu của từng nhà cung cấp. Cấu trúc đã đối chiếu với backend/intel_query.py. ──
+
+    // VirusTotal trả nguyên JSON v3: data.attributes.last_analysis_stats.
+    function readVirusTotal(raw) {
+        const stats = raw.data && raw.data.attributes && raw.data.attributes.last_analysis_stats;
+        if (!isObject(stats)) return { state: 'unknown', text: 'Chưa có kết quả phân tích' };
+        const count = (key) => Math.max(0, toNumber(stats[key]) || 0);
+        const malicious = count('malicious');
+        const suspicious = count('suspicious');
+        const total = malicious + suspicious + count('harmless') + count('undetected');
+        if (total < VT_MIN_ENGINES) return { state: 'unknown', text: `Chỉ ${total} engine phản hồi` };
+        if (malicious === 0 && suspicious === 0) return { state: 'clean', p: 0, text: `0/${total} engine báo độc hại` };
+        const p = VT_MAX_P * Math.min(1, (malicious + 0.5 * suspicious) / VT_FULL_AT);
+        return { state: 'hit', p, text: `${malicious}/${total} engine báo độc hại${suspicious ? `, ${suspicious} đáng ngờ` : ''}` };
+    }
+
+    // Feodo Tracker: { found: bool, malware, status, port } (chỉ có IP). Không có trong danh sách C2 là kết quả hẹp, không phải "sạch".
+    function readFeodo(raw) {
+        if (raw.found === true) {
+            const detail = [short(raw.malware, 40) || 'botnet C2', short(raw.status, 20), raw.port ? `cổng ${short(raw.port, 6)}` : '']
+                .filter(Boolean).join(', ');
+            return { state: 'hit', p: FEODO_P, hard: true, text: `Có trong blocklist C2 Feodo: ${detail}` };
+        }
+        if (raw.found === false) return { state: 'nohit', text: 'Không có trong blocklist C2 Feodo' };
+        return { state: 'unknown', text: 'Phản hồi không rõ' };
+    }
+
+    // ThreatFox: { query_status: 'ok'|'no_result'|..., data: [{ confidence_level, malware_printable, ... }] } (data có thể là chuỗi thông báo).
+    function readThreatFox(raw) {
+        const rows = Array.isArray(raw.data) ? raw.data.filter(isObject) : [];
+        if (rows.length) {
+            let best = null;
+            let bestConfidence = null;
+            for (const row of rows) {
+                const confidence = toNumber(row.confidence_level);
+                if (best === null || (confidence !== null && (bestConfidence === null || confidence > bestConfidence))) {
+                    best = row;
+                    bestConfidence = confidence;
+                }
+            }
+            const malware = short(best.malware_printable || best.malware || best.threat_type, 50);
+            const p = THREATFOX_MAX_P * clamp((bestConfidence === null ? 75 : bestConfidence) / 100, 0, 1);
+            return {
+                state: 'hit',
+                p,
+                hard: bestConfidence !== null && bestConfidence >= THREATFOX_HARD_CONFIDENCE,
+                text: `${rows.length} IOC khớp${malware ? `: ${malware}` : ''}${bestConfidence !== null ? `, tin cậy ${Math.round(bestConfidence)}%` : ''}`,
+            };
+        }
+        const status = String(raw.query_status || '').toLowerCase();
+        if (status === 'no_result' || status === 'ok') return { state: 'nohit', text: 'Không có IOC khớp trong ThreatFox' };
+        return { state: 'unknown', text: short(raw.query_status) || 'Phản hồi không rõ' };
+    }
+
+    // AbuseIPDB: { normalized: { score 0-100, total_reports, whitelist } }. Điểm là "abuse confidence" riêng của AbuseIPDB.
+    function readAbuseIpdb(raw) {
+        const n = raw.normalized;
+        if (!isObject(n)) return { state: 'unknown', text: 'Chưa có dữ liệu chuẩn hóa' };
+        if (n.whitelist === true) return { state: 'benign', p: 0, text: 'Nằm trong whitelist của AbuseIPDB' };
+        const score = clamp(toNumber(n.score) || 0, 0, 100);
+        const reports = Math.max(0, Math.round(toNumber(n.total_reports) || 0));
+        if (score === 0) return { state: 'clean', p: 0, text: reports ? `${reports} báo cáo, điểm lạm dụng 0%` : 'Chưa có báo cáo lạm dụng' };
+        return { state: 'hit', p: ABUSE_MAX_P * (score / 100), text: `Điểm lạm dụng ${Math.round(score)}%, ${reports} báo cáo` };
+    }
+
+    // GreyNoise Community: { classification: malicious|benign|unknown, noise, riot, name } hoặc { data: [], note } khi không có bản ghi.
+    function readGreyNoise(raw) {
+        const cls = String(raw.classification || '').toLowerCase();
+        const name = short(raw.name, 40);
+        if (cls === 'malicious') {
+            return { state: 'hit', p: GREYNOISE_MALICIOUS_P, text: `Phân loại "malicious"${name ? ` (${name})` : ''}${raw.riot === true ? ', nhưng nằm trong RIOT' : ''}` };
+        }
+        if (cls === 'benign' || raw.riot === true) {
+            return { state: 'benign', p: 0, text: raw.riot === true ? `RIOT: dịch vụ đã biết${name ? ` (${name})` : ''}` : `Phân loại "benign"${name ? ` (${name})` : ''}` };
+        }
+        if (raw.noise === true) return { state: 'hit', p: GREYNOISE_NOISE_P, text: 'Quét Internet diện rộng (noise), chưa phân loại' };
+        if (cls || 'noise' in raw || 'riot' in raw) return { state: 'nohit', text: 'GreyNoise chưa thấy quét diện rộng' };
+        return { state: 'nohit', text: short(raw.note, 80) || 'Không có bản ghi GreyNoise' };
+    }
+
+    // Criminal IP (đã chuẩn hóa ở backend): risk_level là Safe|Low|Moderate|Dangerous|Critical, hoặc rỗng khi không có dữ liệu.
+    function readCriminalIp(raw) {
+        const level = String(raw.risk_level || '').toLowerCase();
+        if (!Object.prototype.hasOwnProperty.call(CRIMINALIP_LEVELS, level)) return { state: 'unknown', text: 'Chưa có mức rủi ro' };
+        const label = short(raw.risk_level, 20);
+        if (level === 'safe' || level === 'low') return { state: 'clean', p: 0, text: `Mức rủi ro ${label}` };
+        return { state: 'hit', p: CRIMINALIP_MAX_P * CRIMINALIP_LEVELS[level], text: `Mức rủi ro ${label}` };
+    }
+
+    // MalwareBazaar (hash): query_status 'ok' kèm data[] nghĩa là mẫu có trong kho mã độc đã được kiểm duyệt.
+    function readMalwareBazaar(raw) {
+        const rows = Array.isArray(raw.data) ? raw.data.filter(isObject) : [];
+        const status = String(raw.query_status || '').toLowerCase();
+        if (status === 'ok' && rows.length) {
+            const signature = short(rows[0].signature, 40);
+            return { state: 'hit', p: MALWAREBAZAAR_P, hard: true, text: `Mẫu có trong MalwareBazaar${signature ? `: ${signature}` : ''}` };
+        }
+        if (status === 'hash_not_found' || status === 'no_results' || status === 'ok') return { state: 'nohit', text: 'Không có trong MalwareBazaar' };
+        return { state: 'unknown', text: short(raw.query_status) || 'Phản hồi không rõ' };
+    }
+
+    // URLhaus (url): { status: online|offline|unknown, threat } khi có bản ghi, hoặc { data: [], note } khi không.
+    function readUrlhaus(raw) {
+        const status = String(raw.status || '').toLowerCase();
+        const threat = short(raw.threat, 40);
+        if (threat || status) {
+            const online = status === 'online';
+            return {
+                state: 'hit',
+                p: online ? URLHAUS_ONLINE_P : URLHAUS_OFFLINE_P,
+                hard: online,
+                text: `${threat || 'URL phát tán mã độc'}${status ? ` (${short(status, 12)})` : ''}`,
+            };
+        }
+        if (Array.isArray(raw.data) && raw.data.length === 0) return { state: 'nohit', text: 'Không có bản ghi URLhaus' };
+        return { state: 'unknown', text: 'Phản hồi không rõ' };
+    }
+
+    // Thứ tự ở đây là thứ tự tie-break khi hiển thị.
+    const PROVIDERS = [
+        { id: 'feodotracker', label: 'Feodo Tracker', types: ['ip'], read: readFeodo },
+        { id: 'malwarebazaar', label: 'MalwareBazaar', types: ['hash'], read: readMalwareBazaar },
+        { id: 'urlhaus', label: 'URLhaus', types: ['url'], read: readUrlhaus },
+        { id: 'threatfox', label: 'ThreatFox', types: ['ip', 'domain', 'url', 'hash'], read: readThreatFox },
+        { id: 'virustotal', label: 'VirusTotal', types: ['ip', 'domain', 'url', 'hash'], read: readVirusTotal },
+        { id: 'abuseipdb', label: 'AbuseIPDB', types: ['ip'], read: readAbuseIpdb },
+        { id: 'greynoise', label: 'GreyNoise', types: ['ip'], read: readGreyNoise },
+        { id: 'criminalip', label: 'Criminal IP', types: ['ip', 'domain'], read: readCriminalIp },
+    ];
+
+    function readProvider(provider, raw) {
+        if (!isObject(raw)) return { state: 'unknown', p: 0, text: 'Phản hồi không đọc được' };
+        const error = typeof raw.error === 'string' ? raw.error.trim() : '';
+        if (error) {
+            // "Not Found" của VirusTotal nghĩa là chưa từng thấy IOC này, không phải lỗi.
+            if (/not found|no record|no result/i.test(error)) return { state: 'unknown', p: 0, text: 'Chưa có bản ghi' };
+            return { state: 'error', p: 0, text: short(error) };
+        }
+        let signal;
+        try {
+            signal = provider.read(raw);
+        } catch (_) {
+            signal = null;
+        }
+        if (!isObject(signal)) return { state: 'unknown', p: 0, text: 'Phản hồi không đọc được' };
+        const state = Object.prototype.hasOwnProperty.call(STATE_ORDER, signal.state) ? signal.state : 'unknown';
+        return {
+            state,
+            p: state === 'hit' ? clamp(toNumber(signal.p) || 0, 0, 1) : 0,
+            hard: state === 'hit' && signal.hard === true,
+            text: short(signal.text),
+        };
+    }
+
+    // ── Kết hợp ──
+
+    /**
+     * @param {object} results  Kết quả theo nhà cung cấp, ví dụ { type: 'ip', virustotal: {...}, feodotracker: {...} }
+     * @param {{type?: string, benignContext?: Array<{id?: string, label: string, text?: string}>}} [options]
+     *        benignContext: ngữ cảnh lành tính từ nguồn ngoài (warninglist) cộng thêm vào các tín hiệu "lành tính" của nhà cung cấp.
+     * @returns {null|object} null khi loại IOC không hỗ trợ hoặc chưa nguồn nào có mặt.
+     */
+    function compute(results, options) {
+        const opts = options || {};
+        const src = isObject(results) ? results : {};
+        const type = String(opts.type || src.type || '').toLowerCase();
+        if (!SUPPORTED_TYPES.includes(type)) return null;
+
+        const signals = [];
+        PROVIDERS.forEach((provider, order) => {
+            if (!provider.types.includes(type) || !Object.prototype.hasOwnProperty.call(src, provider.id)) return;
+            const raw = src[provider.id];
+            if (raw === null || raw === undefined) return;
+            signals.push(Object.assign({ id: provider.id, label: provider.label, order }, readProvider(provider, raw)));
+        });
+        (Array.isArray(opts.benignContext) ? opts.benignContext : []).forEach((item, i) => {
+            if (!isObject(item) || !item.label) return;
+            signals.push({
+                id: short(item.id || 'context', 40), label: short(item.label, 40), order: PROVIDERS.length + i,
+                state: 'benign', p: 0, hard: false, text: short(item.text) || 'Khớp danh sách lành tính',
+            });
+        });
+        if (!signals.length) return null;
+
+        signals.sort((a, b) => (STATE_ORDER[a.state] - STATE_ORDER[b.state]) || (b.p - a.p) || (a.order - b.order));
+
+        let miss = 1;
+        let hard = false;
+        let observed = 0;
+        for (const s of signals) {
+            if (s.state === 'hit') {
+                miss *= 1 - s.p;
+                hard = hard || s.hard;
+            }
+            if (s.state === 'hit' || s.state === 'benign' || s.state === 'clean' || s.state === 'nohit') observed += 1;
+        }
+        const score = Math.min(MAX_SCORE, Math.round((1 - miss) * 100) / 100);
+        const hits = signals.filter((s) => s.state === 'hit');
+        const benign = signals.filter((s) => s.state === 'benign');
+
+        // Ngữ cảnh lành tính chặn nhãn ở "đáng ngờ" khi bằng chứng xấu mạnh, và chỉ bị vượt qua bởi tín hiệu cứng.
+        let level;
+        if (hard) level = 'malicious';
+        else if (benign.length) level = score >= MALICIOUS_AT ? 'suspicious' : 'benign_likely';
+        else if (score >= MALICIOUS_AT) level = 'malicious';
+        else if (score >= SUSPICIOUS_AT) level = 'suspicious';
+        else if (hits.length) level = 'weak';
+        else if (observed >= MIN_OBSERVED_FOR_CLEAR) level = 'clear';
+        else level = 'insufficient';
+        const conflict = benign.length > 0 && hits.length > 0 && (hard || score >= SUSPICIOUS_AT);
+
+        return {
+            type,
+            level,
+            label: LEVELS[level],
+            score,
+            observed,
+            total: signals.length,
+            hard,
+            conflict,
+            signals,
+            summary: summarize(level, hits, benign, observed, conflict),
+            stixVerdict: level === 'malicious' ? 'malicious' : (level === 'suspicious' ? 'suspicious' : 'unknown'),
+        };
+    }
+
+    function summarize(level, hits, benign, observed, conflict) {
+        const join = (list, n) => list.slice(0, n).map((s) => `${s.label}: ${s.text}`).join(' · ');
+        let text;
+        if (level === 'benign_likely') text = join(benign, 2);
+        else if (hits.length) text = join(hits, 3);
+        else if (level === 'clear') text = `${observed} nguồn đã trả lời, chưa nguồn nào báo dấu hiệu độc hại`;
+        else text = observed ? `Mới có ${observed} nguồn trả lời, chưa đủ để đánh giá` : 'Chưa nguồn nào trả về dữ liệu dùng được';
+        if (conflict && level === 'benign_likely') text += ` · Lưu ý: ${join(hits, 1)}`;
+        else if (conflict) text += ` · Trái chiều: ${join(benign, 1)}`;
+        return short(text, 320);
+    }
+
+    // ── DOM ──
+
+    const resultStore = new WeakMap(); // wrapper → kết quả đã gộp theo nhà cung cấp
+    const contextStore = new WeakMap(); // wrapper → ngữ cảnh lành tính bổ sung
+
+    function record(wrapper, data) {
+        if (!wrapper || !isObject(data)) return;
+        resultStore.set(wrapper, Object.assign(resultStore.get(wrapper) || {}, data));
+    }
+
+    function setBenignContext(wrapper, items) {
+        if (wrapper) contextStore.set(wrapper, Array.isArray(items) ? items : []);
+    }
+
+    function el(tag, className, text) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined && text !== null) node.textContent = text;
+        return node;
+    }
+
+    function childWithClass(parent, className) {
+        return Array.from(parent.children || []).find((c) => String(c.className || '').split(/\s+/).includes(className)) || null;
+    }
+
+    function signature(verdict) {
+        return JSON.stringify([verdict.level, verdict.score, verdict.summary, verdict.observed, verdict.total,
+            verdict.signals.map((s) => [s.id, s.state, s.p, s.text])]);
+    }
+
+    function buildBanner(verdict, wasOpen) {
+        const main = el('div', 'verdict-main');
+        main.append(
+            el('span', 'verdict-badge', verdict.label),
+            el('span', 'verdict-summary', verdict.summary),
+            el('span', 'verdict-meta', `Tóm tắt heuristic · ${verdict.observed}/${verdict.total} nguồn có dữ liệu`)
+        );
+
+        const details = el('details', 'verdict-details');
+        if (wasOpen) details.open = true;
+        details.append(el('summary', 'verdict-toggle', 'Chi tiết tín hiệu'));
+        const list = el('ul', 'verdict-signals');
+        for (const s of verdict.signals) {
+            const row = el('li', 'verdict-signal');
+            row.dataset.state = s.state;
+            row.append(
+                el('span', 'verdict-signal-name', s.label),
+                el('span', 'verdict-signal-text', s.text),
+                el('span', 'verdict-signal-p', s.state === 'hit' ? s.p.toFixed(2) : '—')
+            );
+            list.append(row);
+        }
+        details.append(list);
+        details.append(el('p', 'verdict-note',
+            `Điểm kết hợp ${verdict.score.toFixed(2)} (độc hại từ ${MALICIOUS_AT.toFixed(2)}, đáng ngờ từ ${SUSPICIOUS_AT.toFixed(2)}). ` +
+            'Đây là tóm tắt heuristic của Metis, không phải kết luận của nhà cung cấp. Nhiều nguồn độc lập cùng báo thì điểm tăng; ' +
+            'nguồn không báo gì không kéo điểm xuống. "Chưa thấy dấu hiệu" không có nghĩa là lành tính, và nguồn lỗi hoặc chưa trả lời không được tính.'));
+        return [main, details];
+    }
+
+    // Banner nằm ngay dưới tiêu đề kết quả, trước thanh tab nguồn. Không dựng lại khi nội dung không đổi
+    // (rebuildResultSubNav chạy rất thường xuyên) và giữ nguyên trạng thái mở/đóng của phần chi tiết.
+    function renderBanner(wrapper, index, verdict) {
+        let banner = childWithClass(wrapper, 'verdict-banner');
+        if (!verdict) {
+            if (banner) banner.remove();
+            return;
+        }
+        if (!banner) {
+            banner = el('section', 'verdict-banner');
+            banner.id = `verdict-banner-${index}`;
+            banner.setAttribute('aria-label', 'Tóm tắt đánh giá IOC');
+            const header = childWithClass(wrapper, 'result-entry-header');
+            if (header) wrapper.insertBefore(banner, header.nextSibling);
+            else wrapper.prepend(banner);
+        }
+        const sig = signature(verdict);
+        banner.dataset.level = verdict.level;
+        if (banner.dataset.sig === sig) return;
+        const previous = Array.from(banner.children || []).find((c) => String(c.className || '').split(/\s+/).includes('verdict-details'));
+        banner.replaceChildren(...buildBanner(verdict, !!(previous && previous.open)));
+        banner.dataset.sig = sig;
+    }
+
+    // Điền sẵn đánh giá cho hộp xuất STIX (người dùng vẫn đổi được).
+    function syncExportVerdict(wrapper, verdict) {
+        const header = childWithClass(wrapper, 'result-entry-header');
+        const button = header && typeof header.querySelector === 'function' ? header.querySelector('[data-action="export-stix"]') : null;
+        if (button) button.dataset.verdict = verdict ? verdict.stixVerdict : 'unknown';
+    }
+
+    function update(wrapper, index, options) {
+        if (!wrapper) return null;
+        const results = resultStore.get(wrapper) || null;
+        const verdict = results
+            ? compute(results, { type: (options && options.type) || '', benignContext: contextStore.get(wrapper) || [] })
+            : null;
+        renderBanner(wrapper, index, verdict);
+        syncExportVerdict(wrapper, verdict);
+        return verdict;
+    }
+
+    window.MetisVerdict = {
+        compute,
+        record,
+        setBenignContext,
+        update,
+        LEVELS,
+        thresholds: { malicious: MALICIOUS_AT, suspicious: SUSPICIOUS_AT, minObservedForClear: MIN_OBSERVED_FOR_CLEAR },
+    };
+})();

@@ -217,7 +217,9 @@ Returning Home also closes the active workspace and brings the interface back to
 
 IOC Search is where most investigations start. It accepts **hashes, domains, IP addresses, URLs, keywords, and infrastructure queries**, with Auto-Detect available when the indicator type is not specified.
 
-Before running a lookup, analysts can choose which intelligence providers to query. MANTIS collects the results and presents them as provider-specific cards rather than mixing everything into a single verdict.
+Before running a lookup, analysts can choose which intelligence providers to query. MANTIS collects the results and presents them as provider-specific cards; every card keeps showing only what its own provider said.
+
+For IPs, domains, URLs and hashes, a **verdict banner** above the cards summarises what the answering sources reported (Feodo Tracker, ThreatFox, VirusTotal, AbuseIPDB, GreyNoise, Criminal IP, MalwareBazaar and URLhaus, each only for the indicator types it supports). It is a transparent heuristic, not a provider conclusion: every signal is listed under *Chi tiết tín hiệu* with its own weight, independent sources combine as `1 - Π(1 - p)` so a silent or failed source never dilutes a strong hit, and a listing on a hard source (a Feodo C2, a ThreatFox match at 75% confidence or more, MalwareBazaar, an online URLhaus entry) is enough for *Độc hại*. *Chưa thấy dấu hiệu* needs at least two answering sources and is never presented as benign. The score is capped at 0.99, failed sources are shown but not counted, and the banner pre-selects the verdict in the STIX export box (you can still change it).
 
 Depending on the indicator and available sources, results may include reputation, detections, MISP event context, passive DNS, certificates, related infrastructure, malware families, sandbox observations, sightings, and other provider context. Values returned by providers can also be used as pivots for follow-up searches inside MANTIS.
 
@@ -769,6 +771,8 @@ Comprehensive guides and technical documentation are available in the [`docs/`](
 |   |-- index.html
 |   |-- app.js
 |   |-- ai.js
+|   |-- export-utils.js
+|   |-- verdict.js
 |   |-- similarity.js
 |   |-- binary-lab.js
 |   |-- binary-lab.css
@@ -801,6 +805,7 @@ ruff check .
 - `frontend/app.js` is the main SPA controller and contains most non-AI page wiring.
 - `frontend/ai.js` owns AI panel, case controls, agent controls, report controls, and AI rendering.
 - `frontend/similarity.js` owns the Similarity module.
+- `frontend/verdict.js` builds the IOC verdict banner: `compute()` is a pure function (unit-tested in `tests/js/verdict.test.js`, which also checks the field names it reads against `backend/intel_query.py`) and the DOM part only uses `textContent`. `frontend/export-utils.js` owns the STIX export box and the token-aware file downloads.
 - `backend/main.py` is intentionally large because it exposes the API surface directly.
 - For new intelligence sources, update `SOURCE_CAPABILITIES`, add adapter/normalizer logic, expose lazy detail routes if needed, and wire frontend source rendering.
 - For new AI pivots, add a registry entry, map preferred passive sources, ensure policy validation can classify the artifact, and add frontend action handling only if it needs a new action type.
