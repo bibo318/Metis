@@ -1075,7 +1075,7 @@ def sw_save_settings(payload: dict = Body(...), user: dict = Depends(require_rol
         sw_mod.save_setting("webhook_epss_threshold", str(threshold))
     if "webhook_format" in payload:
         fmt = str(payload["webhook_format"]).strip().lower()
-        if fmt not in {"generic", "slack", "teams", "discord"}:
+        if fmt not in sw_mod.WEBHOOK_FORMATS:
             fmt = "generic"
         sw_mod.save_setting("webhook_format", fmt)
     if "auto_scan_interval_hours" in payload:
@@ -1091,30 +1091,19 @@ def sw_save_settings(payload: dict = Body(...), user: dict = Depends(require_rol
 
 @app.post("/api/software-watch/settings/test-webhook")
 def sw_test_webhook(payload: dict = Body(...), user: dict = Depends(require_role("analyst"))):
-    import json as _json, urllib.request as _req, ssl as _ssl
-    url = str(payload.get("url", ""))[:512]
+    """Gửi một tin thử tới webhook, đúng định dạng (generic/slack/teams/discord/ntfy) của đích."""
+    url = str(payload.get("url", "")).strip()[:512]
     if not url.startswith(("http://", "https://")):
         raise HTTPException(400, "URL không hợp lệ")
-    if not sw_mod._validate_webhook_url(url):
-        raise HTTPException(400, "URL không được phép (địa chỉ nội bộ bị từ chối)")
-    test_payload = {"title": "✅ Test Metis Webhook",
-                    "message": "Kết nối webhook thành công từ Metis!", "test": True}
-    headers = {"Content-Type": "application/json"}
-    if "ntfy.sh" in url:
-        headers["Title"] = "Test Metis Webhook"
-        headers["Priority"] = "low"
+    body, headers = sw_mod.build_test_webhook(url, payload.get("format"))
     try:
-        data = _json.dumps(test_payload).encode()
-        req = _req.Request(url, data=data, headers=headers, method="POST")
-        ctx = _ssl.create_default_context()
-        import os as _os
-        cafile = "/root/.ccr/ca-bundle.crt"
-        if _os.path.exists(cafile):
-            ctx.load_verify_locations(cafile)
-        with _req.urlopen(req, timeout=5, context=ctx) as resp:
-            return {"ok": True, "status": resp.status}
-    except Exception as exc:
-        raise HTTPException(502, f"Webhook thất bại: {exc}")
+        status = sw_mod.post_webhook(url, body, headers)
+    except sw_mod.WebhookRejected as exc:
+        raise HTTPException(400, str(exc))
+    except sw_mod.WebhookError as exc:
+        raise HTTPException(502, str(exc))
+    return {"ok": True, "status": status}
+
 
 # Deployment mode note: this deployment mode stores API credentials in the
 # browser (localStorage). Use only on trusted/local deployments.

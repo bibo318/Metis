@@ -1,4 +1,5 @@
 """Theo dõi phần mềm - giám sát CVE/ATTT theo danh sách tài sản phần mềm."""
+import base64
 import csv
 import io
 import ipaddress
@@ -15,6 +16,8 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
+
+import requests
 
 logger = logging.getLogger("metis.software_watch")
 
@@ -208,33 +211,48 @@ def save_setting(key: str, value: str) -> None:
         conn.close()
 
 
-_BLOCKED_RANGES = [
-    ipaddress.ip_network(r) for r in [
-        "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
-        "127.0.0.0/8", "169.254.0.0/16", "0.0.0.0/8",
-        "::1/128", "fc00::/7", "fe80::/10",
-    ]
-]
+def _is_public_address(ip) -> bool:
+    """True khi `ip` là địa chỉ công cộng, định tuyến được (không loopback, riêng tư, link-local, multicast)."""
+    mapped = getattr(ip, "ipv4_mapped", None)
+    if mapped is not None:  # ::ffff:127.0.0.1 phải bị xử lý như 127.0.0.1
+        ip = mapped
+    if ip.version == 6 and ip.sixtofour is not None and not _is_public_address(ip.sixtofour):
+        return False
+    return bool(ip.is_global) and not ip.is_multicast
 
 
 def _validate_webhook_url(url: str) -> bool:
-    """Kiểm tra webhook URL không trỏ vào mạng nội bộ (SSRF protection)."""
+    """Webhook URL phải là http(s) và mọi địa chỉ nó phân giải ra phải là địa chỉ công cộng (chống SSRF).
+
+    Rủi ro còn lại đã biết: tên miền được phân giải lại lúc gửi, nên DNS rebinding do chủ tên miền
+    điều khiển chưa bị chặn hoàn toàn. Việc gửi không theo chuyển hướng (xem post_webhook).
+    """
     if not url or not url.startswith(("http://", "https://")):
         return False
     from urllib.parse import urlparse
-    parsed = urlparse(url)
-    host = parsed.hostname
+    try:
+        parsed = urlparse(url)
+        host = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return False
     if not host:
         return False
     try:
-        addrs = socket.getaddrinfo(host, None)
-        for addr_info in addrs:
-            ip = ipaddress.ip_address(addr_info[4][0])
-            if any(ip in net for net in _BLOCKED_RANGES):
-                return False
-        return True
-    except (socket.gaierror, ValueError):
+        infos = socket.getaddrinfo(host, port or (443 if parsed.scheme == "https" else 80),
+                                   type=socket.SOCK_STREAM)
+    except (socket.gaierror, UnicodeError, OSError):
         return False
+    if not infos:
+        return False
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(str(info[4][0]).split("%", 1)[0])
+        except ValueError:
+            return False
+        if not _is_public_address(ip):
+            return False
+    return True
 
 
 def _csv_sanitize(val: str) -> str:
@@ -244,72 +262,205 @@ def _csv_sanitize(val: str) -> str:
     return val
 
 
-def _build_webhook_payload(title: str, message: str, severity: str,
-                           extra: dict, url: str) -> tuple:
-    """Trả về (payload_dict, headers) theo format phù hợp với URL."""
-    fmt = get_setting("webhook_format", "generic").lower()
-    color_map = {"CRITICAL": "#ff0000", "HIGH": "#ff6600", "MEDIUM": "#ffcc00",
-                 "LOW": "#36a64f"}
-    color = color_map.get(severity.upper(), "#808080")
-    cve_url = extra.get("url", "")
+WEBHOOK_FORMATS = ("generic", "slack", "teams", "discord", "ntfy")
+_SEVERITY_COLOR = {"CRITICAL": "#ff0000", "HIGH": "#ff6600", "MEDIUM": "#ffcc00", "LOW": "#36a64f"}
+_TEAMS_TONE = {"CRITICAL": "Attention", "HIGH": "Attention", "MEDIUM": "Warning", "LOW": "Good"}
+_NTFY_PRIORITY = {"CRITICAL": "urgent", "HIGH": "high", "MEDIUM": "default", "LOW": "low"}
+_NTFY_TAGS = {"CRITICAL": "rotating_light", "HIGH": "rotating_light", "MEDIUM": "warning"}
 
-    if fmt == "slack" or ("hooks.slack.com" in url):
+
+def _clip(text: Any, limit: int) -> str:
+    text = str(text)
+    return text if len(text) <= limit else text[:max(0, limit - 1)] + "\u2026"
+
+
+def _header_value(value: Any) -> str:
+    """Giá trị header HTTP: bỏ xuống dòng; ký tự ngoài ASCII (emoji, tiếng Việt) mã hóa RFC 2047 để ntfy giải mã."""
+    text = re.sub(r"[\r\n]+", " ", str(value)).strip()
+    if text.isascii():
+        return text
+    return "=?UTF-8?B?" + base64.b64encode(text.encode("utf-8")).decode("ascii") + "?="
+
+
+def _detect_webhook_format(url: str, configured: str = "") -> str:
+    """Định dạng chọn trong cài đặt; để "generic" thì đoán theo tên máy chủ của URL."""
+    fmt = (configured or "").strip().lower()
+    if fmt in WEBHOOK_FORMATS and fmt != "generic":
+        return fmt
+    from urllib.parse import urlparse
+    try:
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+    except ValueError:
+        return "generic"
+    if host == "hooks.slack.com":
+        return "slack"
+    if host in ("discord.com", "discordapp.com") and parsed.path.startswith("/api/webhooks/"):
+        return "discord"
+    if host in ("outlook.office.com", "outlook.office365.com") or host.endswith(
+            (".webhook.office.com", ".logic.azure.com", ".api.powerplatform.com")):
+        return "teams"
+    if host == "ntfy.sh" or host.endswith(".ntfy.sh"):
+        return "ntfy"
+    return "generic"
+
+
+def _build_webhook_payload(title: str, message: str, severity: str,
+                           extra: dict, url: str, fmt: Optional[str] = None) -> tuple:
+    """Trả về (body, headers) theo định dạng của đích.
+
+    body là dict (gửi dạng JSON) hoặc str (văn bản thuần, dùng cho ntfy).
+    """
+    kind = _detect_webhook_format(url, fmt if fmt is not None else get_setting("webhook_format", "generic"))
+    sev = (severity or "").upper()
+    color = _SEVERITY_COLOR.get(sev, "#808080")
+    cve_url = str(extra.get("url") or "")
+    facts = [(str(k), str(v)) for k, v in extra.items() if k != "url" and v]
+    json_headers = {"Content-Type": "application/json"}
+
+    if kind == "slack":
         blocks = [
-            {"type": "header", "text": {"type": "plain_text", "text": title}},
-            {"type": "section", "text": {"type": "mrkdwn", "text": message}},
+            {"type": "header", "text": {"type": "plain_text", "text": _clip(title, 150)}},
+            {"type": "section", "text": {"type": "mrkdwn", "text": _clip(message, 3000)}},
         ]
         if cve_url:
             blocks.append({"type": "section", "text": {
                 "type": "mrkdwn", "text": f"<{cve_url}|Xem chi tiết trên NVD>"}})
-        payload = {"attachments": [{"color": color, "blocks": blocks,
-                                    "footer": "Metis Software Watch",
-                                    "ts": int(time.time())}]}
-        return payload, {"Content-Type": "application/json"}
+        body = {"text": title,
+                "attachments": [{"color": color, "blocks": blocks,
+                                 "footer": "Metis Software Watch", "ts": int(time.time())}]}
+        return body, json_headers
 
-    if fmt == "teams" or ("webhook.office.com" in url or "outlook.office" in url):
-        payload = {
-            "@type": "MessageCard",
-            "@context": "http://schema.org/extensions",
-            "summary": title,
-            "themeColor": color.lstrip("#"),
-            "sections": [{"activityTitle": title, "activityText": message,
-                          "facts": [{"name": k, "value": str(v)}
-                                    for k, v in extra.items()
-                                    if k not in ("url",) and v]}],
-            "potentialAction": ([{"@type": "OpenUri", "name": "Xem NVD",
-                                   "targets": [{"os": "default", "uri": cve_url}]}]
-                                 if cve_url else []),
+    if kind == "teams":
+        # Adaptive Card trong phong bì "message": chạy với Teams Workflows (Power Automate)
+        # lẫn webhook Office 365 cũ, không còn dùng MessageCard.
+        card: Dict[str, Any] = {
+            "type": "AdaptiveCard",
+            "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+            "version": "1.4",
+            "body": [
+                {"type": "TextBlock", "text": title, "weight": "Bolder", "size": "Medium",
+                 "wrap": True, "color": _TEAMS_TONE.get(sev, "Default")},
+                {"type": "TextBlock", "text": message, "wrap": True},
+            ],
         }
-        return payload, {"Content-Type": "application/json"}
+        if facts:
+            card["body"].append({"type": "FactSet", "facts": [{"title": k, "value": v} for k, v in facts]})
+        if cve_url:
+            card["actions"] = [{"type": "Action.OpenUrl", "title": "Xem NVD", "url": cve_url}]
+        body = {"type": "message", "attachments": [{
+            "contentType": "application/vnd.microsoft.card.adaptive",
+            "contentUrl": None, "content": card}]}
+        return body, json_headers
 
-    if fmt == "discord" or ("discord.com/api/webhooks" in url or "discordapp.com/api/webhooks" in url):
-        int_color = int(color.lstrip("#"), 16)
-        fields = [{"name": k.replace("_", " ").title(), "value": str(v), "inline": True}
-                  for k, v in extra.items() if k not in ("url",) and v]
-        payload = {"embeds": [{"title": title, "description": message,
-                                "color": int_color, "fields": fields,
-                                "footer": {"text": "Metis Software Watch"},
-                                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                                "url": cve_url or None}]}
-        return payload, {"Content-Type": "application/json"}
+    if kind == "discord":
+        embed: Dict[str, Any] = {
+            "title": _clip(title, 256),
+            "description": _clip(message, 4000),
+            "color": int(color.lstrip("#"), 16),
+            "fields": [{"name": _clip(k.replace("_", " ").title(), 256),
+                        "value": _clip(v, 1024), "inline": True} for k, v in facts[:25]],
+            "footer": {"text": "Metis Software Watch"},
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+        if cve_url:
+            embed["url"] = cve_url
+        return {"embeds": [embed]}, json_headers
 
-    # generic + ntfy
-    headers = {"Content-Type": "application/json"}
-    if "ntfy.sh" in url:
-        headers["Title"] = title
-        headers["Priority"] = "urgent" if severity == "CRITICAL" else "high"
-    payload = {"title": title, "message": message, **extra}
-    return payload, headers
+    if kind == "ntfy":
+        headers = {
+            "Content-Type": "text/plain; charset=utf-8",
+            "Title": title,
+            "Priority": _NTFY_PRIORITY.get(sev, "default"),
+            "Tags": _NTFY_TAGS.get(sev, "information_source"),
+        }
+        if cve_url:
+            headers["Click"] = cve_url
+        return message, headers
+
+    return {"title": title, "message": message, **extra}, json_headers
+
+
+def build_test_webhook(url: str, fmt: Optional[str] = None) -> tuple:
+    """Payload thử, đúng định dạng của đích (để Slack/Teams/Discord không từ chối)."""
+    chosen = fmt.strip().lower() if isinstance(fmt, str) and fmt.strip().lower() in WEBHOOK_FORMATS else None
+    return _build_webhook_payload(
+        "\u2705 Metis: webhook hoạt động", "Kết nối webhook thành công từ Metis.",
+        "LOW", {"test": True}, url, chosen)
+
+
+class WebhookError(Exception):
+    """Gửi webhook thất bại. `retryable` cho biết thử lại có ích không (lỗi mạng, 5xx)."""
+
+    def __init__(self, message: str, retryable: bool = True):
+        super().__init__(message)
+        self.retryable = retryable
+
+
+class WebhookRejected(WebhookError):
+    """URL không được phép gửi (không phải http(s) công cộng)."""
+
+    def __init__(self, message: str):
+        super().__init__(message, retryable=False)
+
+
+def post_webhook(url: str, body: Any, headers: Optional[Dict[str, str]] = None,
+                 timeout: float = 5.0) -> int:
+    """POST tới webhook, trả về mã HTTP 2xx.
+
+    - Kiểm tra lại URL ngay trước khi gửi.
+    - Không theo chuyển hướng: một URL công cộng không thể đẩy yêu cầu sang địa chỉ nội bộ.
+    - Thông báo lỗi không chứa URL, vì đường dẫn webhook thường là bí mật.
+    """
+    if not _validate_webhook_url(url):
+        raise WebhookRejected("URL webhook không được phép (không phải http/https công cộng hoặc trỏ vào mạng nội bộ).")
+    hdrs = {str(k): _header_value(v) for k, v in (headers or {}).items()}
+    if isinstance(body, (dict, list)):
+        data = json.dumps(body).encode("utf-8")
+        hdrs.setdefault("Content-Type", "application/json")
+    else:
+        data = str(body).encode("utf-8")
+        hdrs.setdefault("Content-Type", "text/plain; charset=utf-8")
+    hdrs.setdefault("User-Agent", "Metis-SoftwareWatch/1.0")
+    try:
+        with requests.post(url, data=data, headers=hdrs, timeout=timeout, allow_redirects=False) as resp:
+            status = resp.status_code
+    except requests.RequestException as exc:
+        raise WebhookError(f"Không gửi được webhook ({exc.__class__.__name__}).") from exc
+    if 300 <= status < 400:
+        raise WebhookError(
+            f"Webhook trả về chuyển hướng HTTP {status}; Metis không theo dõi chuyển hướng, hãy dùng URL cuối cùng.",
+            retryable=False)
+    if status >= 400:
+        raise WebhookError(f"Webhook trả về HTTP {status}.", retryable=status >= 500)
+    return status
+
+
+def _send_with_retry(url: str, body: Any, headers: Dict[str, str], label: str,
+                     attempts: int = 2, delay: float = 2.0, sleep=time.sleep) -> bool:
+    """Gửi webhook, thử lại khi lỗi tạm thời. Không ném lỗi; trả về True khi gửi được."""
+    for attempt in range(1, attempts + 1):
+        try:
+            status = post_webhook(url, body, headers)
+            logger.info("Webhook %s đã gửi (HTTP %s)", label, status)
+            return True
+        except WebhookError as exc:
+            logger.warning("Webhook %s thất bại (lần %d/%d): %s", label, attempt, attempts, exc)
+            if not exc.retryable or attempt == attempts:
+                return False
+            sleep(delay)
+    return False
+
+
+def _dispatch_webhook(url: str, body: Any, headers: Dict[str, str], label: str) -> None:
+    threading.Thread(target=_send_with_retry, args=(url, body, headers, label),
+                     daemon=True, name="metis-webhook").start()
 
 
 def notify_webhook(cve_id: str, software_name: str, environment: str, severity: str,
                    is_kev: bool, epss: float, fixed_version: str = "") -> None:
     url = get_setting("webhook_url", "")
-    enabled = get_setting("webhook_enabled", "1")
-    if not url or enabled != "1":
-        return
-    if not _validate_webhook_url(url):
-        logger.warning("Webhook URL bị từ chối (nội bộ/không hợp lệ): %s", url[:80])
+    if not url or get_setting("webhook_enabled", "1") != "1":
         return
     title = f"\U0001f534 CVE Mới: {cve_id}"
     message = (
@@ -323,44 +474,15 @@ def notify_webhook(cve_id: str, software_name: str, environment: str, severity: 
         "fixed_version": fixed_version,
         "url": f"https://nvd.nist.gov/vuln/detail/{cve_id}",
     }
-    payload, headers = _build_webhook_payload(title, message, severity, extra, url)
-
-    def _send():
-        try:
-            import ssl
-            data = json.dumps(payload).encode()
-            req = urllib.request.Request(url, data=data, headers=headers, method="POST")
-            ctx = None
-            try:
-                ctx = ssl.create_default_context()
-                cafile = "/root/.ccr/ca-bundle.crt"
-                if os.path.exists(cafile):
-                    ctx.load_verify_locations(cafile)
-            except Exception:
-                ctx = None
-            with urllib.request.urlopen(req, timeout=5, context=ctx) as resp:
-                logger.info("Webhook sent for %s: %s", cve_id, resp.status)
-        except Exception as exc:
-            logger.warning("Webhook send failed for %s: %s", cve_id, exc)
-            try:
-                data2 = json.dumps(payload).encode()
-                req2 = urllib.request.Request(url, data=data2, headers=headers, method="POST")
-                with urllib.request.urlopen(req2, timeout=5) as resp2:
-                    logger.info("Webhook retry ok for %s: %s", cve_id, resp2.status)
-            except Exception as exc2:
-                logger.warning("Webhook retry failed: %s", exc2)
-
-    threading.Thread(target=_send, daemon=True).start()
+    body, headers = _build_webhook_payload(title, message, severity, extra, url)
+    _dispatch_webhook(url, body, headers, cve_id)
 
 
 def notify_kev_deadline_webhook(cve_id: str, software_name: str, environment: str,
                                 kev_due_date: str, days_left: int) -> None:
     """Gửi webhook cảnh báo KEV deadline sắp đến (< 7 ngày)."""
     url = get_setting("webhook_url", "")
-    enabled = get_setting("webhook_enabled", "1")
-    if not url or enabled != "1":
-        return
-    if not _validate_webhook_url(url):
+    if not url or get_setting("webhook_enabled", "1") != "1":
         return
     urgency = "hôm nay" if days_left <= 0 else f"còn {days_left} ngày"
     title = f"⚠ KEV Deadline: {cve_id}"
@@ -370,26 +492,8 @@ def notify_kev_deadline_webhook(cve_id: str, software_name: str, environment: st
         "kev_due_date": kev_due_date, "days_left": days_left,
         "url": f"https://nvd.nist.gov/vuln/detail/{cve_id}",
     }
-    payload, headers = _build_webhook_payload(title, message, "CRITICAL", extra, url)
-    if "ntfy.sh" in url:
-        headers["Title"] = title
-        headers["Priority"] = "urgent"
-    try:
-        import ssl
-        data = json.dumps(payload).encode()
-        req = urllib.request.Request(url, data=data, headers=headers, method="POST")
-        ctx = None
-        try:
-            ctx = ssl.create_default_context()
-            cafile = "/root/.ccr/ca-bundle.crt"
-            if os.path.exists(cafile):
-                ctx.load_verify_locations(cafile)
-        except Exception:
-            ctx = None
-        with urllib.request.urlopen(req, timeout=5, context=ctx) as resp:
-            logger.info("KEV deadline webhook sent for %s: %s", cve_id, resp.status)
-    except Exception as exc:
-        logger.warning("KEV deadline webhook failed for %s: %s", cve_id, exc)
+    body, headers = _build_webhook_payload(title, message, "CRITICAL", extra, url)
+    _dispatch_webhook(url, body, headers, f"{cve_id}/kev-deadline")
 
 
 # ── Assets ────────────────────────────────────────────────────────────────────
