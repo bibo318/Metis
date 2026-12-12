@@ -152,8 +152,9 @@ def _domain_from_url(value: str) -> str:
     if not text:
         return ""
     try:
-        host = urllib.parse.urlsplit(text if "://" in text else f"http://{text}").hostname or ""
-        return host.lower().lstrip("www.")
+        host = (urllib.parse.urlsplit(text if "://" in text else f"http://{text}").hostname or "").lower()
+        # Bỏ đúng tiền tố "www." (lstrip("www.") sẽ bỏ mọi chữ w đầu tên: "walmart.com" thành "almart.com"). "www.com" là tên miền thật nên giữ nguyên.
+        return host[4:] if host.startswith("www.") and host.count(".") >= 2 else host
     except ValueError:
         return ""
 
