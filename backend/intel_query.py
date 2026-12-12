@@ -10822,6 +10822,30 @@ def query_dnsdumpster_banners(cidr: str, api_key: str) -> Dict[str, Any]:
     return result
 
 
+def _reputation_feed_card(matches: list) -> Dict[str, Any]:
+    """Thẻ "Nguồn uy tín": mỗi nguồn (kèm nhóm) một khối. Độ tin cậy sau suy giảm theo thời gian và cảnh báo dữ liệu quá hạn
+    (feed_intel.freshness_rows) đứng ngay sau các mốc thời gian, trước metadata của nguồn (giao diện chỉ hiện 16 dòng đầu)."""
+    from feed_intel import freshness_rows
+    feeds_out: Dict[str, Any] = {}
+    for m in matches:
+        src = m.get("source", "Unknown Feed")
+        cat = m.get("category")
+        if cat:
+            src = f"{src} ({cat})"
+        feeds_out[src] = {
+            "Value": m.get("value"),
+            "Network": m.get("network"),
+            "ASN": m.get("asn"),
+            "Confidence": m.get("confidence"),
+            "First Seen": m.get("first_seen"),
+            "Last Seen": m.get("last_seen"),
+            **freshness_rows(m),
+        }
+        if m.get("metadata"):
+            feeds_out[src].update(m.get("metadata"))
+    return feeds_out
+
+
 def _query_reputation_feeds_domain(domain: str) -> Dict[str, Any]:
     try:
         from feed_intel import match_domain
@@ -10829,22 +10853,7 @@ def _query_reputation_feeds_domain(domain: str) -> Dict[str, Any]:
         matches = res.get("matches", [])
         if not matches:
             return {"matches": [], "note": "No local feed intelligence found."}
-        
-        feeds_out = {}
-        for m in matches:
-            src = m.get("source", "Unknown Feed")
-            cat = m.get("category")
-            if cat:
-                src = f"{src} ({cat})"
-            feeds_out[src] = {
-                "Value": m.get("value"),
-                "Confidence": m.get("confidence"),
-                "First Seen": m.get("first_seen"),
-                "Last Seen": m.get("last_seen")
-            }
-            if m.get("metadata"):
-                feeds_out[src].update(m.get("metadata"))
-        return feeds_out if feeds_out else {"matches": [], "note": "No local feed intelligence found."}
+        return _reputation_feed_card(matches) or {"matches": [], "note": "No local feed intelligence found."}
     except Exception as e:
         return {"error": f"Local feed query failed: {str(e)}"}
 
@@ -10855,22 +10864,7 @@ def _query_reputation_feeds_ip(ip: str) -> Dict[str, Any]:
         matches = res.get("matches", [])
         if not matches:
             return {"matches": [], "note": "No local feed intelligence found."}
-        
-        feeds_out = {}
-        for m in matches:
-            src = m.get("source", "Unknown Feed")
-            cat = m.get("category")
-            if cat:
-                src = f"{src} ({cat})"
-            feeds_out[src] = {
-                "Value": m.get("value"),
-                "Confidence": m.get("confidence"),
-                "First Seen": m.get("first_seen"),
-                "Last Seen": m.get("last_seen")
-            }
-            if m.get("metadata"):
-                feeds_out[src].update(m.get("metadata"))
-        return feeds_out if feeds_out else {"matches": [], "note": "No local feed intelligence found."}
+        return _reputation_feed_card(matches) or {"matches": [], "note": "No local feed intelligence found."}
     except Exception as e:
         return {"error": f"Local feed query failed: {str(e)}"}
 

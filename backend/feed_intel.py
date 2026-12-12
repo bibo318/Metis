@@ -9,6 +9,7 @@ Strictly PASSIVE / READ-ONLY. No submissions, reports, scans, probes,
 downloads of targets, validation, blocking, or enrichment chains.
 A zero result stays zero; failures are isolated per source.
 """
+import datetime
 import hashlib
 import io
 import ipaddress
@@ -18,7 +19,7 @@ import os
 import re
 import sqlite3
 import time
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 import requests
 
@@ -962,6 +963,138 @@ def refresh_stevenblack(force: bool = False) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Suy giảm độ tin cậy theo thời gian (tính lúc đọc từ dữ liệu đã lưu, không ghi DB, không cần cron)
+# ---------------------------------------------------------------------------
+# Nửa đời (ngày): sau chừng ấy ngày kể từ lần cuối nguồn xác nhận chỉ báo thì độ tin cậy còn một nửa. Danh sách tấn công
+# luân phiên nhanh (blocklist.de, nút thoát Tor) có nửa đời ngắn, danh sách mạng bị chiếm dụng lâu dài (Spamhaus DROP) thì dài.
+# Nguồn không có trong bảng dùng _DEFAULT_HALF_LIFE_DAYS.
+_SOURCE_HALF_LIFE_DAYS: dict = {
+    "threatfox": 60,
+    "feodotracker": 30,
+    "et_open": 21,
+    "spamhaus": 180,
+    "cins": 14,
+    "blocklist": 7,
+    "tor": 3,
+    "stevenblack": 180,
+}
+_DEFAULT_HALF_LIFE_DAYS = 90
+
+
+def _epoch(value: Any) -> Optional[float]:
+    """Epoch giây của một mốc thời gian: chuỗi ISO (có hoặc không 'Z'/múi giờ, 'T' hoặc khoảng trắng, hậu tố ' UTC'),
+    ngày không giờ, hoặc số epoch (giây hay mili giây). None khi trống hoặc không đọc được; mốc không múi giờ là UTC."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        number = float(value)
+        if number != number or number in (float("inf"), float("-inf")) or number < 1e9:
+            return None
+        return number / 1000.0 if number > 1e12 else number
+    text = str(value).strip()
+    if not text:
+        return None
+    if text.isdigit():
+        return _epoch(int(text))
+    if text.upper().endswith(" UTC"):
+        text = text[:-4].rstrip()
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    try:
+        stamp = datetime.datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=datetime.timezone.utc)
+    return stamp.timestamp()
+
+
+def decay_confidence(score: int, age_days: Optional[float], half_life_days: Optional[float]) -> int:
+    """score × 0,5^(tuổi / nửa đời), làm tròn trong 0..100. Không biết tuổi hoặc nửa đời (hay tuổi ≤ 0) thì giữ nguyên."""
+    base = max(0, min(100, int(score)))
+    if age_days is None or not half_life_days or half_life_days <= 0 or age_days <= 0:
+        return base
+    return max(0, min(100, int(round(base * 0.5 ** (age_days / half_life_days)))))
+
+
+def _synced_at(conn) -> Dict[str, float]:
+    """{id nguồn: epoch lần đồng bộ thành công gần nhất}; nguồn chưa đồng bộ hoặc mốc không đọc được thì vắng mặt."""
+    out: Dict[str, float] = {}
+    try:
+        rows = conn.execute("SELECT id, last_success FROM feed_sources").fetchall()
+    except sqlite3.Error:
+        return out
+    for r in rows:
+        stamp = _epoch(r["last_success"])
+        if stamp is not None:
+            out[r["id"]] = stamp
+    return out
+
+
+def _freshness(row: Dict[str, Any], synced: Dict[str, float], now: float) -> Dict[str, Any]:
+    """Độ tin cậy sau suy giảm và độ tươi của một dòng khớp (bảng feed_indicators hoặc feed_networks).
+
+    Tuổi dùng để suy giảm là tuổi LỚN HƠN giữa (a) mốc nguồn thấy chỉ báo lần cuối (last_seen, không có thì first_seen) và (b) lần
+    đồng bộ thành công gần nhất của chính nguồn đó: nhiều danh sách không ghi mốc nào cho từng chỉ báo, nên một nguồn đã lâu không
+    đồng bộ vẫn bị coi là cũ. Không có mốc nào thì không suy giảm (không tự bịa tuổi). `stale` nghĩa là dữ liệu cục bộ đã quá hạn
+    (expires_at, hoặc lần đồng bộ cuối cộng TTL của nguồn khi dòng không có expires_at) chứ không phải chỉ báo đã hết độc."""
+    source = str(row.get("source") or "")
+    stored = row.get("confidence_score")
+    if isinstance(stored, bool) or not isinstance(stored, (int, float)):
+        stored = _SOURCE_BASE_CONFIDENCE.get(source, 70)
+    base = max(0, min(100, int(stored)))
+    sync = synced.get(source)
+    ages = []
+    observed = _epoch(row.get("last_seen"))
+    if observed is None:
+        observed = _epoch(row.get("first_seen"))
+    if observed is not None:
+        ages.append((now - observed) / 86400.0)
+    if sync is not None:
+        ages.append((now - sync) / 86400.0)
+    age = max(0.0, max(ages)) if ages else None
+    half_life = _SOURCE_HALF_LIFE_DAYS.get(source, _DEFAULT_HALF_LIFE_DAYS)
+    expires = row.get("expires_at")
+    if isinstance(expires, bool) or not isinstance(expires, (int, float)):
+        expires = None
+        if sync is not None:
+            expires = sync + _SOURCE_DEFAULT_TTL_DAYS.get(source, 180) * 86400
+    return {
+        "confidence_score": base,
+        "effective_confidence": decay_confidence(base, age, half_life),
+        "age_days": None if age is None else round(age, 1),
+        "half_life_days": half_life,
+        "stale": expires is not None and expires < now,
+        "expires_at": None if expires is None else int(expires),
+    }
+
+
+def freshness_rows(match: Dict[str, Any], now: Optional[float] = None) -> Dict[str, str]:
+    """Dòng hiển thị cho thẻ "Nguồn uy tín": độ tin cậy sau suy giảm (kèm lý do khi đã giảm) và, chỉ khi dữ liệu đã quá hạn,
+    một cảnh báo. Rỗng nếu `match` không mang trường độ tươi (kết quả của phiên bản cũ)."""
+    if not isinstance(match, dict) or "effective_confidence" not in match:
+        return {}
+    now = time.time() if now is None else now
+    base, effective = match.get("confidence_score"), match.get("effective_confidence")
+    rows: Dict[str, str] = {}
+    if isinstance(base, int) and isinstance(effective, int):
+        age, half = match.get("age_days"), match.get("half_life_days")
+        if effective >= base:
+            rows["Effective Confidence"] = f"{effective}/100"
+        elif isinstance(age, (int, float)) and isinstance(half, (int, float)):
+            rows["Effective Confidence"] = f"{effective}/100 (base {base}, decayed over {age:g} days, half-life {half:g} days)"
+        else:
+            rows["Effective Confidence"] = f"{effective}/100 (base {base})"
+    expires = match.get("expires_at")
+    if match.get("stale") is True:
+        when = f" {max(0, int((now - expires) // 86400))} days ago" if isinstance(expires, int) else ""
+        rows["Data Freshness"] = (
+            f"Stale: this local feed was not refreshed before its expiry{when}. "
+            "The listing may be outdated; refresh the feed in Settings -> Feeds.")
+    return rows
+
+
+# ---------------------------------------------------------------------------
 # Local matching (exact + CIDR containment, never expanded)
 # ---------------------------------------------------------------------------
 def _rows_match_ip(conn, ip: str):
@@ -1001,6 +1134,7 @@ def match_ip(ip: str, conn=None) -> Dict[str, Any]:
         conn = connect()
     try:
         exact, nets = _rows_match_ip(conn, norm)
+        synced, now = _synced_at(conn), time.time()
         matches = []
         for r in exact:
             matches.append({
@@ -1010,14 +1144,16 @@ def match_ip(ip: str, conn=None) -> Dict[str, Any]:
                 "confidence": r.get("confidence", "") or "",
                 "first_seen": r.get("first_seen", "") or "",
                 "last_seen": r.get("last_seen", "") or "",
-                "metadata": json.loads(r.get("metadata_json") or "{}")})
+                "metadata": json.loads(r.get("metadata_json") or "{}"),
+                **_freshness(r, synced, now)})
         for r in nets:
             matches.append({
                 "source": r["source"], "match": True,
                 "indicator_type": "network",
                 "value": norm, "network": r["cidr"], "asn": r.get("asn", "") or "",
                 "category": r.get("category", "") or "",
-                "metadata": json.loads(r.get("metadata_json") or "{}")})
+                "metadata": json.loads(r.get("metadata_json") or "{}"),
+                **_freshness(r, synced, now)})
         return {"matches": matches}
     finally:
         if own:
@@ -1034,9 +1170,10 @@ def match_domain(domain: str, conn=None) -> Dict[str, Any]:
         init_db()
         conn = connect()
     try:
-        rows = conn.execute(
+        rows = [dict(r) for r in conn.execute(
             "SELECT * FROM feed_indicators WHERE indicator_type = 'domain'"
-            " AND normalized_value = ?", (domain,)).fetchall()
+            " AND normalized_value = ?", (domain,)).fetchall()]
+        synced, now = _synced_at(conn), time.time()
         return {"matches": [{
             "source": r["source"], "match": True,
             "indicator_type": "domain", "value": r["value"],
@@ -1044,7 +1181,8 @@ def match_domain(domain: str, conn=None) -> Dict[str, Any]:
             "confidence": r.get("confidence", "") or "",
             "first_seen": r.get("first_seen", "") or "",
             "last_seen": r.get("last_seen", "") or "",
-            "metadata": json.loads(r.get("metadata_json") or "{}")} for r in rows]}
+            "metadata": json.loads(r.get("metadata_json") or "{}"),
+            **_freshness(r, synced, now)} for r in rows]}
     finally:
         if own:
             conn.close()
@@ -1062,8 +1200,8 @@ def match_asn(asn: str, conn=None) -> Dict[str, Any]:
         init_db()
         conn = connect()
     try:
-        rows = conn.execute(
-            "SELECT * FROM feed_networks WHERE asn = ?", (asn,)).fetchall()
+        rows = [dict(r) for r in conn.execute(
+            "SELECT * FROM feed_networks WHERE asn = ?", (asn,)).fetchall()]
         return {"matches": [{
             "source": r["source"], "match": True, "indicator_type": "asn",
             "value": asn, "category": r.get("category", "") or "",

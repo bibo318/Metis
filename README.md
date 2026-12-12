@@ -480,7 +480,7 @@ Settings centralizes operational configuration. **API Keys** manages provider cr
 | `backend/ai_triage.py` | AI triage of one IOC: builds a bounded, redacted evidence summary from the verdict banner, asks the configured model, rebuilds the answer from scratch and clamps the proposed action to what the verdict level allows. |
 | `backend/warninglists.py` | Local warninglists (MISP, CC0) plus built-in reserved-address checks: tells whether an IOC is known noise (benign) or known infrastructure (info). |
 | `backend/software_monitor.py` | Software Watch: asset and CycloneDX SBOM inventory, CVE matching with KEV/EPSS, scheduled scans, webhook alerts. |
-| `backend/feed_intel.py` | Local threat-feed IOC database with per-source confidence and expiry. |
+| `backend/feed_intel.py` | Local threat-feed IOC database with per-source confidence and expiry, plus read-time confidence decay and staleness flags. |
 
 ## API Surface
 
@@ -535,6 +535,16 @@ MANTIS mixes built-in local datasets, keyless public lookups, and optional API-b
 - Breach RSS sources
 - PoC/KEV/OSV local indexes
 - Feodo Tracker botnet C2 IP blocklist (abuse.ch, public download, cached for 5 minutes)
+
+### Local reputation feeds: age and confidence
+
+The **Reputation Feeds** card of an IP or domain lookup reads the local threat-feed database (`backend/feed_intel.py`). Each listing now shows how current it is, so a months-old entry no longer looks as trustworthy as a fresh one:
+
+- **Effective Confidence** is the stored confidence of the entry (0-100, set per source) halved every *half-life* days since the source last confirmed it, for example `38/100 (base 85, decayed over 70 days, half-life 60 days)`. Fast-rotating lists have a short half-life (blocklist.de 7 days, Tor exit nodes 3 days, CINS 14 days, Emerging Threats 21 days, Feodo Tracker 30 days, ThreatFox 60 days) and slow ones a long one (Spamhaus DROP and StevenBlack 180 days); any other source uses 90 days.
+- The age used is the older of the entry's own last-seen (or first-seen) time, when the feed records one, and the source's last successful refresh. A feed that has not been refreshed for a long time therefore counts as old even when it carries no per-entry dates. When neither time is known nothing is decayed and no age is invented.
+- **Data Freshness** appears only when the local copy is past its expiry (the source's retention after its last refresh): `Stale: this local feed was not refreshed before its expiry...`. It says the data is old, not that the indicator is clean. Refresh the feed in **Settings -> Feeds**.
+- Network listings also show the matched `Network` (CIDR) and `ASN`.
+- Everything is computed when the card is read from data that is already stored: there is no cron job and nothing extra is written to the database.
 
 ### Optional API-backed sources
 
