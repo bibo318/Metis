@@ -260,6 +260,7 @@
 <div class="auth-dropdown" id="auth-dropdown">
   <button class="auth-dropdown-item" id="auth-chpw-btn">🔑 Đổi mật khẩu</button>
   ${user.role === 'admin' ? '<button class="auth-dropdown-item" id="auth-users-btn">👥 Quản lý người dùng</button>' : ''}
+  ${user.role === 'admin' ? '<button class="auth-dropdown-item" id="auth-audit-btn">📜 Nhật ký kiểm toán</button>' : ''}
   <hr class="auth-dropdown-sep">
   <button class="auth-dropdown-item danger" id="auth-logout-btn">↩ Đăng xuất</button>
 </div>`;
@@ -286,6 +287,9 @@
 
         const usersBtn = wrap.querySelector('#auth-users-btn');
         if (usersBtn) usersBtn.addEventListener('click', () => { dropdown.classList.remove('open'); _menuOpen = false; showUsersModal(); });
+
+        const auditBtn = wrap.querySelector('#auth-audit-btn');
+        if (auditBtn) auditBtn.addEventListener('click', () => { dropdown.classList.remove('open'); _menuOpen = false; showAuditModal(); });
     }
 
     async function doLogout() {
@@ -517,6 +521,161 @@
         });
     }
 
+    // --- Nhật ký kiểm toán (chỉ admin) ---
+    // Đọc GET /api/admin/audit (mới nhất trước). Mọi giá trị lấy từ nhật ký (tên người dùng, đường dẫn, chi tiết) đều do người ngoài quyết định một
+    // phần (tên đăng nhập thử, đường dẫn bị dò), nên chỉ được đưa vào trang qua escHtml, trong thuộc tính thì luôn dùng dấu nháy kép.
+
+    const AUDIT_PAGE_SIZE = 50;
+    const AUDIT_CATEGORIES = { auth: 'Đăng nhập', change: 'Thay đổi', read: 'Đọc nhạy cảm', denied: 'Bị từ chối' };
+    const AUDIT_DETAIL_SHOWN = 140;
+
+    // Chi tiết thường là một đối tượng nhỏ ({"target": ..., "role": ...}): hiện dạng khóa=giá trị cho dễ đọc.
+    function auditDetailText(detail) {
+        if (detail === null || detail === undefined || detail === '') return '';
+        if (typeof detail !== 'object') return String(detail);
+        return Object.entries(detail)
+            .map(([key, value]) => `${key}=${value !== null && typeof value === 'object' ? JSON.stringify(value) : value}`)
+            .join(' · ');
+    }
+
+    function auditRowHtml(ev) {
+        const when = Number(ev.ts) ? new Date(Number(ev.ts) * 1000).toLocaleString('vi-VN') : '';
+        const known = Object.prototype.hasOwnProperty.call(AUDIT_CATEGORIES, ev.category) ? ev.category : 'other';
+        const code = Number(ev.status) || 0;
+        const statusClass = code >= 500 ? 'err' : (code >= 400 ? 'warn' : 'ok');
+        const detail = auditDetailText(ev.detail);
+        const shown = detail.length > AUDIT_DETAIL_SHOWN ? detail.slice(0, AUDIT_DETAIL_SHOWN) + '…' : detail;
+        const request = [ev.method, ev.path].filter(Boolean).join(' ');
+        const who = ev.username
+            ? `${escHtml(ev.username)}${ev.role ? `<div class="auth-audit-sub">${escHtml(ev.role)}</div>` : ''}`
+            : '<span class="auth-audit-muted">(ẩn danh)</span>';
+        return `<tr>
+  <td class="auth-audit-nowrap">${escHtml(when)}</td>
+  <td><span class="auth-audit-cat auth-audit-cat-${known}">${escHtml(AUDIT_CATEGORIES[ev.category] || ev.category || '')}</span></td>
+  <td>${who}</td>
+  <td class="auth-audit-mono" title="${escHtml(request)}">${escHtml(ev.action)}</td>
+  <td><span class="auth-audit-status ${statusClass}">${escHtml(String(ev.status ?? ''))}</span></td>
+  <td class="auth-audit-mono auth-audit-nowrap">${escHtml(ev.ip)}</td>
+  <td class="auth-audit-mono auth-audit-detail" title="${escHtml(detail)}">${escHtml(shown)}</td>
+</tr>`;
+    }
+
+    function auditTableHtml(items) {
+        if (!items.length) return '<div class="auth-audit-empty">Không có sự kiện nào khớp.</div>';
+        return `<table class="auth-audit-table"><thead><tr><th>Thời gian</th><th>Loại</th><th>Người dùng</th><th>Hành động</th><th>Mã</th><th>IP</th><th>Chi tiết</th></tr></thead><tbody>${items.map(auditRowHtml).join('')}</tbody></table>`;
+    }
+
+    function showAuditModal() {
+        const old = document.getElementById('auth-audit-modal');
+        if (old) old.remove();
+        const ov = document.createElement('div');
+        ov.className = 'auth-modal-overlay';
+        ov.id = 'auth-audit-modal';
+        ov.innerHTML = `
+<div class="auth-modal auth-audit-modal">
+  <div class="auth-audit-head">
+    <div class="auth-modal-title" style="margin:0;">Nhật ký kiểm toán</div>
+    <button class="auth-btn-cancel" id="audit-close" title="Đóng">✕</button>
+  </div>
+  <div class="auth-audit-filters">
+    <input class="auth-input" id="audit-username" placeholder="Tên đăng nhập (đầu chuỗi)" maxlength="64" autocomplete="off">
+    <input class="auth-input" id="audit-action" placeholder="Hành động (đầu chuỗi), ví dụ auth.login" maxlength="120" autocomplete="off">
+    <select class="auth-input" id="audit-category" style="cursor:pointer;">
+      <option value="">Mọi loại</option>
+      <option value="auth">Đăng nhập</option>
+      <option value="change">Thay đổi</option>
+      <option value="read">Đọc nhạy cảm</option>
+      <option value="denied">Bị từ chối</option>
+    </select>
+    <button class="auth-btn" id="audit-refresh">Lọc</button>
+  </div>
+  <div class="auth-audit-scroll" id="audit-table-wrap"></div>
+  <div class="auth-audit-pager">
+    <span class="auth-audit-muted" id="audit-range"></span>
+    <span>
+      <button class="auth-btn-cancel" id="audit-newer">‹ Mới hơn</button>
+      <button class="auth-btn-cancel" id="audit-older">Cũ hơn ›</button>
+    </span>
+  </div>
+  <div class="auth-audit-note" id="audit-note"></div>
+</div>`;
+        document.body.appendChild(ov);
+
+        const tableWrap = ov.querySelector('#audit-table-wrap');
+        const rangeEl = ov.querySelector('#audit-range');
+        const noteEl = ov.querySelector('#audit-note');
+        const newerBtn = ov.querySelector('#audit-newer');
+        const olderBtn = ov.querySelector('#audit-older');
+        let offset = 0;
+        let seq = 0; // chỉ phản hồi của lần tải mới nhất được hiện (đổi bộ lọc nhanh thì phản hồi chậm của lần trước không được ghi đè)
+
+        function close() {
+            seq += 1;
+            window.removeEventListener('metis:session-expired', close);
+            ov.remove();
+        }
+        // Phiên hết hạn thì trang đăng nhập hiện ra (xem _handleSessionExpired): hộp thoại cũ không được ở lại sau khi đăng nhập lại.
+        window.addEventListener('metis:session-expired', close);
+        ov.querySelector('#audit-close').addEventListener('click', close);
+        ov.addEventListener('click', e => { if (e.target === ov) close(); });
+
+        async function load() {
+            const mine = ++seq;
+            const params = new URLSearchParams({ limit: String(AUDIT_PAGE_SIZE), offset: String(offset) });
+            const username = ov.querySelector('#audit-username').value.trim();
+            const action = ov.querySelector('#audit-action').value.trim();
+            const category = ov.querySelector('#audit-category').value;
+            if (username) params.set('username', username);
+            if (action) params.set('action', action);
+            if (category) params.set('category', category);
+            tableWrap.innerHTML = '<div class="auth-audit-empty">Đang tải…</div>';
+            newerBtn.disabled = true;
+            olderBtn.disabled = true;
+            let data = null;
+            let failure = '';
+            try {
+                const resp = await fetch('/api/admin/audit?' + params.toString(), { headers: { 'Authorization': 'Bearer ' + (getToken() || '') } });
+                if (resp.ok) {
+                    data = await resp.json();
+                } else {
+                    const body = await resp.json().catch(() => ({}));
+                    failure = typeof body.detail === 'string' && body.detail ? body.detail : `Lỗi tải nhật ký (${resp.status}).`;
+                }
+            } catch (_) {
+                failure = 'Lỗi kết nối.';
+            }
+            if (mine !== seq) return; // có lần tải mới hơn, hoặc hộp thoại đã đóng
+            if (!data || !Array.isArray(data.items)) {
+                tableWrap.innerHTML = `<div class="auth-audit-empty auth-audit-fail">${escHtml(failure || 'Phản hồi không hợp lệ.')}</div>`;
+                rangeEl.textContent = '';
+                return;
+            }
+            const total = Number(data.total) || 0;
+            if (!data.items.length && offset > 0) { // bản ghi cũ đã bị dọn trong lúc xem: quay về trang đầu
+                offset = 0;
+                return load();
+            }
+            tableWrap.innerHTML = auditTableHtml(data.items);
+            rangeEl.textContent = total ? `${offset + 1}–${offset + data.items.length} / ${total}` : '0 sự kiện';
+            newerBtn.disabled = offset <= 0;
+            olderBtn.disabled = offset + data.items.length >= total;
+            const keep = data.retention || {};
+            const days = Number(keep.days) > 0 ? `${Number(keep.days)} ngày` : 'không giới hạn thời gian';
+            noteEl.textContent = `Chỉ đọc: không có thao tác sửa hay xóa bản ghi. Giữ tối đa ${Number(keep.max_rows) || '?'} dòng, ${days}.`;
+        }
+
+        const reload = () => { offset = 0; load(); };
+        ov.querySelector('#audit-refresh').addEventListener('click', reload);
+        ov.querySelector('#audit-category').addEventListener('change', reload);
+        for (const id of ['#audit-username', '#audit-action']) {
+            ov.querySelector(id).addEventListener('keydown', e => { if (e.key === 'Enter') reload(); });
+        }
+        newerBtn.addEventListener('click', () => { offset = Math.max(0, offset - AUDIT_PAGE_SIZE); load(); });
+        olderBtn.addEventListener('click', () => { offset += AUDIT_PAGE_SIZE; load(); });
+
+        load();
+    }
+
     // --- Helpers ---
 
     function escHtml(s) {
@@ -567,5 +726,6 @@
     window.authInit = init;
     window.authLogout = doLogout;
     window.authShowUsersModal = showUsersModal;
+    window.authShowAuditModal = showAuditModal;
 
 })();

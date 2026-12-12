@@ -501,6 +501,7 @@ class FeedToggleRequest(BaseModel):
 
 import software_monitor as sw_mod
 import auth_service as auth_mod
+import audit_log
 import login_throttle as throttle_mod
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
@@ -524,13 +525,14 @@ def _get_session_user(
 
 
 def require_role(min_role: str = "viewer"):
-    def _dep(user: Optional[dict] = Depends(_get_session_user)) -> dict:
+    def _dep(request: Request, user: Optional[dict] = Depends(_get_session_user)) -> dict:
         if not auth_mod._is_server_mode():
             return {"id": "workstation_user", "username": "local_analyst", "role": "admin"}
         if not user:
             # Thử thách Bearer chỉ có ở lỗi xác thực phiên: giao diện dựa vào đó để biết phiên đã hết hạn/bị thu hồi, còn 401 do khóa nhà cung
             # cấp (VirusTotal từ chối key, tải mẫu Triage...) thì không có dấu này và không được làm người dùng bị đăng xuất.
             raise HTTPException(status_code=401, detail="Chưa xác thực — vui lòng đăng nhập.", headers={"WWW-Authenticate": "Bearer"})
+        request.state.metis_user = user      # nhật ký kiểm toán biết ai đã gọi, kể cả khi bị từ chối vì thiếu quyền
         if ROLE_WEIGHTS.get(user.get("role", "viewer"), 0) < ROLE_WEIGHTS.get(min_role, 1):
             raise HTTPException(status_code=403, detail="Không đủ quyền hạn.")
         return user
@@ -655,27 +657,43 @@ class _CreateUserReq(BaseModel):
         return v
 
 
+def _audit_login_subject(username: str) -> dict:
+    """Ai bị ghi vào nhật ký cho một lần đăng nhập: tên của tài khoản có thật; tên lạ (hay là mật khẩu gõ nhầm vào ô tên) chỉ để lại mã HMAC ngắn."""
+    if not audit_log.enabled():
+        return {}
+    known = auth_mod.get_user_by_username(username)
+    if known:
+        return {"username": known["username"]}
+    return {"detail": {"name_fp": audit_log.name_fingerprint(username)}}
+
+
 @app.post("/api/auth/login")
 def auth_login(req: _LoginReq, request: Request):
     client_ip = request.client.host if request.client else ""
     throttle = throttle_mod.get_throttle()
+    subject = _audit_login_subject(req.username)
     wait = throttle.retry_after(req.username, client_ip)
     if wait > 0:
+        audit_log.annotate(request, action="auth.login.throttled", **subject)
         raise HTTPException(status_code=429, detail=f"Quá nhiều lần thử sai. Vui lòng đợi {wait} giây.")
     user = auth_mod.authenticate_user(req.username, req.password)
     if not user:
         throttle.register_failure(req.username, client_ip)
+        failure = {**subject, "detail": {**subject.get("detail", {}), "reason": "bad_credentials"}}
+        audit_log.annotate(request, action="auth.login.failure", **failure)
         raise HTTPException(status_code=401, detail="Sai tên đăng nhập hoặc mật khẩu.")
     throttle.reset(req.username, client_ip)
     token = auth_mod.create_session_token(user)
+    audit_log.annotate(request, action="auth.login.success", user={"id": user["id"], "username": user["username"], "role": user["role"]})
     return {"token": token, "user": {"id": user["id"], "username": user["username"], "role": user["role"]}}
 
 
 @app.post("/api/auth/logout")
-def auth_logout(user: dict = Depends(require_role("viewer")),
+def auth_logout(request: Request, user: dict = Depends(require_role("viewer")),
                 credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer)):
     if credentials and credentials.credentials:
         auth_mod.revoke_session(credentials.credentials)
+    audit_log.annotate(request, action="auth.logout")
     return {"ok": True}
 
 
@@ -688,13 +706,14 @@ def auth_me(user: dict = Depends(require_role("viewer"))):
 
 
 @app.post("/api/auth/change-password")
-def auth_change_password(req: _ChangePasswordReq, user: dict = Depends(require_role("viewer"))):
+def auth_change_password(req: _ChangePasswordReq, request: Request, user: dict = Depends(require_role("viewer"))):
     current = auth_mod.authenticate_user(user["username"], req.old_password)
     if not current:
         raise HTTPException(400, "Mật khẩu hiện tại không đúng.")
     if len(req.new_password) < 8:
         raise HTTPException(400, "Mật khẩu mới phải ít nhất 8 ký tự.")
     auth_mod.set_user_password(user["id"], req.new_password)
+    audit_log.annotate(request, action="auth.password.change")
     return {"ok": True}
 
 
@@ -704,16 +723,18 @@ def admin_list_users(user: dict = Depends(require_role("admin"))):
 
 
 @app.post("/api/admin/users")
-def admin_create_user(req: _CreateUserReq, user: dict = Depends(require_role("admin"))):
+def admin_create_user(req: _CreateUserReq, request: Request, user: dict = Depends(require_role("admin"))):
     try:
         created = auth_mod.create_user(req.username, req.password, req.role)
+        audit_log.annotate(request, detail={"username": created.get("username", req.username), "role": req.role})
         return {"ok": True, "user": created}
     except ValueError as e:
         raise HTTPException(400, str(e))
 
 
 @app.delete("/api/admin/users/{user_id}")
-def admin_delete_user(user_id: str, user: dict = Depends(require_role("admin"))):
+def admin_delete_user(user_id: str, request: Request, user: dict = Depends(require_role("admin"))):
+    audit_log.annotate(request, detail={"target": user_id})
     if user_id == user["id"]:
         raise HTTPException(400, "Không thể xóa chính mình.")
     if not auth_mod.delete_user(user_id):
@@ -728,7 +749,10 @@ class _UpdateUserReq(BaseModel):
 
 
 @app.patch("/api/admin/users/{user_id}")
-def admin_update_user(user_id: str, req: _UpdateUserReq, user: dict = Depends(require_role("admin"))):
+def admin_update_user(user_id: str, req: _UpdateUserReq, request: Request, user: dict = Depends(require_role("admin"))):
+    # Ghi cái gì được đổi, không ghi mật khẩu mới.
+    changed = {"target": user_id, "role": req.role, "is_active": req.is_active, "password_reset": True if req.new_password else None}
+    audit_log.annotate(request, detail={k: v for k, v in changed.items() if v is not None})
     if user_id == user["id"] and req.is_active is False:
         raise HTTPException(400, "Không thể vô hiệu hóa tài khoản của chính mình.")
     try:
@@ -743,9 +767,19 @@ def admin_update_user(user_id: str, req: _UpdateUserReq, user: dict = Depends(re
 
 
 @app.post("/api/admin/users/{user_id}/revoke-sessions")
-def admin_revoke_sessions(user_id: str, user: dict = Depends(require_role("admin"))):
+def admin_revoke_sessions(user_id: str, request: Request, user: dict = Depends(require_role("admin"))):
+    audit_log.annotate(request, detail={"target": user_id})
     auth_mod.revoke_user_sessions(user_id)
     return {"ok": True}
+
+
+@app.get("/api/admin/audit")
+def admin_audit_log(limit: int = 100, offset: int = 0, username: str = "", action: str = "", category: str = "",
+                    status: Optional[int] = None, ip: str = "", since: Optional[float] = None, until: Optional[float] = None,
+                    user: dict = Depends(require_role("admin"))):
+    """Nhật ký kiểm toán (mới nhất trước). `username` và `action` khớp theo tiền tố; `since`/`until` là giây epoch."""
+    return audit_log.list_events(limit=limit, offset=offset, username=username, action=action, category=category,
+                                 status=status, ip=ip, since=since, until=until)
 
 
 @app.get("/api/user/api-keys")
@@ -1189,6 +1223,8 @@ app.add_middleware(
         "X-VT-Failed-Samples", "X-VT-Succeeded-Count",
     ],
 )
+# Thêm sau CORS nên nằm ngoài cùng: thấy mọi mã trả lời kể cả 401/403 do các lớp bên trong sinh ra. Chỉ ghi ở server mode (xem audit_log).
+app.add_middleware(audit_log.AuditMiddleware)
 app.include_router(agent_tools_router)
 
 # Basic input validation for lazy detail endpoints: accept legitimate

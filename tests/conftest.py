@@ -11,6 +11,14 @@ if BACKEND not in sys.path:
     sys.path.insert(0, BACKEND)
 
 
+@pytest.fixture(autouse=True)
+def _isolated_audit_log(tmp_path_factory, monkeypatch):
+    """Nhật ký kiểm toán của mọi test nằm trong thư mục tạm: test chạy ở server mode không được ghi vào backend/data/audit.db của người phát triển."""
+    import audit_log
+    monkeypatch.setattr(audit_log, "DB_PATH", str(tmp_path_factory.mktemp("audit") / "audit.db"))
+    monkeypatch.setattr(audit_log, "_ready_for", None)
+
+
 @pytest.fixture(scope="session")
 def client():
     """TestClient cho FastAPI app thật. Bỏ qua khi môi trường chưa cài fastapi/httpx.
