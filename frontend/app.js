@@ -75673,7 +75673,7 @@ if (data.misp) {
 
 
 
-                            <button class="btn-primary hist-view-ai-report" data-url="${item.url}" data-case="${item.case_id}" data-target="${esc(item.target)}" title="Đọc báo cáo tương tác" style="font-size: 0.82rem; padding: 7px 14px; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;"><i class="fa-solid fa-book-open"></i> Đọc</button>
+                            <button class="btn-primary hist-view-ai-report" data-url="${esc(item.url)}" data-case="${esc(item.case_id)}" data-target="${esc(item.target)}" title="Đọc báo cáo tương tác" style="font-size: 0.82rem; padding: 7px 14px; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;"><i class="fa-solid fa-book-open"></i> Đọc</button>
 
 
 

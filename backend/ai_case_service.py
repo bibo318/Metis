@@ -342,7 +342,10 @@ def export_case_markdown(case_id: str) -> Dict[str, Any]:
     if contradictions:
         lines.extend(["", "## Contradictions", ""])
         for item in contradictions:
-            lines.append(f"- **{_md(item.get('severity'))}:** {_md(item.get('statement'))}")
+            if isinstance(item, dict):
+                lines.append(f"- **{_md(item.get('severity'))}:** {_md(item.get('statement'))}")
+            else:
+                lines.append(f"- {_md(item)}")
     lines.extend(["", "## Recommended Next Step", "", f"- {_md((case.get('next_step') or {}).get('reason'))}"])
     filename = f"mantis_{case_id}.md"
     return {"case": case, "filename": filename, "markdown": "\n".join(lines)}
@@ -637,8 +640,7 @@ def assess_case(case: Dict[str, Any]) -> Dict[str, Any]:
         confidence = ai_assessment.get("confidence_level")
         
     contradictions = _case_contradictions(claims, observations)
-    if ai_assessment.get("contradictions_json"):
-        contradictions.extend(ai_assessment.get("contradictions_json"))
+    contradictions.extend(_ai_list(ai_assessment, "contradictions"))
         
     attribution_support = _attribution_support(claims, relationships, observations)
     verdict = ai_assessment.get("verdict") or ("WELL_FOUNDED_FINDINGS" if confidence in ("high", "corroborated_context") else "FIFTY_FIFTY_SUSPICIOUS" if confidence in ("medium", "reported_association") else "NO_FINDINGS_MOVE_ON" if confidence in ("benign", "clean") else "DEAD_END_INCONCLUSIVE")
@@ -652,9 +654,9 @@ def assess_case(case: Dict[str, Any]) -> Dict[str, Any]:
         "recommended_action": recommended_action,
         "confidence_score": confidence_score,
         "threat_classification": ai_assessment.get("threat_classification") or "Automated CTI Analysis",
-        "mitre_techniques": ai_assessment.get("mitre_json") or [],
+        "mitre_techniques": _ai_list(ai_assessment, "mitre"),
         "assessment_text": ai_assessment.get("assessment_text") or "",
-        "open_questions": ai_assessment.get("open_questions_json") or [],
+        "open_questions": _ai_list(ai_assessment, "open_questions"),
         "confidence": confidence,
         "source_count": len(sources),
         "sources_with_findings": sources_with_findings,
@@ -1586,6 +1588,13 @@ def _json_rows(db: sqlite3.Connection, sql: str, args: Tuple[Any, ...], *json_fi
     return rows
 
 
+def _ai_list(ai_assessment: Dict[str, Any], name: str) -> List[Any]:
+    """Cot `<name>_json` cua ai_assessments sau `_json_rows` doi ten thanh `<name>`; van nhan khoa goc `<name>_json`.
+    Chi nhan danh sach (du lieu hong/khong dung kieu -> bo qua thay vi lam hong bao cao)."""
+    value = ai_assessment.get(name) or ai_assessment.get(f"{name}_json")
+    return list(value) if isinstance(value, list) else []
+
+
 def _json_load(value: Any) -> Any:
     try:
         return json.loads(value or "{}")
@@ -1659,6 +1668,25 @@ def _defang_ioc(val: str, typ: str = "") -> str:
     if typ_l in ("domain", "ip") or re.search(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", s) or ("." in s and "/" not in s):
         s = s.replace(".", "[.]")
     return s
+
+
+# Tom tat cua tung nguon duoc ghep tu chuoi HTML (co the chua <strong>, <em>, <code>...) va du lieu tu nha cung cap
+# ben ngoai. Ngoai viec escape tung gia tri, diem chot nay chi giu lai DUNG cac the dinh dang do chinh ma nay sinh ra;
+# moi dau '<' khac bi doi thanh '&lt;' nen khong the dung them the/thuoc tinh (script, img onerror, iframe...) du co sot escape.
+_SAFE_SUMMARY_TAG = re.compile(
+    r"</?(?:strong|em|code|i)>"
+    r"|<strong style='color:var\(--(?:danger|warning|success|text-muted)\);'>"
+    r"|<i class='fa-solid fa-[a-z-]+'>"
+)
+_TAG_LIKE = re.compile(r"<[^>]*>?")
+
+
+def _sanitize_summary_html(fragment: Any) -> str:
+    def _fix(match: "re.Match[str]") -> str:
+        token = match.group(0)
+        return token if _SAFE_SUMMARY_TAG.fullmatch(token) else token.replace("<", "&lt;")
+
+    return _TAG_LIKE.sub(_fix, str(fragment))
 
 
 def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
@@ -1851,7 +1879,7 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
                     if uniq_cats:
                         parts.append(f"Categories: <strong>{', '.join(html_lib.escape(c) for c in uniq_cats[:2])}</strong>")
                 if http_code:
-                    parts.append(f"HTTP Response: <code>{http_code}</code>")
+                    parts.append(f"HTTP Response: <code>{html_lib.escape(str(http_code))}</code>")
                 if parts:
                     summary = "; ".join(parts) + "."
                 else:
@@ -1892,7 +1920,7 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
                     res_targets = [r.get("attributes", {}).get("host_name") or r.get("attributes", {}).get("ip_address") for r in resolutions if isinstance(r, dict)]
                     clean_targets = list(dict.fromkeys([t for t in res_targets if t and not str(t).startswith("[truncated")]))
                     if clean_targets:
-                        parts.append(f"<strong>{len(resolutions)}</strong> passive DNS resolution(s) (<code>{', '.join(clean_targets[:2])}</code>)")
+                        parts.append(f"<strong>{len(resolutions)}</strong> passive DNS resolution(s) (<code>{', '.join(html_lib.escape(str(ct)) for ct in clean_targets[:2])}</code>)")
                     else:
                         parts.append(f"<strong>{len(resolutions)}</strong> passive DNS resolution(s)")
                 if urls:
@@ -1903,7 +1931,7 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
                     f0 = files[0] if isinstance(files[0], dict) else {}
                     f_sha = f0.get("id") or f0.get("attributes", {}).get("sha256") or ""
                     f_type = f0.get("attributes", {}).get("magika") or f0.get("type") or "sample"
-                    f_detail = f" (e.g. SHA256 <code>{f_sha[:16]}...</code>, {f_type})" if f_sha else ""
+                    f_detail = f" (e.g. SHA256 <code>{html_lib.escape(str(f_sha)[:16])}...</code>, {html_lib.escape(str(f_type))})" if f_sha else ""
                     parts.append(f"<strong>{len(files)}</strong> communicating binary file(s){f_detail}")
                 if dropped:
                     is_active = True
@@ -1980,7 +2008,7 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
                 isp_str = f" (ISP: <em>{html_lib.escape(isp)}</em>, {html_lib.escape(usage or 'Hosting')})" if isp else ""
                 if score > 0 or tot > 0:
                     is_active = True
-                    summary = f"Abuse confidence score: <strong>{score}%</strong> across <strong>{tot}</strong> user report(s) from {users} distinct reporter(s){isp_str}."
+                    summary = f"Abuse confidence score: <strong>{score}%</strong> across <strong>{tot}</strong> user report(s) from {html_lib.escape(str(users))} distinct reporter(s){isp_str}."
                 else:
                     summary = f"Clean reputation baseline: <strong>0%</strong> abuse confidence score (0 abuse reports in last 90 days){isp_str}."
 
@@ -2010,7 +2038,7 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
                 if services:
                     p_list = [str(s.get('port')) for s in services if isinstance(s, dict) and s.get('port')]
                     if p_list:
-                        c_parts.append(f"Open port(s): <code>{', '.join(p_list[:4])}</code>")
+                        c_parts.append(f"Open port(s): <code>{', '.join(html_lib.escape(str(pp)) for pp in p_list[:4])}</code>")
                 if c_parts:
                     is_active = True
                     summary = "; ".join(c_parts) + "."
@@ -2032,7 +2060,7 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
                 fam = s0.get("malware_family") or "Trojan"
                 ratio = s0.get("ratio")
                 sha = s0.get("sha256") or ""
-                r_str = f" (Detection: <code>{ratio}</code>, SHA256: <code>{sha[:16]}...</code>)" if ratio and sha else ""
+                r_str = f" (Detection: <code>{html_lib.escape(str(ratio))}</code>, SHA256: <code>{html_lib.escape(str(sha)[:16])}...</code>)" if ratio and sha else ""
                 tb_parts.append(f"Associated malware: <strong style='color:var(--danger);'>{html_lib.escape(str(fam))}</strong>{r_str}")
             elif tb_malware:
                 m = re.search(r"malware/tool context\s+([^.]+)", tb_malware[0])
@@ -2061,9 +2089,9 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
                 attacks = raw_provider_data.get("attacks", 0) if isinstance(raw_provider_data, dict) else 0
                 if attacks and attacks > 0:
                     is_active = True
-                    summary = f"Flagged in SANS ISC honeypots: <strong>{attacks}</strong> attack events (Subnet: <code>{net}</code>, AS{asn})."
+                    summary = f"Flagged in SANS ISC honeypots: <strong>{html_lib.escape(str(attacks))}</strong> attack events (Subnet: <code>{html_lib.escape(str(net))}</code>, AS{html_lib.escape(str(asn))})."
                 else:
-                    summary = f"Queried SANS Internet Storm Center: 0 honeypot attacks logged for subnet <code>{net or 'network'}</code> (AS{asn or 'N/A'}, {asname or 'SIAMDATA-TH'})."
+                    summary = f"Queried SANS Internet Storm Center: 0 honeypot attacks logged for subnet <code>{html_lib.escape(str(net or 'network'))}</code> (AS{html_lib.escape(str(asn or 'N/A'))}, {html_lib.escape(str(asname or 'SIAMDATA-TH'))})."
 
         # 8. RIPEstat
         elif lower_id == "ripe":
@@ -2078,8 +2106,8 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
                 if pfx or asns or holder or descr:
                     is_active = True
                     parts = []
-                    if pfx: parts.append(f"Subnet <code>{pfx}</code> allocated to <em>{html_lib.escape(str(descr or 'Network Holder'))}</em>")
-                    if asns: parts.append(f"BGP routing prefix announced by <strong>AS{', '.join(str(a) for a in asns)} ({html_lib.escape(str(holder or 'SIAMDATA-TH'))})</strong>")
+                    if pfx: parts.append(f"Subnet <code>{html_lib.escape(str(pfx))}</code> allocated to <em>{html_lib.escape(str(descr or 'Network Holder'))}</em>")
+                    if asns: parts.append(f"BGP routing prefix announced by <strong>AS{', '.join(html_lib.escape(str(a)) for a in asns)} ({html_lib.escape(str(holder or 'SIAMDATA-TH'))})</strong>")
                     summary = "; ".join(parts) + "."
                 else:
                     summary = "RIPEstat query completed with baseline network prefix and routing records."
@@ -2101,7 +2129,7 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
                     ports = raw_provider_data.get("ports", [])
                     os_name = raw_provider_data.get("os", "Unknown OS")
                     is_active = True
-                    summary = f"Discovered <strong>{len(ports)}</strong> open service(s) (<code>{', '.join(str(p) for p in ports[:4])}</code>); Operating System: <em>{html_lib.escape(os_name)}</em>."
+                    summary = f"Discovered <strong>{len(ports)}</strong> open service(s) (<code>{', '.join(html_lib.escape(str(p)) for p in ports[:4])}</code>); Operating System: <em>{html_lib.escape(os_name)}</em>."
                 else:
                     summary = "Shodan internet scanner completed with 0 listening ports or host entries."
 
@@ -2117,9 +2145,9 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
                 tags = raw_provider_data.get("tags", []) if isinstance(raw_provider_data, dict) else []
                 if noise or cls_val == "malicious":
                     is_active = True
-                    summary = f"Observed mass-scanning internet background noise: Classification <strong>{cls_val or 'Malicious'}</strong> (Actor: <strong>{actor or 'Unknown'}</strong>, Tags: <code>{', '.join(tags[:3])}</code>)."
+                    summary = f"Observed mass-scanning internet background noise: Classification <strong>{html_lib.escape(str(cls_val or 'Malicious'))}</strong> (Actor: <strong>{html_lib.escape(str(actor or 'Unknown'))}</strong>, Tags: <code>{', '.join(html_lib.escape(str(tg)) for tg in tags[:3])}</code>)."
                 elif riot:
-                    summary = f"Verified benign common service / RIOT (Rule It Out): Provider <strong>{actor or 'Legitimate Business Infrastructure'}</strong>."
+                    summary = f"Verified benign common service / RIOT (Rule It Out): Provider <strong>{html_lib.escape(str(actor or 'Legitimate Business Infrastructure'))}</strong>."
                 else:
                     summary = "Not observed mass-scanning the internet (no opportunistic background noise or scanning activity recorded in GreyNoise sensors)."
 
@@ -2139,7 +2167,7 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
                 clean_ips = [ip for ip in ips if ip and not str(ip).startswith("[truncated")]
                 if clean_ips:
                     is_active = True
-                    summary = f"Mapped <strong>{len(clean_ips)}</strong> host resolution IP(s): <code>{', '.join(clean_ips[:3])}</code>{' under ' + html_lib.escape(asn) if asn else ''}."
+                    summary = f"Mapped <strong>{len(clean_ips)}</strong> host resolution IP(s): <code>{', '.join(html_lib.escape(str(ip)) for ip in clean_ips[:3])}</code>{' under ' + html_lib.escape(str(asn)) if asn else ''}."
                 elif a_recs:
                     is_active = True
                     summary = f"Mapped <strong>{len(a_recs)}</strong> DNS A record(s) on authoritative nameservers."
@@ -2196,7 +2224,7 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
                     is_active = True
                     mal = items[0].get("threat_type_desc") or items[0].get("malware_printable")
                     conf = items[0].get("confidence_level", 100)
-                    summary = f"Identified active IOC entry: <strong>{html_lib.escape(str(mal))}</strong> (Confidence: {conf}%)."
+                    summary = f"Identified active IOC entry: <strong>{html_lib.escape(str(mal))}</strong> (Confidence: {html_lib.escape(str(conf))}%)."
                 else:
                     summary = "ThreatFox query completed with no active threat entries."
 
@@ -2208,7 +2236,7 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
                 it0 = items[0] if isinstance(items[0], dict) else {}
                 score = it0.get("score")
                 family = it0.get("family") or it0.get("signature") or ""
-                score_str = f" (Score: <strong>{score}/10</strong>)" if score is not None else ""
+                score_str = f" (Score: <strong>{html_lib.escape(str(score))}/10</strong>)" if score is not None else ""
                 fam_str = f", Family: <strong>{html_lib.escape(str(family))}</strong>" if family else ""
                 summary = f"Recorded <strong>{len(items)}</strong> sandbox detonation sample(s){score_str}{fam_str}."
             else:
@@ -2227,7 +2255,7 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
                 parts = []
                 if score is not None and score > 0:
                     is_active = True
-                    parts.append(f"Threat Score: <strong>{score}/100</strong>")
+                    parts.append(f"Threat Score: <strong>{html_lib.escape(str(score))}/100</strong>")
                 if verdict and verdict not in ("whitelisted", "no_verdict", "unknown"):
                     is_active = True
                     parts.append(f"Verdict: <strong>{html_lib.escape(str(verdict))}</strong>")
@@ -2240,7 +2268,7 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
                     summary = "Hybrid Analysis sandbox detonation traces verified baseline (0 threat score)."
             elif score and score > 0:
                 is_active = True
-                summary = f"Detonation assessment: Threat Score <strong>{score}/100</strong>."
+                summary = f"Detonation assessment: Threat Score <strong>{html_lib.escape(str(score))}/100</strong>."
             else:
                 summary = "No detonation traces or behavioral sandboxing records in Hybrid Analysis."
 
@@ -2281,7 +2309,7 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
                 authors = list(dict.fromkeys([r.get("author") for r in data_list if isinstance(r, dict) and r.get("author") and not str(r.get("author")).startswith("[truncated")]))
                 auth_str = f" by <em>{html_lib.escape(authors[0])}</em>" if authors else ""
                 if clean_rules:
-                    summary = f"Matched <strong>{len(clean_rules)}</strong> YARA rule(s) (<code>{', '.join(clean_rules[:2])}</code>){auth_str}."
+                    summary = f"Matched <strong>{len(clean_rules)}</strong> YARA rule(s) (<code>{', '.join(html_lib.escape(str(cr)) for cr in clean_rules[:2])}</code>){auth_str}."
                 else:
                     summary = f"Matched <strong>{len(data_list)}</strong> YARA rule signature(s) in corpus."
             else:
@@ -2301,7 +2329,7 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
                 is_active = True
                 sources_list = raw_provider_data.get("sources", [])
                 f_type = raw_provider_data.get("type", "sample")
-                summary = f"Sample indexed in MalShare repository ({f_type}, <strong>{len(sources_list)}</strong> sighting source(s))."
+                summary = f"Sample indexed in MalShare repository ({html_lib.escape(str(f_type))}, <strong>{len(sources_list)}</strong> sighting source(s))."
             else:
                 summary = "MalShare community repository lookup completed with 0 sample records."
 
@@ -2330,7 +2358,7 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
                         m = re.search(r"references report/pulse\s+(.+)", pc)
                         if m:
                             files.append(m.group(1).split("/")[-1].rstrip("."))
-                file_str = f" (e.g. <code>{', '.join(files[:2])}</code>)" if files else ""
+                file_str = f" (e.g. <code>{', '.join(html_lib.escape(str(fl)) for fl in files[:2])}</code>)" if files else ""
                 count_display = tot or len(pulse_claims)
                 summary = f"Discovered <strong>{count_display}</strong> {label_single} mention(s){file_str}."
             else:
@@ -2359,7 +2387,7 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
                 if threat_str: p_parts.append(f"Threat: <strong style='color:var(--danger);'>{html_lib.escape(threat_str)}</strong>")
                 if status_str: p_parts.append(f"Status: <code>{html_lib.escape(status_str)}</code>")
                 if payloads: p_parts.append(f"Payloads: <strong>{len(payloads)}</strong> binary dropper(s)")
-                if tags: p_parts.append(f"Tags: <code>{', '.join(tags[:3])}</code>")
+                if tags: p_parts.append(f"Tags: <code>{', '.join(html_lib.escape(str(tg)) for tg in tags[:3])}</code>")
                 summary = "URLhaus distribution telemetry: " + "; ".join(p_parts) + "."
             else:
                 summary = "URLhaus malware distribution database completed with 0 active delivery records."
@@ -2394,7 +2422,7 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
                     is_active = True
                     parts = []
                     if asn: parts.append(f"Routing ASN: <code>{html_lib.escape(str(asn))}</code>")
-                    if score is not None: parts.append(f"Risk Score: <strong>{score}</strong>")
+                    if score is not None: parts.append(f"Risk Score: <strong>{html_lib.escape(str(score))}</strong>")
                     if listings: parts.append(f"Listings: <strong>{len(listings)}</strong>")
                     summary = " | ".join(parts)
                 else:
@@ -2417,7 +2445,7 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
                     is_active = True
                     parts = []
                     if asn: parts.append(f"Observed routing via <strong>{html_lib.escape(str(asn))}</strong>" + (f" ({html_lib.escape(as_name)})" if as_name else ""))
-                    if cidr: parts.append(f"Subnet: <code>{cidr}</code>" + (f" ({html_lib.escape(net_name)})" if net_name else ""))
+                    if cidr: parts.append(f"Subnet: <code>{html_lib.escape(str(cidr))}</code>" + (f" ({html_lib.escape(net_name)})" if net_name else ""))
                     if scans > 0: parts.append(f"Captured <strong>{scans}</strong> protocol scan(s) and TLS fingerprints")
                     summary = "; ".join(parts) + "."
                 else:
@@ -2467,7 +2495,7 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
                     f0 = files[0] if isinstance(files[0], dict) else {}
                     f_name = f0.get("DetectionName") or "DangerousObject"
                     f_md5 = f0.get("Md5", "")
-                    tip_parts.append(f"Observed <strong>{len(files)}</strong> downloaded malicious payload(s) (e.g. <code>{html_lib.escape(f_name)}</code>, MD5: <code>{f_md5[:12]}...</code>)")
+                    tip_parts.append(f"Observed <strong>{len(files)}</strong> downloaded malicious payload(s) (e.g. <code>{html_lib.escape(f_name)}</code>, MD5: <code>{html_lib.escape(str(f_md5)[:12])}...</code>)")
                 summary = "; ".join(tip_parts) + "."
             else:
                 reg = lk.get("registrarName") or raw_provider_data.get("zonelookup", {}).get("registrarName")
@@ -2505,13 +2533,13 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
                     server = page.get("server")
                     title = page.get("title")
                     country = page.get("country")
-                    u_parts = [f"Indexed <strong>{tot}</strong> public submission(s)"]
+                    u_parts = [f"Indexed <strong>{html_lib.escape(str(tot))}</strong> public submission(s)"]
                     if server and not str(server).startswith("[truncated"):
                         u_parts.append(f"Observed web server: <code>{html_lib.escape(server[:50])}</code>")
                     if title and not str(title).startswith("[truncated"):
                         u_parts.append(f"Page title: <em>'{html_lib.escape(title[:45])}'</em>")
                     if country:
-                        u_parts.append(f"Geo: <strong>{country}</strong>")
+                        u_parts.append(f"Geo: <strong>{html_lib.escape(str(country))}</strong>")
                     summary = "; ".join(u_parts) + "."
                 else:
                     summary = "No public URLScan.io crawl submissions or DOM captures on file."
@@ -2638,7 +2666,7 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
                 elif score or brand:
                     is_active = True
                     b_str = f" Target Brand: <strong>{html_lib.escape(str(brand))}</strong>" if brand else ""
-                    s_str = f" (Phishing Score: <strong>{score}/10</strong>)" if score is not None else ""
+                    s_str = f" (Phishing Score: <strong>{html_lib.escape(str(score))}/10</strong>)" if score is not None else ""
                     summary = f"Identified phishing campaign telemetry:{b_str}{s_str}."
                 else:
                     summary = "PhishStats search completed with 0 matching phishing records."
@@ -2658,11 +2686,11 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
             risk = raw_provider_data.get("risk") or raw_provider_data.get("risk_recommended")
             if d_items and isinstance(d_items, list):
                 is_active = True
-                r_str = f" (Risk: <strong>{risk}</strong>)" if risk else ""
+                r_str = f" (Risk: <strong>{html_lib.escape(str(risk))}</strong>)" if risk else ""
                 summary = f"Indexed across <strong>{len(d_items)}</strong> threat intelligence feed matches in Pulsedive{r_str}."
             elif risk and risk not in ("none", "unknown"):
                 is_active = True
-                summary = f"Pulsedive risk assessment: <strong>{risk}</strong> threat indicator level."
+                summary = f"Pulsedive risk assessment: <strong>{html_lib.escape(str(risk))}</strong> threat indicator level."
             else:
                 summary = "No matching IOC indicators or threat feeds cataloged in Pulsedive repository."
 
@@ -2740,7 +2768,7 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
             elif src_obs:
                 is_active = True
                 obs_vals = [f"{o.get('obs_type')}: {o.get('value')}" for o in src_obs if o.get('value') and not str(o.get('value')).startswith("[truncated")]
-                summary = f"Observed <strong>{len(src_obs)}</strong> technical artifact(s): <code>{', '.join(obs_vals[:2])}</code>."
+                summary = f"Observed <strong>{len(src_obs)}</strong> technical artifact(s): <code>{', '.join(html_lib.escape(ov) for ov in obs_vals[:2])}</code>."
             elif count > 0:
                 is_active = True
                 summary = f"Retrieved <strong>{count}</strong> telemetry observation(s) from provider query."
@@ -2761,7 +2789,7 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
                 <span class='src-badge'><i class='fa-solid {icon}'></i> {html_lib.escape(display_name)}</span>
             </td>
             <td style="width: 18%;">{badge_html}</td>
-            <td style="width: 60%; line-height:1.5;">{summary}</td>
+            <td style="width: 60%; line-height:1.5;">{_sanitize_summary_html(summary)}</td>
         </tr>
         """)
 
@@ -2847,8 +2875,12 @@ def generate_case_html_report(case_id: str) -> Dict[str, Any]:
     root_val_defanged = html_lib.escape(_defang_ioc(raw_root_val, root.get("type", "")))
     
     verdict = str(ai_assessment.get("verdict") or assessment.get("verdict") or "DEAD_END_INCONCLUSIVE").upper()
-    verdict_label = ai_assessment.get("verdict_label") or assessment.get("verdict_label") or "Inconclusive / Low Telemetry"
-    recommended_action = ai_assessment.get("recommended_action") or assessment.get("recommended_action") or "Manual Follow-up"
+    verdict_label = str(ai_assessment.get("verdict_label") or assessment.get("verdict_label") or "Inconclusive / Low Telemetry")
+    recommended_action = str(ai_assessment.get("recommended_action") or assessment.get("recommended_action") or "Manual Follow-up")
+    # Hai gia tri tren do mo hinh AI / nguon ngoai quyet dinh nen la du lieu khong tin cay:
+    # ban tho chi dung cho brief (clipboard), moi cho nhung vao HTML phai dung ban *_html da escape.
+    verdict_label_html = html_lib.escape(verdict_label)
+    recommended_action_html = html_lib.escape(recommended_action)
     confidence_score = int(ai_assessment.get("confidence_score") or assessment.get("confidence_score") or 30)
     
     if verdict == "WELL_FOUNDED_FINDINGS":
@@ -2964,7 +2996,7 @@ def generate_case_html_report(case_id: str) -> Dict[str, Any]:
             f"<td style='width: 28%;'>"
             f"  <div class='ioc-cell' data-raw='{v_clean}' data-defanged='{v_defanged}'>"
             f"    <span class='ioc-val mono'>{v_defanged}</span>"
-            f"    <button class='action-btn' title='Copy indicator' onclick=\"copyText('{v_clean}', this)\"><i class='fa-regular fa-copy'></i></button>"
+            f"    <button class='action-btn' title='Copy indicator' onclick=\"copyIoc(this)\"><i class='fa-regular fa-copy'></i></button>"
             f"  </div>"
             f"</td>"
             f"<td style='width: 18%;'><span class='src-chip'>{s_display}</span></td>"
@@ -3015,7 +3047,7 @@ def generate_case_html_report(case_id: str) -> Dict[str, Any]:
                         <span>{statement}</span>
                     </div>
                     <span class="verdict-badge {badge_cls_sev}" style="font-size:10.5px; padding:3px 10px;">
-                        {sev} SEVERITY CONFLICT
+                        {html_lib.escape(sev)} SEVERITY CONFLICT
                     </span>
                 </div>
                 {f'<div class="contra-values-box"><div class="contra-values-label">Discrepant Provider Claims / Attributions:</div><div class="contra-chips">{val_chips}</div></div>' if val_chips else ''}
@@ -3281,7 +3313,7 @@ def generate_case_html_report(case_id: str) -> Dict[str, Any]:
                 <div style="display:flex; align-items:baseline; gap:6px; margin: 6px 0 14px 0;">
                     <span style="font-size:32px; font-weight:800; color:{'var(--danger)' if verdict == 'WELL_FOUNDED_FINDINGS' else 'var(--warning)' if verdict == 'FIFTY_FIFTY_SUSPICIOUS' else 'var(--success)'};">{confidence_score}</span>
                     <span style="font-size:16px; color:var(--text-muted); font-weight:700;">/100</span>
-                    <span class="verdict-badge {badge_cls}" style="margin-left:auto; font-size:10.5px; padding:2px 8px;">{verdict_label}</span>
+                    <span class="verdict-badge {badge_cls}" style="margin-left:auto; font-size:10.5px; padding:2px 8px;">{verdict_label_html}</span>
                 </div>
                 <div style="font-size:11.5px; color:var(--text-muted); line-height:1.6; border-top:1px solid var(--border); padding-top:10px;">
                     <div><strong>Confidence:</strong> {confidence_level_str}</div>
@@ -4048,14 +4080,14 @@ Key IOCs: {", ".join([str(o.get('value')) for o in observations[:6]])}
             </div>
             <div>
                 <span class="verdict-badge {badge_cls}">
-                    <i class="fa-solid {badge_icon}"></i> {verdict_label}
+                    <i class="fa-solid {badge_icon}"></i> {verdict_label_html}
                 </span>
             </div>
         </section>
 
         <div class="action-banner">
             <i class="fa-solid fa-user-shield" style="font-size:18px; color:var(--accent);"></i>
-            <div><strong>Recommended Analyst Action:</strong> {html_lib.escape(recommended_action)}</div>
+            <div><strong>Recommended Analyst Action:</strong> {recommended_action_html}</div>
         </div>
 
         <section class="aead-grid">
@@ -4077,7 +4109,7 @@ Key IOCs: {", ".join([str(o.get('value')) for o in observations[:6]])}
             <div class="aead-card">
                 <div class="aead-title"><i class="fa-solid fa-scale-balanced"></i> 4. Assess</div>
                 <div class="aead-num">{confidence_score}<small>/100</small></div>
-                <div class="aead-desc">{verdict_label}</div>
+                <div class="aead-desc">{verdict_label_html}</div>
             </div>
             <div class="aead-card">
                 <div class="aead-title"><i class="fa-solid fa-file-shield"></i> 5. Deliver</div>
@@ -4148,7 +4180,7 @@ Key IOCs: {", ".join([str(o.get('value')) for o in observations[:6]])}
     </div>
 
     <!-- Hidden Raw Data for Copy Brief -->
-    <pre id="raw-brief-data" style="display:none;">{raw_brief_text}</pre>
+    <pre id="raw-brief-data" style="display:none;">{html_lib.escape(raw_brief_text)}</pre>
 
     <script>
         let isDefanged = true;
@@ -4174,6 +4206,12 @@ Key IOCs: {", ".join([str(o.get('value')) for o in observations[:6]])}
                     setTimeout(() => {{ btn.innerHTML = old; }}, 1400);
                 }}
             }});
+        }}
+
+        // Gia tri IOC lay tu data-raw cua o (thuoc tinh HTML), KHONG bao gio dung vao ma JS.
+        function copyIoc(btn) {{
+            const cell = btn.closest('.ioc-cell');
+            copyText(cell ? (cell.dataset.raw || '') : '', btn);
         }}
 
         function copyBrief() {{
@@ -4210,6 +4248,7 @@ Key IOCs: {", ".join([str(o.get('value')) for o in observations[:6]])}
 
 
 def list_saved_reports() -> List[Dict[str, Any]]:
+    import html as html_lib
     reports_dir = os.path.join(DATA_DIR, "reports")
     os.makedirs(reports_dir, exist_ok=True)
     out = []
@@ -4223,13 +4262,18 @@ def list_saved_reports() -> List[Dict[str, Any]]:
         verdict = "CTI Report"
         try:
             with open(fpath, "r", encoding="utf-8", errors="ignore") as f:
-                head = f.read(4000)
-                m = re.search(r"target-value.*?</i>\s*([^<]+)</div>", head, re.DOTALL)
-                if m:
-                    target = m.group(1).strip()
-                v = re.search(r"verdict-badge.*?</i>\s*([^<]+)</span>", head, re.DOTALL)
-                if v:
-                    verdict = v.group(1).strip()
+                text = f.read(400_000)
+            # Khoi CSS o dau tep dai hon 4000 ky tu (nen truoc day khong bao gio tim thay muc tieu va nhan verdict):
+            # chi tim tu banner muc tieu tro di.
+            start = text.find('class="target-banner"')
+            body = text[start:] if start >= 0 else text
+            t = re.search(r"target-value.*?</i>\s*([^<]+)</div>", body, re.DOTALL)
+            v = re.search(r"verdict-badge.*?</i>\s*([^<]+)</span>", body, re.DOTALL)
+            # Gia tri trong HTML da bi escape; API tra ve van ban thuan (giao dien se tu escape khi hien thi).
+            if t:
+                target = html_lib.unescape(t.group(1).strip())
+            if v:
+                verdict = html_lib.unescape(v.group(1).strip())
         except Exception:
             pass
         out.append({
