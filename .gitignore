@@ -44,6 +44,7 @@ backend/data/reports/*
 backend/data/yara-rules/yara-forge/
 backend/data/agent_audit.jsonl
 backend/data/taxii_servers.json
+backend/data/warninglists/
 
 # Binary Lab Data & Workspaces
 backend/data/binary_lab/jobs/*

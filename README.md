@@ -467,6 +467,7 @@ Settings centralizes operational configuration. **API Keys** manages provider cr
 | `backend/auth_service.py`, `backend/login_throttle.py` | Server-mode users, roles, session tokens, AES-GCM encrypted per-user API keys, and failed-login throttling. |
 | `backend/stix_export.py` | STIX 2.1 bundles for IOC lists and AI cases (indicator type from verdict, confidence, TLP marking, de-duplication). |
 | `backend/taxii_client.py` | TAXII 2.1 client for MITRE ATT&CK and custom servers. |
+| `backend/warninglists.py` | Local warninglists (MISP, CC0) plus built-in reserved-address checks: tells whether an IOC is known noise (benign) or known infrastructure (info). |
 | `backend/software_monitor.py` | Software Watch: asset and CycloneDX SBOM inventory, CVE matching with KEV/EPSS, scheduled scans, webhook alerts. |
 | `backend/feed_intel.py` | Local threat-feed IOC database with per-source confidence and expiry. |
 
@@ -493,6 +494,7 @@ The backend exposes these main API families:
 - `/api/auth/*`, `/api/admin/users*`, `/api/user/api-keys*`: Login, logout, password change, user administration, and per-user encrypted provider keys (see [Access Control And Server Mode](#access-control-and-server-mode)).
 - `/api/export/stix` and `/api/ai/case/{id}/export/stix`: STIX 2.1 bundle export for an IOC list or an AI case.
 - `/api/taxii/*`: TAXII 2.1 server list, collection polling, and MITRE ATT&CK techniques.
+- `/api/warninglist/{status,check,refresh}`: Local warninglist lookups for up to 200 IOCs at a time, list status, and a forced background re-download.
 - `/api/software-watch/*`: Asset and library inventory, CycloneDX SBOM import, CVE alerts, scans, and webhook settings.
 - `/api/criminalip/{ip,domain}`: Direct Criminal IP lookups (the same data is also used by `/api/query/{ip,domain}`).
 
@@ -642,6 +644,7 @@ Important generated paths:
 - `backend/data/yara-rules/`: Local and synced YARA rule sets.
 - `backend/data/misp/`: MISP Galaxy data.
 - `backend/data/pocindex/`: Vulnerability intelligence cache.
+- `backend/data/warninglists/`: Downloaded MISP warninglists (about 4 MB) and their manifest.
 - `backend/data/*.db`: Runtime SQLite databases for AI cases, CTI, Telegram, similarity, and related features.
 
 Do not commit runtime databases or downloaded/generated feeds unless you intentionally want to snapshot them.
@@ -671,6 +674,25 @@ Do not commit runtime databases or downloaded/generated feeds unless you intenti
   In server mode add `-H "Authorization: Bearer <token>"`. An AI case exports through `GET /api/ai/case/{id}/export/stix`.
 - **Pull from TAXII 2.1**: `GET /api/taxii/servers` lists the built-in MITRE ATT&CK server (`attack-taxii.mitre.org`) and any custom ones. Admins add or update a server with `POST /api/taxii/servers` and remove it with `DELETE /api/taxii/servers/{id}`; servers are saved in `backend/data/taxii_servers.json` and the auth token is encrypted with `METIS_SECRET_KEY`. `POST /api/taxii/poll` reads a collection page by page and accepts `types` (for example `["attack-pattern"]`), `added_after` and `limit` (up to 500). `GET /api/taxii/mitre-attack/techniques?domain=enterprise-attack` (or `mobile-attack`, `ics-attack`) returns techniques plus a compact `summary` with ATT&CK ID, tactics and platforms; revoked and deprecated techniques are hidden unless `include_inactive=true`.
 - **Watch software from an SBOM**: `POST /api/software-watch/import/sbom` accepts a CycloneDX JSON file (up to 10 MB) and creates Software Watch assets. Alerts add KEV and EPSS context, and `/api/software-watch/settings` controls the webhook (`webhook_format`: `generic`, `slack`, `teams`, `discord`), the EPSS threshold, and the automatic scan interval.
+
+### Warninglists (known-noise context)
+
+Metis checks every IOC against a local copy of selected [MISP warninglists](https://github.com/MISP/misp-warninglists) (CC0) plus a few built-in lists that need no download. A match is context, not a verdict, and comes in two kinds:
+
+- `benign`: evidence that the IOC is noise. Private and documentation addresses (RFC 1918, CGNAT, loopback, TEST-NET, multicast), the best-known public DNS resolvers, reserved test domains (`.test`, `.invalid`, `example.com`), the 10,000 most popular domains (Tranco), and the hashes of empty files, the EICAR test file or known false positives.
+- `info`: neutral context only. Tor exit nodes, sinkholes, internet scanners (Shodan, Censys, Shadowserver and others), VPN ranges, cloud and CDN ranges (AWS, Azure, Google Cloud, Cloudflare and others), dynamic DNS, URL shorteners, public IPFS gateways and other platforms that attackers often abuse.
+
+Popularity is not safety, so the lists are applied conservatively. The Tranco list matches the exact domain only (`google.com`, not `evil.google.com`). A domain on a commonly abused platform (`github.io`, `pastebin.com`, `duckdns.org`, `bit.ly` and the like) never gets a `benign` result from popularity alone; the list that was set aside is reported under `suppressed`. A URL never gets a `benign` result, because a clean domain can still host a malicious path. Hashes and IP addresses are matched exactly.
+
+```bash
+curl -X POST http://127.0.0.1:9999/api/warninglist/check \
+  -H "Content-Type: application/json" \
+  -d '{"values":["8.8.8.8","10.1.2.3","google.com","https://evil.duckdns.org/a.exe"]}'
+```
+
+Every result is keyed by the exact string you sent: `{"type": "ip|domain|hash|url|unknown", "matches": [{"list", "kind", "label", "text", "source"}], "suppressed": [...]}`, where `source` is `builtin` or `misp`. `GET /api/warninglist/status` lists each warninglist with its entry count, version, download time and last error, and `POST /api/warninglist/refresh` (analyst) re-downloads everything in the background (409 while another download runs).
+
+The lists are fetched in the background a few seconds after start-up and reused for seven days from `backend/data/warninglists/`. Lookups run offline from that cache; until it exists only the built-in checks answer. A failed or malformed download never replaces a good cached copy. Optional settings: `METIS_WARNINGLISTS_AUTOUPDATE=0` skips the start-up download, `METIS_WARNINGLISTS_MAX_AGE_SECONDS` changes the cache age and `METIS_WARNINGLISTS_BASE_URL` points to an internal mirror of the MISP `lists/` folder.
 
 ### AI case report
 

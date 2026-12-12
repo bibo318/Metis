@@ -77,6 +77,7 @@ from intel_query import do_domain_intel, do_ip_intel, do_hash_intel, do_keyword_
 import pocindex_mod
 import stix_export as _stix_mod
 import taxii_client as _taxii_mod
+import warninglists as warninglists_mod
 from intel_query import (
     query_github_search, query_github_repo,
     query_github_commits, query_github_commit_detail, query_github_readme,
@@ -407,6 +408,8 @@ def start_background_update_loops():
     if _mantis_env("MANTIS_INFRA_MONITOR_ENABLED", default="true").lower() not in {"0", "false", "no"}:
         _infra_monitor_stop.clear()
         threading.Thread(target=_infra_monitor_loop, name="metis-infra-monitor", daemon=True).start()
+    if warninglists_mod.autoupdate_enabled():
+        threading.Thread(target=_warninglists_startup, name="metis-warninglists", daemon=True).start()
     logger.info("Metis startup: fast tasks submitted in %.2fs (heavy tasks deferred, see per-task finish logs)", time.monotonic() - t0)
 
 
@@ -417,6 +420,20 @@ def stop_background_update_loops():
     ex, _startup_executor = _startup_executor, None
     if ex is not None:
         ex.shutdown(wait=False, cancel_futures=True)
+
+
+def _warninglists_startup(delay_s: float = 5.0):
+    """Tải các warninglist (MISP, CC0) sau khi server đã lên.
+
+    Cố ý KHÔNG đăng ký vào startup_progress: đây là dữ liệu bổ sung, thiếu thì chỉ mất phần ngữ cảnh,
+    không được giữ màn hình khởi động. Lỗi mạng chỉ ghi log.
+    """
+    time.sleep(delay_s)
+    try:
+        summary = warninglists_mod.refresh()
+        logger.info("Warninglists: %s", summary)
+    except Exception:
+        logger.exception("Warninglists: tải lúc khởi động thất bại")
 
 
 def _yara_startup_build():
@@ -5479,6 +5496,52 @@ def export_stix(req: StixExportRequest, _user: dict = Depends(require_role("view
         media_type="application/stix+json",
         headers={"Content-Disposition": "attachment; filename=\"metis_export.stix2.json\""},
     )
+
+
+class WarninglistCheckRequest(BaseModel):
+    values: List[str] = Field(default_factory=list)
+
+
+@app.get("/api/warninglist/status")
+def warninglist_status(_user: dict = Depends(require_role("viewer"))):
+    """Các warninglist đã nạp, số mục, thời điểm tải và tiến độ đợt cập nhật."""
+    return warninglists_mod.status()
+
+
+@app.post("/api/warninglist/check")
+def warninglist_check(req: WarninglistCheckRequest, _user: dict = Depends(require_role("viewer"))):
+    """IOC có nằm trong warninglist cục bộ không (IP không định tuyến, DNS công cộng, tên miền phổ biến, dải cloud...).
+
+    Chạy offline trên dữ liệu đã tải, không gọi nguồn ngoài. Kết quả khớp là ngữ cảnh chứ không phải kết luận;
+    kết quả được khóa theo đúng chuỗi người gọi gửi lên.
+    """
+    values = [v for v in (req.values or []) if v.strip()]
+    if not values:
+        raise HTTPException(status_code=400, detail="Không có giá trị nào để kiểm tra.")
+    if len(values) > warninglists_mod.MAX_VALUES_PER_CHECK:
+        raise HTTPException(status_code=400,
+                            detail=f"Tối đa {warninglists_mod.MAX_VALUES_PER_CHECK} giá trị mỗi lần kiểm tra.")
+    return {
+        "results": warninglists_mod.check(values),
+        "loaded": len(warninglists_mod.ensure_loaded()),
+        "total": len(warninglists_mod.CATALOG),
+    }
+
+
+@app.post("/api/warninglist/refresh", status_code=202)
+def warninglist_refresh(_user: dict = Depends(require_role("analyst"))):
+    """Tải lại ngay các warninglist (bỏ qua thời hạn cache). Chạy nền; xem tiến độ ở /api/warninglist/status."""
+    if warninglists_mod.is_refreshing():
+        raise HTTPException(status_code=409, detail="Đang có đợt cập nhật warninglist chạy.")
+
+    def _run():
+        try:
+            warninglists_mod.refresh(force=True)
+        except Exception:
+            logger.exception("Warninglists: cập nhật thủ công thất bại")
+
+    threading.Thread(target=_run, name="metis-warninglists-refresh", daemon=True).start()
+    return {"started": True}
 
 
 class AiCaseAeadRequest(BaseModel):
