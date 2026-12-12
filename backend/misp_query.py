@@ -104,14 +104,20 @@ def _misp_request(method: str, base_url: str, path: str, api_key: str, verify_ss
     headers = kwargs.pop("headers", {})
     merged_headers = _misp_headers(api_key)
     merged_headers.update(headers)
-    resp = requests.request(
-        method,
-        url,
-        headers=merged_headers,
-        timeout=MISP_API_TIMEOUT,
-        verify=verify_ssl,
-        **kwargs,
-    )
+    try:
+        # Địa chỉ đã kiểm ở trên, nhưng tên miền có thể đổi đáp án sang địa chỉ nội bộ lúc kết nối (DNS rebinding): ở server mode, với địa chỉ do
+        # người dùng chọn, chính lệnh kết nối cũng chỉ được tới địa chỉ công cộng.
+        with net_safety.connection_guard(url, active=custom and net_safety.restrict_user_urls()):
+            resp = requests.request(
+                method,
+                url,
+                headers=merged_headers,
+                timeout=MISP_API_TIMEOUT,
+                verify=verify_ssl,
+                **kwargs,
+            )
+    except net_safety.UnsafeURL as exc:
+        raise ValueError(f"MISP URL not allowed in server mode: {exc}") from exc
     if custom and 300 <= int(getattr(resp, "status_code", 200) or 200) < 400:
         raise RuntimeError(f"MISP answered with a redirect (HTTP {resp.status_code}); enter the final URL instead.")
     resp.raise_for_status()

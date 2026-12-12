@@ -8,6 +8,7 @@ Máy trạm (một người dùng cục bộ là admin) không đổi hành vi. 
 import http.server
 import socket
 import threading
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -175,13 +176,14 @@ def loopback():
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             hits.append(self.path)
-            if self.path.startswith("/redirect"):
+            route = urlsplit(self.path).path   # qua proxy, dòng yêu cầu là URL tuyệt đối (GET http://host/đường-dẫn)
+            if route.startswith("/redirect"):
                 self.send_response(302)
                 self.send_header("Location", self.server.redirect_to)
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
-            if self.path.startswith("/discover"):
+            if route.startswith("/discover"):
                 body = b'<html><head><link rel="alternate" type="application/rss+xml" href="http://169.254.169.254/feed.xml"></head></html>'
             else:
                 body = b"<html><body>" + b"internal secret text " * 20 + b"</body></html>"
@@ -190,6 +192,15 @@ def loopback():
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+
+        def do_POST(self):
+            hits.append(f"POST {self.path}")
+            length = int(self.headers.get("Content-Length") or 0)
+            if length:
+                self.rfile.read(length)
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
 
         def log_message(self, *args):
             return None
@@ -394,6 +405,195 @@ def test_feed_discovery_keeps_working_on_the_workstation(monkeypatch, loopback):
     body, _ctype = cti_feeds._http_get(f"http://127.0.0.1:{server.server_port}/page", 5)
     assert b"internal secret text" in body
     assert hits == ["/page"]
+
+
+# ── DNS rebinding: địa chỉ phải được kiểm đúng lúc kết nối ─────────────────────────────────────────────────
+
+REBIND_HOST = "rebind.example"
+
+
+@pytest.fixture
+def rebinding_dns(monkeypatch):
+    """Tên `rebind.example` trả địa chỉ công cộng ở lần phân giải đầu (bước kiểm tra) rồi 127.0.0.1 ở mọi lần sau (lúc kết nối thật):
+    kẻ chủ tên miền đặt TTL bằng 0 để đổi đáp án giữa hai lần hỏi. Kiểm tra một lần rồi tin thì lọt, nên địa chỉ phải được kiểm lại ở chính
+    lần kết nối."""
+    answers = {"count": 0}
+
+    def fake(host, port=None, *args, **kwargs):
+        if host == REBIND_HOST:
+            answers["count"] += 1
+            address = PUBLIC_IP if answers["count"] == 1 else "127.0.0.1"
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, port or 0))]
+        return REAL_GETADDRINFO(host, port, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake)
+    return answers
+
+
+def test_a_feed_host_that_rebinds_to_loopback_after_the_check_is_never_connected(monkeypatch, loopback, rebinding_dns):
+    server, hits = loopback
+    server_mode(monkeypatch)
+    with pytest.raises(net_safety.UnsafeURL):
+        net_safety.urlopen_untrusted(f"http://{REBIND_HOST}:{server.server_port}/secret")
+    assert rebinding_dns["count"] >= 2, "bài phải đi qua lần phân giải thứ hai (lúc kết nối) thì mới mô phỏng đúng rebinding"
+    assert hits == [], "máy chủ nội bộ không được nhận yêu cầu nào"
+
+
+def test_an_article_host_that_rebinds_is_not_fetched(monkeypatch, loopback, rebinding_dns):
+    server, hits = loopback
+    server_mode(monkeypatch)
+    html, _final = cti_collect.fetch_article(f"http://{REBIND_HOST}:{server.server_port}/secret")
+    assert html is None
+    assert rebinding_dns["count"] >= 2
+    assert hits == []
+
+
+def test_feed_discovery_on_a_host_that_rebinds_reaches_nothing(monkeypatch, loopback, rebinding_dns):
+    import cti_feeds
+    server, hits = loopback
+    server_mode(monkeypatch)
+    assert cti_feeds._try_feed_url(f"http://{REBIND_HOST}:{server.server_port}/page") is None
+    assert hits == []
+
+
+def test_a_redirect_to_a_host_that_rebinds_is_refused_at_connect_time(monkeypatch, loopback, loopback_counts_as_public):
+    """Chặng đầu hợp lệ (đã cho 127.0.0.1 là công cộng để tới được máy chủ thử), chặng chuyển hướng tới tên đổi đáp án sang địa chỉ nội bộ
+    thật sự (10.0.0.5, không được cho là công cộng): chặng sau cũng phải bị chặn lúc kết nối."""
+    server, hits = loopback
+    server_mode(monkeypatch)
+    calls = {"count": 0}
+
+    def fake(host, port=None, *args, **kwargs):
+        if host == REBIND_HOST:
+            calls["count"] += 1
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (PUBLIC_IP if calls["count"] == 1 else "10.0.0.5", port or 0))]
+        return REAL_GETADDRINFO(host, port, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake)
+    server.redirect_to = f"http://{REBIND_HOST}:{server.server_port}/second"
+    with pytest.raises(net_safety.UnsafeURL):
+        net_safety.urlopen_untrusted(f"http://127.0.0.1:{server.server_port}/redirect")
+    assert calls["count"] >= 2
+    assert hits == ["/redirect"]
+
+
+def test_a_webhook_host_that_rebinds_to_loopback_after_the_check_is_never_connected(monkeypatch, loopback, rebinding_dns):
+    import software_monitor as sw
+    server, hits = loopback
+    # Webhook chỉ gửi tới địa chỉ công cộng ở mọi chế độ, kể cả máy trạm.
+    with pytest.raises(sw.WebhookRejected):
+        sw.post_webhook(f"http://{REBIND_HOST}:{server.server_port}/hook", {"title": "x"})
+    assert rebinding_dns["count"] >= 2
+    assert hits == []
+
+
+def test_a_custom_misp_host_that_rebinds_to_loopback_after_the_check_is_never_connected(monkeypatch, loopback, rebinding_dns):
+    server, hits = loopback
+    server_mode(monkeypatch)
+    with pytest.raises(ValueError, match="not allowed in server mode"):
+        misp_query._misp_request("POST", f"http://{REBIND_HOST}:{server.server_port}", "attributes/restSearch", "key-alice", True, json={})
+    assert rebinding_dns["count"] >= 2
+    assert hits == []
+
+
+def test_requests_through_a_proxy_are_not_blocked_by_the_connection_guard(monkeypatch, loopback):
+    """Qua proxy thì địa chỉ kết nối là của proxy (do quản trị viên chọn, thường nằm trong mạng nội bộ), không phải của đích."""
+    server, hits = loopback
+    server_mode(monkeypatch)
+    monkeypatch.setenv("HTTP_PROXY", f"http://127.0.0.1:{server.server_port}")
+    with net_safety.urlopen_untrusted("http://feeds.example.org/rss.xml") as resp:
+        assert resp.status == 200
+    assert hits == ["http://feeds.example.org/rss.xml"]
+
+
+def test_a_redirect_that_leaves_the_proxy_is_guarded_again(monkeypatch, loopback, rebinding_dns):
+    """Chặng đầu đi qua proxy (chốt tắt), rồi chuyển hướng tới máy được bỏ qua proxy (NO_PROXY) và đổi đáp án DNS: chặng sau phải được chốt lại,
+    nếu không chốt cứ tắt từ chặng đầu thì rebinding lọt ở đúng chặng này."""
+    server, hits = loopback
+    server_mode(monkeypatch)
+    monkeypatch.setenv("HTTP_PROXY", f"http://127.0.0.1:{server.server_port}")
+    monkeypatch.setenv("NO_PROXY", REBIND_HOST)
+    server.redirect_to = f"http://{REBIND_HOST}:{server.server_port}/secret"
+    with pytest.raises(net_safety.UnsafeURL):
+        net_safety.urlopen_untrusted("http://feeds.example.org/redirect")
+    assert rebinding_dns["count"] >= 2
+    assert hits == ["http://feeds.example.org/redirect"], "chặng sau tới máy chủ nội bộ không được phép xảy ra"
+
+
+def test_connection_guard_follows_its_flag_and_the_proxy_setting(monkeypatch, loopback):
+    server, _hits = loopback
+    target = ("127.0.0.1", server.server_port)
+    with net_safety.connection_guard("http://example.org/", active=False):
+        socket.create_connection(target, timeout=3).close()
+    with net_safety.connection_guard("http://example.org/"):
+        with pytest.raises(net_safety.UnsafeURL):
+            socket.create_connection(target, timeout=3)
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.corp:3128")
+    with net_safety.connection_guard("http://example.org/"):      # qua proxy thì địa chỉ kết nối là của proxy: chốt tắt
+        socket.create_connection(target, timeout=3).close()
+
+
+def test_the_servers_own_misp_on_an_internal_address_is_not_guarded(monkeypatch, loopback):
+    """MISP do quản trị viên đặt (MISP_URL) đáng tin kể cả ở mạng nội bộ: chốt kết nối chỉ áp cho địa chỉ do người dùng chọn."""
+    server, hits = loopback
+    server_mode(monkeypatch)
+    base = f"http://127.0.0.1:{server.server_port}"
+    monkeypatch.setenv("MISP_URL", base)
+    assert misp_query._misp_request("POST", base, "attributes/restSearch", "server-key", True, json={}) == {}
+    assert hits == ["POST /attributes/restSearch"]
+
+
+def test_the_connection_guard_is_scoped_to_its_block(loopback):
+    server, _hits = loopback
+    target = ("127.0.0.1", server.server_port)
+    with net_safety.public_connections_only():
+        with pytest.raises(net_safety.UnsafeURL):
+            socket.create_connection(target, timeout=3)
+    # Ra khỏi khối (kể cả khi bên trong ném lỗi) là kết nối lại bình thường.
+    socket.create_connection(target, timeout=3).close()
+    # Khối lồng nhau tắt chốt (đường proxy) rồi chốt bật lại ở khối ngoài.
+    with net_safety.public_connections_only():
+        with net_safety.public_connections_only(False):
+            socket.create_connection(target, timeout=3).close()
+        with pytest.raises(net_safety.UnsafeURL):
+            socket.create_connection(target, timeout=3)
+
+
+class _FakeSocket:
+    closed = False
+
+    def close(self):
+        self.closed = True
+
+
+@pytest.mark.parametrize("address", [
+    ("127.0.0.1", 80), ("::1", 80, 0, 0), ("10.0.0.5", 443), ("169.254.169.254", 80), ("::ffff:127.0.0.1", 80, 0, 0),
+    ("2130706433", 80), ("0x7f.1", 80), ("localhost", 80), ("", 80), ("fe80::1%eth0", 80, 0, 2), "/var/run/docker.sock",
+])
+def test_the_connection_guard_refuses_every_non_public_target(address):
+    """Chỉ chấp nhận địa chỉ IP công cộng; tên máy, đường dẫn UNIX socket và dạng số cũ trỏ vào địa chỉ nội bộ đều bị từ chối, và socket được đóng."""
+    sock = _FakeSocket()
+    with net_safety.public_connections_only():
+        with pytest.raises(net_safety.UnsafeURL):
+            net_safety._audit_connect("socket.connect", (sock, address))
+    assert sock.closed
+
+
+@pytest.mark.parametrize("address", [(PUBLIC_IP, 443), ("2606:2800:220:1:248:1893:25c8:1946", 443, 0, 0)])
+def test_the_connection_guard_lets_public_targets_through(address):
+    sock = _FakeSocket()
+    with net_safety.public_connections_only():
+        net_safety._audit_connect("socket.connect", (sock, address))
+    assert not sock.closed
+
+
+def test_the_connection_guard_ignores_everything_outside_its_block_and_other_events():
+    sock = _FakeSocket()
+    net_safety._audit_connect("socket.connect", (sock, ("127.0.0.1", 80)))          # ngoài khối: không chặn
+    with net_safety.public_connections_only():
+        net_safety._audit_connect("socket.bind", (sock, ("127.0.0.1", 80)))         # sự kiện khác: không chặn
+        net_safety._audit_connect("open", ("/etc/hostname", "r", 0))
+    assert not sock.closed
 
 
 # ── Route quản lý nguồn CTI (analyst) ──────────────────────────────────────────────────────────────────────

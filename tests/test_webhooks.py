@@ -316,8 +316,11 @@ def test_retry_stops_after_the_last_attempt(posted):
 # --- gửi thật qua socket cục bộ (không giả requests) -------------------------------------------
 @pytest.fixture()
 def local_servers(monkeypatch):
-    """Máy chủ HTTP trên 127.0.0.1 ghi lại mọi POST. Tắt kiểm tra SSRF và proxy cho riêng test này."""
+    """Máy chủ HTTP trên 127.0.0.1 ghi lại mọi POST. Tắt kiểm tra SSRF và proxy cho riêng test này: bước kiểm URL được bỏ qua và riêng
+    127.0.0.1 được coi là công cộng để chốt chặn lúc kết nối (net_safety.public_connections_only) cho phép tới máy chủ thử."""
     monkeypatch.setattr(sw, "_validate_webhook_url", lambda url: True)
+    real_is_public = sw.net_safety.is_public_address
+    monkeypatch.setattr(sw.net_safety, "is_public_address", lambda ip: str(ip) == "127.0.0.1" or real_is_public(ip))
     for name in ("NO_PROXY", "no_proxy"):
         monkeypatch.setenv(name, "127.0.0.1,localhost")
     started = []

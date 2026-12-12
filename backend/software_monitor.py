@@ -239,7 +239,7 @@ _is_public_address = net_safety.is_public_address
 def _validate_webhook_url(url: str) -> bool:
     """Webhook URL phải là http(s) và mọi địa chỉ nó phân giải ra phải là địa chỉ công cộng (chống SSRF).
 
-    Rủi ro còn lại đã biết: xem net_safety (DNS rebinding). Việc gửi không theo chuyển hướng (xem post_webhook).
+    Việc gửi không theo chuyển hướng và kiểm lại địa chỉ ngay lúc kết nối (xem post_webhook, net_safety).
     """
     return net_safety.validate_public_http_url(url)
 
@@ -412,8 +412,13 @@ def post_webhook(url: str, body: Any, headers: Optional[Dict[str, str]] = None,
         hdrs.setdefault("Content-Type", "text/plain; charset=utf-8")
     hdrs.setdefault("User-Agent", "Metis-SoftwareWatch/1.0")
     try:
-        with requests.post(url, data=data, headers=hdrs, timeout=timeout, allow_redirects=False) as resp:
-            status = resp.status_code
+        # URL đã được kiểm ở trên, nhưng tên miền có thể đổi đáp án sang địa chỉ nội bộ lúc kết nối (DNS rebinding): chính lệnh kết nối cũng chỉ
+        # được tới địa chỉ công cộng. Webhook chỉ gửi tới địa chỉ công cộng ở mọi chế độ nên chốt luôn bật (trừ khi đi qua proxy).
+        with net_safety.connection_guard(url):
+            with requests.post(url, data=data, headers=hdrs, timeout=timeout, allow_redirects=False) as resp:
+                status = resp.status_code
+    except net_safety.UnsafeURL as exc:
+        raise WebhookRejected("URL webhook không được phép (tên miền trỏ vào địa chỉ nội bộ lúc kết nối).") from exc
     except requests.RequestException as exc:
         raise WebhookError(f"Không gửi được webhook ({exc.__class__.__name__}).") from exc
     if 300 <= status < 400:
