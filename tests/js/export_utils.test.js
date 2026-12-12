@@ -13,8 +13,10 @@ const read = (...parts) => fs.readFileSync(path.join(ROOT, ...parts), 'utf8');
 const EXPORT_JS = read('frontend', 'export-utils.js');
 const ORIGIN = 'http://metis.test';
 
-function load({ fetchImpl } = {}) {
+function load({ fetchImpl, openImpl } = {}) {
     const created = [];
+    const blobs = [];
+    const opened = [];
     const revoked = [];
     const timers = [];
     const fetchCalls = [];
@@ -31,19 +33,20 @@ function load({ fetchImpl } = {}) {
     const win = {
         location: { protocol: 'http:', origin: ORIGIN },
         fetch: (url, init) => { fetchCalls.push({ url, init }); return fetchImpl(url, init); },
+        open: (...args) => { opened.push(args); return openImpl ? openImpl(...args) : null; },
     };
     const sandbox = {
         window: win, document, URL: {
-            createObjectURL: (blob) => `blob:fake/${created.length}-${blob.size}`,
+            createObjectURL: (blob) => { blobs.push(blob); return `blob:fake/${created.length}-${blob.size}`; },
             revokeObjectURL: (u) => revoked.push(u),
         },
         localStorage: { getItem: () => null, setItem() {} },
         setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
-        Promise, Number, Math, String, Array, JSON, console, encodeURIComponent, decodeURIComponent,
+        Promise, Number, Math, String, Array, JSON, Blob, console, encodeURIComponent, decodeURIComponent,
     };
     vm.createContext(sandbox);
     vm.runInContext(EXPORT_JS, sandbox);
-    return { api: win.MetisExport, fetchCalls, created, clicked, revoked, timers };
+    return { api: win.MetisExport, fetchCalls, created, clicked, revoked, timers, blobs, opened };
 }
 
 const response = ({ ok = true, status = 200, disposition = null, body = null, text = '' } = {}) => ({
@@ -218,6 +221,118 @@ test('download: lỗi HTTP thành Error mang thông báo của backend và khôn
     assert.strictEqual(clicked.length, 0);
 });
 
+// ── Mở trang HTML của API ở tab mới ───────────────────────────────────────────
+
+// Tab giả: opener còn tham chiếu về trang gọi, location.replace ghi lại nơi tab được trỏ tới.
+function fakeTab() {
+    const tab = {
+        opener: { trang: 'metis' },
+        closed: false,
+        document: { title: '', body: { textContent: '' } },
+        replaced: [],
+        location: { replace(u) { tab.replaced.push(u); } },
+        close() { tab.closed = true; },
+    };
+    return tab;
+}
+
+const htmlResponse = (html) => ({ ...response(), text: async () => html });
+
+test('openHtml: mở tab ngay lúc bấm (trước khi chờ mạng), tải bằng fetch rồi trỏ tab sang Blob UTF-8', async () => {
+    const tab = fakeTab();
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const html = '<!doctype html><title>Báo cáo</title><p>tiếng Việt: đáng ngờ</p>';
+    const { api, fetchCalls, opened, blobs } = load({
+        openImpl: () => tab,
+        fetchImpl: async () => { await gate; return htmlResponse(html); },
+    });
+    const pending = api.openHtml('/api/ai/reports/mantis_report_7.html');
+    // Đồng bộ với cú bấm: tab đã mở dù phản hồi chưa về (mở sau await dễ bị chặn popup).
+    assert.deepStrictEqual(Array.from(opened[0]), ['', '_blank']);
+    assert.strictEqual(opened.length, 1);
+    assert.strictEqual(tab.opener, null, 'tab mới không được giữ tham chiếu ngược về Metis');
+    assert.strictEqual(tab.document.body.textContent, 'Đang tải…');
+    assert.strictEqual(tab.replaced.length, 0, 'chưa có gì để hiển thị');
+    release();
+    const href = await pending;
+    assert.strictEqual(fetchCalls.length, 1);
+    assert.strictEqual(fetchCalls[0].url, `${ORIGIN}/api/ai/reports/mantis_report_7.html`);
+    assert.strictEqual(fetchCalls[0].init.method, 'GET');
+    assert.deepStrictEqual(tab.replaced, [href]);
+    assert.match(href, /^blob:/);
+    assert.strictEqual(opened.length, 1, 'không mở thêm tab thứ hai');
+    assert.strictEqual(tab.closed, false);
+    assert.strictEqual(blobs[0].type, 'text/html;charset=utf-8', 'thiếu charset thì tiếng Việt bị đọc sai');
+    assert.strictEqual(await blobs[0].text(), html);
+});
+
+test('openHtml: lỗi HTTP đóng tab trống và báo thông báo của backend, không tạo Blob', async () => {
+    const tab = fakeTab();
+    const { api, blobs } = load({
+        openImpl: () => tab,
+        fetchImpl: async () => response({ ok: false, status: 401, body: { detail: 'Chưa xác thực — vui lòng đăng nhập.' } }),
+    });
+    await assert.rejects(api.openHtml('/api/ai/reports/x.html'), /Chưa xác thực — vui lòng đăng nhập\./);
+    assert.strictEqual(tab.closed, true, 'tab trống phải được đóng');
+    assert.strictEqual(tab.replaced.length, 0);
+    assert.strictEqual(blobs.length, 0);
+});
+
+test('openHtml: lỗi mạng cũng đóng tab trống và ném lại lỗi gốc', async () => {
+    const tab = fakeTab();
+    const { api } = load({ openImpl: () => tab, fetchImpl: async () => { throw new TypeError('Failed to fetch'); } });
+    await assert.rejects(api.openHtml('/api/ai/reports/x.html'), /Failed to fetch/);
+    assert.strictEqual(tab.closed, true);
+});
+
+test('openHtml: URL tuyệt đối được giữ nguyên và init của người gọi được dùng', async () => {
+    const { api, fetchCalls } = load({ openImpl: () => fakeTab(), fetchImpl: async () => htmlResponse('<p>x</p>') });
+    await api.openHtml(`${ORIGIN}/api/ai/reports/a.html`, { method: 'GET', headers: { Accept: 'text/html' } });
+    assert.strictEqual(fetchCalls[0].url, `${ORIGIN}/api/ai/reports/a.html`);
+    assert.strictEqual(fetchCalls[0].init.headers.Accept, 'text/html');
+});
+
+test('openHtml: trình duyệt chặn tab trống thì mở Blob sau khi tải xong (noopener)', async () => {
+    const second = fakeTab();
+    const { api, opened } = load({
+        openImpl: (url) => (url === '' ? null : second),
+        fetchImpl: async () => htmlResponse('<p>x</p>'),
+    });
+    const href = await api.openHtml('/api/ai/reports/x.html');
+    assert.strictEqual(opened.length, 2);
+    assert.deepStrictEqual(Array.from(opened[1]), [href, '_blank', 'noopener']);
+});
+
+test('openHtml: bị chặn cả hai lần thì báo lỗi rõ ràng thay vì im lặng', async () => {
+    const { api } = load({ openImpl: () => null, fetchImpl: async () => htmlResponse('<p>x</p>') });
+    await assert.rejects(api.openHtml('/api/ai/reports/x.html'), /chặn tab mới/);
+});
+
+test('openHtml: không trang trí được tab trống (document ném lỗi) vẫn dùng tab đó', async () => {
+    const tab = fakeTab();
+    Object.defineProperty(tab, 'document', { get() { throw new Error('cross-origin'); } });
+    const { api } = load({ openImpl: () => tab, fetchImpl: async () => htmlResponse('<p>x</p>') });
+    const href = await api.openHtml('/api/ai/reports/x.html');
+    assert.deepStrictEqual(tab.replaced, [href]);
+    assert.strictEqual(tab.opener, null);
+});
+
+test('openHtml: không thu hồi Blob ngay (tab còn tải lại được), chỉ bỏ cái cũ nhất khi vượt 20', async () => {
+    let n = 0;
+    const { api, revoked } = load({
+        openImpl: () => fakeTab(),
+        // Kích thước khác nhau → URL khác nhau trong mock createObjectURL.
+        fetchImpl: async () => htmlResponse('x'.repeat(++n)),
+    });
+    const hrefs = [];
+    for (let i = 0; i < 20; i += 1) hrefs.push(await api.openHtml('/api/ai/reports/x.html'));
+    assert.strictEqual(new Set(hrefs).size, 20);
+    assert.deepStrictEqual(revoked, [], 'đủ 20 Blob vẫn giữ nguyên');
+    for (let i = 0; i < 3; i += 1) hrefs.push(await api.openHtml('/api/ai/reports/x.html'));
+    assert.deepStrictEqual(Array.from(revoked), hrefs.slice(0, 3), 'bỏ theo thứ tự cũ nhất trước');
+});
+
 test('exportStix: POST JSON tới /api/export/stix với đánh giá và TLP đã chuẩn hóa', async () => {
     const { api, fetchCalls } = load({
         fetchImpl: async () => response({ disposition: 'attachment; filename="metis_export.stix2.json"', text: '{}' }),
@@ -282,16 +397,31 @@ test('app.js gắn nút xuất STIX vào tiêu đề kết quả và chỉ hiệ
     assert.match(app, /<div class="result-entry-actions">[\s\S]*?<span class="result-entry-status"/);
 });
 
+test('Lịch sử: nút mở báo cáo AI ở tab mới đi qua MetisExport.openHtml, không còn thẻ <a target=_blank> tới API', () => {
+    const app = read('frontend', 'app.js');
+    // <a target="_blank" href=API> không gửi Authorization: ở server mode tab mới nhận 401.
+    assert.doesNotMatch(app, /<a\b[^>]*href="\$\{API_BASE\}[^>]*target="_blank"/);
+    assert.doesNotMatch(app, /<a\b[^>]*target="_blank"[^>]*href="\$\{API_BASE\}/);
+    assert.match(app, /<button type="button" class="btn-secondary hist-open-ai-report" data-url="\$\{esc\(item\.url\)\}"/);
+    assert.match(app, /grid\.querySelectorAll\('\.hist-open-ai-report'\)\.forEach\(b => \{[\s\S]*?window\.MetisExport\.openHtml\(b\.dataset\.url\)/);
+    // Lỗi phải hiện cho người dùng, không nuốt.
+    assert.match(app, /showNotification\('Mở báo cáo thất bại: ' \+ err\.message\)/);
+    // Đường dẫn mà nút mở có thật ở backend và cần đăng nhập (đây là lý do phải kèm token).
+    const main = read('backend', 'main.py');
+    assert.match(main, /@app\.get\("\/api\/ai\/reports\/\{filename\}"\)\s*\ndef ai_report_get_file\(filename: str, _user: dict = Depends\(require_role\("viewer"\)\)\)/);
+    assert.ok(read('backend', 'ai_case_service.py').includes('"url": f"/api/ai/reports/{fname}"'));
+});
+
 test('báo cáo HTML mở lại ở tab mới từ Blob phải khai báo charset UTF-8', () => {
     // Blob URL không có tiêu đề Content-Type của máy chủ: thiếu charset thì tiếng Việt bị đọc sai (mojibake).
     let seen = 0;
-    for (const file of ['ai.js', 'app.js']) {
+    for (const file of ['ai.js', 'app.js', 'export-utils.js']) {
         for (const m of read('frontend', file).matchAll(/new Blob\(\[(?:html|htmlContent)\],\s*\{\s*type:\s*'([^']*)'/g)) {
             seen += 1;
             assert.match(m[1], /charset=utf-8/i, `${file}: Blob HTML thiếu charset`);
         }
     }
-    assert.ok(seen >= 2, `chỉ thấy ${seen} Blob HTML`);
+    assert.ok(seen >= 3, `chỉ thấy ${seen} Blob HTML`);
 });
 
 test('mọi window.open(...) còn lại ở frontend không trỏ vào /api/ (sẽ thiếu token)', () => {

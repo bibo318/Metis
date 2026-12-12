@@ -75677,7 +75677,7 @@ if (data.misp) {
 
 
 
-                            <a class="btn-secondary" href="${API_BASE}${item.url}" target="_blank" title="Mở báo cáo trong tab mới" style="font-size: 0.82rem; padding: 7px 12px; border-radius: 6px; text-decoration: none; display: inline-flex; align-items: center;"><i class="fa-solid fa-up-right-from-square"></i></a>
+                            <button type="button" class="btn-secondary hist-open-ai-report" data-url="${esc(item.url)}" title="Mở báo cáo trong tab mới" aria-label="Mở báo cáo trong tab mới" style="font-size: 0.82rem; padding: 7px 12px; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center;"><i class="fa-solid fa-up-right-from-square"></i></button>
 
 
 
@@ -75777,6 +75777,18 @@ if (data.misp) {
 
 
 
+
+                // Thẻ <a target="_blank"> tới API không gửi token (401 ở server mode): tải bằng fetch rồi mở Blob.
+                grid.querySelectorAll('.hist-open-ai-report').forEach(b => {
+                    b.addEventListener('click', async () => {
+                        try {
+                            if (typeof window.MetisExport?.openHtml !== 'function') throw new Error('mô-đun xuất chưa nạp');
+                            await window.MetisExport.openHtml(b.dataset.url);
+                        } catch (err) {
+                            if (typeof showNotification === 'function') showNotification('Mở báo cáo thất bại: ' + err.message);
+                        }
+                    });
+                });
 
                 grid.querySelectorAll('.hist-del-ai-report').forEach(b => {
 

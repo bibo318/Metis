@@ -3,6 +3,7 @@
  *
  * window.open() mở một tab mới mà không đi qua window.fetch đã được auth.js bọc, nên ở server mode
  * yêu cầu không có token và nhận 401. Mọi lần xuất đều phải đi qua fetch rồi lưu Blob thành tệp.
+ * Trang HTML của API (báo cáo AI) mở ở tab mới cũng vậy: openHtml() tải bằng fetch rồi mở Blob.
  * Các hàm thuần (filenameFrom, errorText, buildStixRequest...) được kiểm thử bằng `node --test`.
  */
 (function () {
@@ -128,6 +129,51 @@
         const filename = filenameFrom(disposition, fallbackName);
         saveBlob(blob, filename);
         return filename;
+    }
+
+    // ── Mở trang HTML do API trả về trong tab mới ────────────────────────────
+
+    const OPENED_LIMIT = 20;
+    const openedUrls = [];
+
+    // Không thu hồi sớm: người dùng có thể tải lại tab (F5). Chỉ bỏ các Blob cũ nhất để không giữ bộ nhớ mãi.
+    function rememberOpened(href) {
+        openedUrls.push(href);
+        while (openedUrls.length > OPENED_LIMIT) URL.revokeObjectURL(openedUrls.shift());
+    }
+
+    // <a target="_blank" href=API> và window.open(API) mở tab mới không gửi Authorization, nên ở server mode bị 401.
+    // Tải trang bằng fetch (đã có token) rồi mở Blob. Tab được mở ngay lúc người dùng bấm (mở sau khi chờ mạng thì
+    // trình duyệt dễ coi là cửa sổ bật lên và chặn), rồi trỏ sang Blob khi trang đã về. Trả về URL của Blob.
+    async function openHtml(url, init) {
+        const target = /^https?:\/\//i.test(url) ? url : API_BASE + url;
+        let tab = null;
+        try {
+            tab = window.open('', '_blank');
+            if (tab) {
+                tab.opener = null; // tab mới không được giữ tham chiếu ngược về Metis
+                tab.document.title = 'Metis';
+                tab.document.body.textContent = 'Đang tải…';
+            }
+        } catch (_) { /* không trang trí được tab trống: vẫn dùng tiếp */ }
+        try {
+            const resp = await window.fetch(target, init || { method: 'GET' });
+            if (!resp.ok) throw new Error(await errorText(resp));
+            const html = await resp.text();
+            // Blob URL không có tiêu đề Content-Type của máy chủ: thiếu charset thì tiếng Việt bị đọc sai.
+            const href = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+            rememberOpened(href);
+            if (tab && !tab.closed) tab.location.replace(href);
+            else if (!window.open(href, '_blank', 'noopener')) {
+                throw new Error('Trình duyệt đã chặn tab mới. Hãy cho phép cửa sổ bật lên cho Metis rồi thử lại.');
+            }
+            return href;
+        } catch (err) {
+            if (tab && !tab.closed) {
+                try { tab.close(); } catch (_) { /* tab đã đóng */ }
+            }
+            throw err;
+        }
     }
 
     function exportStix(indicators, options) {
@@ -313,6 +359,7 @@
         buildStixRequest,
         saveBlob,
         download,
+        openHtml,
         exportStix,
         exportCaseStix,
         openStixMenu,
