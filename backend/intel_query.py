@@ -2115,7 +2115,7 @@ ARCHIVE_USER_AGENT = os.environ.get(
     "MANTIS_ARCHIVE_USER_AGENT",
     os.environ.get(
         "IOCINTEL_ARCHIVE_USER_AGENT",
-        "MANTIS/1.0 (passive historical web intelligence)"
+        "Metis/1.0 (passive historical web intelligence)"
     )
 )
 ARCHIVE_CDX_FIELDS = "urlkey,timestamp,original,mimetype,statuscode,digest,length"
@@ -13425,7 +13425,7 @@ def _b1_http_error(label: str, status: int, body: str = "") -> Dict[str, Any]:
 def _b1_get_json(url: str, label: str, params: dict = None,
                  headers: dict = None, timeout: int = 20):
     """GET JSON with status mapping. Returns (ok, payload-or-error-dict)."""
-    headers = {"User-Agent": "Mozilla/5.0 (compatible; MANTIS/1.0; passive research client)",
+    headers = {"User-Agent": "Mozilla/5.0 (compatible; Metis/1.0; passive research client)",
                "Accept": "application/json", **(headers or {})}
     try:
         resp = requests.get(url, params=params or {}, headers=headers, timeout=timeout)

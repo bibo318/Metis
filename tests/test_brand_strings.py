@@ -9,7 +9,8 @@ import os
 import re
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-STANDALONE = re.compile(r"(?<![\w/-])MANTIS(?![\w/])")
+# MANTIS/1.0 (hậu tố phiên bản của User-Agent) cũng là chữ đứng riêng; MANTIS/đường-dẫn thì không
+STANDALONE = re.compile(r"(?<![\w/-])MANTIS(?!\w)(?!/(?!\d))")
 ATTRIBUTION_WORDS = ("fork", "fareedfauzi", "upstream")
 LEGACY_KEY = '"MANTIS": {"tier": "local"'
 SKIP_DIRS = {"data", "venv", "__pycache__"}
@@ -37,6 +38,8 @@ def test_no_stale_brand_name_in_backend_code():
 def test_the_scan_really_finds_the_old_name():
     """Bài quét ở trên phải bắt được cả dạng User-Agent MANTIS-xxx lẫn chữ đứng riêng, và bỏ qua định danh."""
     assert STANDALONE.search('headers={"User-Agent": "MANTIS-CTI/1.0"}')
+    assert STANDALONE.search('"User-Agent": "MANTIS/1.0 (passive research client)"')
+    assert STANDALONE.search('"Mozilla/5.0 (compatible; MANTIS/2.1; research)"')
     assert STANDALONE.search('title="MANTIS"')
     assert STANDALONE.search("# the MANTIS report")
     for identifier in ("MANTIS_PORT", "X-MANTIS-Agent-Token", "mantis.v1.ioc_lookup_auto", "fareedfauzi/MANTIS",
