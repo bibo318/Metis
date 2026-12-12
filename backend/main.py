@@ -324,9 +324,20 @@ def refresh_cti_periodically():
             logger.exception("CTI article sync failed: %s", e)
         time.sleep(interval)
 
-app = FastAPI(title="MANTIS")
+def _env_flag(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes")
+
+
+# The interactive API docs list every route and parameter. On a shared (server-mode)
+# deployment they stay off unless the operator sets METIS_ENABLE_DOCS=1.
+_DOCS_ENABLED = not _env_flag("METIS_SERVER_MODE") or _env_flag("METIS_ENABLE_DOCS")
+app = FastAPI(
+    title="MANTIS",
+    docs_url="/docs" if _DOCS_ENABLED else None,
+    redoc_url="/redoc" if _DOCS_ENABLED else None,
+    openapi_url="/openapi.json" if _DOCS_ENABLED else None,
+)
 import tg_mtproto
-app.include_router(tg_mtproto.router)
 
 
 @app.exception_handler(Exception)
@@ -499,6 +510,10 @@ def require_role(min_role: str = "viewer"):
             raise HTTPException(status_code=403, detail="Không đủ quyền hạn.")
         return user
     return _dep
+
+
+# MTProto routes act through the server's own Telegram session, so they need a login too.
+app.include_router(tg_mtproto.router, dependencies=[Depends(require_role("analyst"))])
 
 
 @app.get("/api/feeds/catalog")
@@ -2567,12 +2582,12 @@ def vt_retrohunt_job_matches(job_id: str, limit: int = 40, cursor: Optional[str]
     return vt_hunting_mod.get_retrohunt_matches(key, job_id, limit=limit, cursor=cursor)
 
 @app.post("/api/threatfox-ioc-detail")
-def threatfox_ioc_detail(req: ThreatFoxDetailRequest):
+def threatfox_ioc_detail(req: ThreatFoxDetailRequest, _u: dict = Depends(require_role("viewer"))):
     ioc_id = _require_id(req.ioc_id, "ThreatFox IOC ID", _SAFE_ID_RE)
     return query_threatfox_ioc(ioc_id, req.abusech_key)
 
 @app.post("/api/abuseipdb-reports")
-def abuseipdb_reports(req: AbuseIPDBReportsRequest):
+def abuseipdb_reports(req: AbuseIPDBReportsRequest, _u: dict = Depends(require_role("viewer"))):
     # Lazy report history with documented pagination. Read-only; the backend
     # helper only allowlists passive AbuseIPDB endpoints.
     ip = (req.ip or "").strip()
@@ -2602,12 +2617,12 @@ def feodotracker_lookup(req: FeodoTrackerRequest, _u: dict = Depends(require_rol
     return query_feodotracker_ip(ip)
 
 @app.post("/api/malshare-limit")
-def malshare_limit(req: MalShareLimitRequest):
+def malshare_limit(req: MalShareLimitRequest, _u: dict = Depends(require_role("viewer"))):
     # Quota awareness only; never cached, never logged.
     return query_malshare_limit(req.malshare_key)
 
 @app.post("/api/malshare-feed")
-def malshare_feed(req: MalShareFeedRequest):
+def malshare_feed(req: MalShareFeedRequest, _u: dict = Depends(require_role("viewer"))):
     # Backend-ready recent-24h feed (list/sources/filenames). Manual use only,
     # never called during normal lookups.
     feed = (req.feed or "").strip().lower()
@@ -2616,7 +2631,7 @@ def malshare_feed(req: MalShareFeedRequest):
     return query_malshare_feed(feed, req.malshare_key)
 
 @app.post("/api/dnsdumpster-more")
-def dnsdumpster_more(req: DNSDumpsterMoreRequest):
+def dnsdumpster_more(req: DNSDumpsterMoreRequest, _u: dict = Depends(require_role("viewer"))):
     # Lazy Plus pagination (?page=N). Read-only; never fetched by default.
     raw_domain = (req.domain or "").strip()
     if not raw_domain or "\n" in raw_domain or "\r" in raw_domain or len(raw_domain) > 253:
@@ -2631,7 +2646,7 @@ def dnsdumpster_more(req: DNSDumpsterMoreRequest):
     return query_dnsdumpster(domain, req.dnsdumpster_key, page=page)
 
 @app.post("/api/dnsdumpster-map")
-def dnsdumpster_map(req: DNSDumpsterMapRequest):
+def dnsdumpster_map(req: DNSDumpsterMapRequest, _u: dict = Depends(require_role("viewer"))):
     # Lazy Plus domain map (?map=1, base64). Never fetched by default.
     raw_domain = (req.domain or "").strip()
     if not raw_domain or "\n" in raw_domain or "\r" in raw_domain or len(raw_domain) > 253:
@@ -2668,7 +2683,7 @@ _VALIDIN_THREAT_KINDS = {"names", "group", "indicators"}
 _VALIDIN_INFRA_QUERY = re.compile(r"^(validin_)?(ip|domain|cidr|wildcard|fingerprint|cert_hash|jarm|header_hash)$")
 
 @app.post("/api/validin-lazy")
-def validin_lazy(req: ValidinLazyRequest):
+def validin_lazy(req: ValidinLazyRequest, _u: dict = Depends(require_role("viewer"))):
     # Passive history-heavy retrieval only. Kind allowlist mirrors the
     # backend; Enterprise-only kinds fail closed with a plan message.
     kind = (req.kind or "").strip().lower()
@@ -2686,7 +2701,7 @@ def validin_lazy(req: ValidinLazyRequest):
                               limit=limit, query_type=(req.query_type or "").strip()[:64])
 
 @app.post("/api/validin-fingerprint")
-def validin_fingerprint(req: ValidinFingerprintRequest):
+def validin_fingerprint(req: ValidinFingerprintRequest, _u: dict = Depends(require_role("viewer"))):
     # Infrastructure fingerprint pivots only (cert/JARM/header hashes).
     # Never reachable from malware Hash Lookup; Infra Search only.
     kind = (req.kind or "fingerprint").strip().lower()
@@ -2705,7 +2720,7 @@ def validin_fingerprint(req: ValidinFingerprintRequest):
     return out
 
 @app.post("/api/validin-threat")
-def validin_threat(req: ValidinThreatRequest):
+def validin_threat(req: ValidinThreatRequest, _u: dict = Depends(require_role("viewer"))):
     # Verified /api/threat/* paths only (names, group summary, indicators).
     kind = (req.kind or "").strip().lower()
     if kind not in _VALIDIN_THREAT_KINDS:
@@ -2716,7 +2731,7 @@ def validin_threat(req: ValidinThreatRequest):
     return query_validin_threat(kind, value, req.validin_key)
 
 @app.post("/api/validin-infra")
-def validin_infra(req: ValidinLazyRequest):
+def validin_infra(req: ValidinLazyRequest, _u: dict = Depends(require_role("viewer"))):
     # Typed Infra Search dispatcher (explicit types only, no generic proxy).
     qtype = (req.query_type or req.kind or "").strip().lower()
     if not _VALIDIN_INFRA_QUERY.match(qtype or ""):
@@ -2742,7 +2757,7 @@ class ShodanLazyRequest(BaseModel):
     shodan_key: str = ""
 
 @app.post("/api/shodan-lazy")
-def shodan_lazy(req: ShodanLazyRequest):
+def shodan_lazy(req: ShodanLazyRequest, _u: dict = Depends(require_role("viewer"))):
     # Passive Shodan only. No scan/rescan, alert, monitor or notifier paths are
     # exposed here; helpers use a fixed read-only allowlist.
     kind = (req.kind or "").strip().lower()
@@ -2780,7 +2795,7 @@ class CensysLazyRequest(BaseModel):
     censys_key: str = ""
 
 @app.post("/api/censys-lazy")
-def censys_lazy(req: CensysLazyRequest):
+def censys_lazy(req: CensysLazyRequest, _u: dict = Depends(require_role("viewer"))):
     # Passive Censys Platform only. POST search/aggregate are read-only; Live
     # Rescan, collections, tags, accounts and other write paths are not exposed.
     kind = (req.kind or "").strip().lower()
@@ -2820,7 +2835,7 @@ class SilentPushLazyRequest(BaseModel):
     silentpush_key: str = ""
 
 @app.post("/api/silentpush-lazy")
-def silentpush_lazy(req: SilentPushLazyRequest):
+def silentpush_lazy(req: SilentPushLazyRequest, _u: dict = Depends(require_role("viewer"))):
     # Passive Silent Push retrieval only. This route is intentionally narrow:
     # no Live Scan, screenshot-on-demand, feed edits, tags, monitors or generic
     # API proxy behavior is exposed.
@@ -2866,7 +2881,7 @@ _DRIFTNET_LAZY_DATASETS = {
 _DRIFTNET_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 @app.post("/api/driftnet-lazy")
-def driftnet_lazy(req: DriftnetLazyRequest):
+def driftnet_lazy(req: DriftnetLazyRequest, _u: dict = Depends(require_role("viewer"))):
     # Passive Driftnet retrieval only. This route accepts dataset names and
     # search expressions, never provider paths, and the backend client enforces
     # an additional passive endpoint allowlist.
@@ -2910,42 +2925,42 @@ def driftnet_lazy(req: DriftnetLazyRequest):
     raise HTTPException(status_code=400, detail=f"Unknown Driftnet lookup kind: {req.kind}")
 
 @app.post("/api/orkl/report")
-def orkl_report(req: OrklIdRequest):
+def orkl_report(req: OrklIdRequest, _u: dict = Depends(require_role("viewer"))):
     report_id = _require_id(req.id, "ORKL report ID", _SAFE_ID_RE)
     return query_orkl_library_entry(report_id)
 
 @app.post("/api/orkl/search")
-def orkl_search(req: OrklSearchRequest):
+def orkl_search(req: OrklSearchRequest, _u: dict = Depends(require_role("viewer"))):
     query = (req.query or "").strip()
     if not query or "\n" in query or "\r" in query or len(query) > 500:
         raise HTTPException(status_code=400, detail="Invalid ORKL search query.")
     return query_orkl(query, limit=max(1, min(req.limit, 50)), offset=max(0, req.offset))
 
 @app.post("/api/orkl/report-sha1")
-def orkl_report_sha1(req: OrklIdRequest):
+def orkl_report_sha1(req: OrklIdRequest, _u: dict = Depends(require_role("viewer"))):
     sha1 = _require_id(req.id, "ORKL report SHA-1", re.compile(r"^[A-Fa-f0-9]{40}$"))
     return query_orkl_report_sha1(sha1)
 
 @app.post("/api/orkl/actor")
-def orkl_actor(req: OrklIdRequest):
+def orkl_actor(req: OrklIdRequest, _u: dict = Depends(require_role("viewer"))):
     actor_id = _require_id(req.id, "ORKL threat actor ID", _SAFE_ID_RE)
     return query_orkl_threat_actor(actor_id)
 
 @app.get("/api/orkl/actors")
-def orkl_actors(limit: int = 50, offset: int = 0):
+def orkl_actors(limit: int = 50, offset: int = 0, _u: dict = Depends(require_role("viewer"))):
     return query_orkl_threat_actors(limit=max(1, min(limit, 100)), offset=max(0, offset))
 
 @app.post("/api/orkl/source")
-def orkl_source(req: OrklIdRequest):
+def orkl_source(req: OrklIdRequest, _u: dict = Depends(require_role("viewer"))):
     source_id = _require_id(req.id, "ORKL source ID", _SAFE_ID_RE)
     return query_orkl_source(source_id)
 
 @app.get("/api/orkl/sources")
-def orkl_sources(limit: int = 50, offset: int = 0):
+def orkl_sources(limit: int = 50, offset: int = 0, _u: dict = Depends(require_role("viewer"))):
     return query_orkl_sources(limit=max(1, min(limit, 100)), offset=max(0, offset))
 
 @app.get("/api/orkl/news")
-def orkl_news(limit: int = 20, offset: int = 0):
+def orkl_news(limit: int = 20, offset: int = 0, _u: dict = Depends(require_role("viewer"))):
     return query_orkl_news(limit=max(1, min(limit, 100)), offset=max(0, offset))
 
 class URLScanDownloadedFileRequest(BaseModel):
@@ -2977,7 +2992,7 @@ class TriageDownloadRequest(BaseModel):
     triage_key: str = ""
 
 @app.post("/api/otx-pulse-indicators")
-def otx_pulse_indicators(req: OtxPulseIndicatorsRequest):
+def otx_pulse_indicators(req: OtxPulseIndicatorsRequest, _u: dict = Depends(require_role("viewer"))):
     pid = _require_id(req.pulse_id, "Pulse ID", _HEX_ID_RE)
     return query_otx_pulse_indicators(pid, req.otx_key, req.limit)
 
@@ -2992,7 +3007,7 @@ TRIAGE_DOWNLOADS = {
 }
 
 @app.post("/api/triage-report")
-def triage_report(req: TriageReportRequest):
+def triage_report(req: TriageReportRequest, _u: dict = Depends(require_role("viewer"))):
     sid = _require_id(req.sample_id, "Triage sample ID", _SAFE_ID_RE)
     kind = (req.report or "overview").strip().lower()
     if kind == "overview":
@@ -3007,7 +3022,7 @@ def triage_report(req: TriageReportRequest):
     raise HTTPException(status_code=400, detail=f"Unknown Triage report type: {req.report}")
 
 @app.post("/api/triage-download")
-def triage_download(req: TriageDownloadRequest):
+def triage_download(req: TriageDownloadRequest, _u: dict = Depends(require_role("viewer"))):
     import requests as _rq
     sid = _require_id(req.sample_id, "Triage sample ID", _SAFE_ID_RE)
     if not req.triage_key:
@@ -3069,7 +3084,7 @@ class CbMoreRequest(BaseModel):
     offset: int = 0
 
 @app.post("/api/cb-more")
-def cb_more(req: CbMoreRequest):
+def cb_more(req: CbMoreRequest, _u: dict = Depends(require_role("viewer"))):
     query = (req.query or "").strip()
     if not query or "\n" in query or "\r" in query:
         raise HTTPException(status_code=400, detail="Invalid CyberBriefing query.")
@@ -3154,7 +3169,7 @@ def _github_per_page(value: int, default: int = 10) -> int:
         return default
 
 @app.post("/api/github-lazy")
-def github_lazy(req: GitHubLazyRequest):
+def github_lazy(req: GitHubLazyRequest, _u: dict = Depends(require_role("viewer"))):
     # Passive GitHub CTI only. This is an allowlisted dispatcher to local
     # GET-only helpers, not a generic GitHub API proxy.
     kind = (req.kind or "").strip().lower()
@@ -3210,7 +3225,7 @@ def github_lazy(req: GitHubLazyRequest):
     raise HTTPException(status_code=400, detail=f"Unknown GitHub lookup kind: {req.kind}")
 
 @app.post("/api/twitter-lazy")
-def twitter_lazy(req: TwitterLazyRequest):
+def twitter_lazy(req: TwitterLazyRequest, _u: dict = Depends(require_role("viewer"))):
     # Read-only lazy retrieval. The backend helper only allowlists passive
     # TwitterAPI.io endpoints; write/account actions are unreachable.
     kind = (req.kind or "").strip().lower()
@@ -3258,7 +3273,7 @@ class MalwareNewsTopicRequest(BaseModel):
     slug: str = ""
 
 @app.post("/api/malware-news-topic")
-def malware_news_topic(req: MalwareNewsTopicRequest):
+def malware_news_topic(req: MalwareNewsTopicRequest, _u: dict = Depends(require_role("viewer"))):
     # Lazy topic enrichment (existing content only). Read-only Discourse GET.
     if not isinstance(req.topic_id, int) or req.topic_id <= 0:
         raise HTTPException(status_code=400, detail="Invalid Malware.News topic ID.")
@@ -3268,7 +3283,7 @@ def malware_news_topic(req: MalwareNewsTopicRequest):
     return query_malware_news_topic(req.topic_id, slug)
 
 @app.post("/api/ha-report")
-def ha_report(req: HaReportRequest):
+def ha_report(req: HaReportRequest, _u: dict = Depends(require_role("viewer"))):
     # Lazy retrieval of ONE existing report. Read-only; the backend helper
     # only allowlists passive report endpoints (no submit/scan/rescan).
     report_id = (req.report_id or "").strip()
@@ -3361,21 +3376,21 @@ def _monitor_payload(req: RansomwareMonitorRequest) -> dict:
     }
 
 @app.post("/api/ransomlook-group")
-def ransomlook_group(req: RansomLookGroupRequest):
+def ransomlook_group(req: RansomLookGroupRequest, _u: dict = Depends(require_role("viewer"))):
     group = (req.group or "").strip()
     if not group or "\n" in group or "\r" in group or len(group) > 200:
         raise HTTPException(status_code=400, detail="Invalid RansomLook group.")
     return query_ransomlook_group_or_search(group)
 
 @app.post("/api/ransomlook-actor")
-def ransomlook_actor(req: RansomLookActorRequest):
+def ransomlook_actor(req: RansomLookActorRequest, _u: dict = Depends(require_role("viewer"))):
     actor = (req.actor or "").strip()
     if not actor or "\n" in actor or "\r" in actor or len(actor) > 200:
         raise HTTPException(status_code=400, detail="Invalid RansomLook actor.")
     return query_ransomlook_actor_or_search(actor)
 
 @app.post("/api/ransomlook-posts")
-def ransomlook_posts(req: RansomLookPostsRequest):
+def ransomlook_posts(req: RansomLookPostsRequest, _u: dict = Depends(require_role("viewer"))):
     try:
         days = max(1, min(int(req.days or 7), 90))
     except (TypeError, ValueError):
@@ -3383,7 +3398,7 @@ def ransomlook_posts(req: RansomLookPostsRequest):
     return query_ransomlook_posts(days)
 
 @app.post("/api/ransomlook-export")
-def ransomlook_export(req: RansomLookExportRequest):
+def ransomlook_export(req: RansomLookExportRequest, _u: dict = Depends(require_role("viewer"))):
     # Manual dataset refresh only — never called during normal IOC lookups.
     return query_ransomlook_export(req.db, req.ransomlook_key)
 
@@ -3574,7 +3589,7 @@ def rwlive_validate(req: RansomwareLiveRequest, _u: dict = Depends(require_role(
     return query_ransomware_live_validate(req.rwlive_key)
 
 @app.post("/api/urlscan-downloaded-file")
-def urlscan_downloaded_file(req: URLScanDownloadedFileRequest):
+def urlscan_downloaded_file(req: URLScanDownloadedFileRequest, _u: dict = Depends(require_role("viewer"))):
     file_hash = req.sha256.strip().lower()
     if not is_hash(file_hash) or len(file_hash) != 64:
         raise HTTPException(status_code=400, detail="URLScan downloaded-file pivot requires a SHA-256 hash.")
@@ -3591,7 +3606,7 @@ class URLScanMoreRequest(BaseModel):
     size: int = 25
 
 @app.post("/api/urlscan-result")
-def urlscan_result(req: URLScanResultRequest):
+def urlscan_result(req: URLScanResultRequest, _u: dict = Depends(require_role("viewer"))):
     # Lazy retrieval of ONE existing scan. Read-only; never submits/rescans.
     uuid = (req.uuid or "").strip().lower()
     if not re.match(r"^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$", uuid):
@@ -3599,7 +3614,7 @@ def urlscan_result(req: URLScanResultRequest):
     return query_urlscan_result(uuid, req.urlscan_key)
 
 @app.post("/api/urlscan-more")
-def urlscan_more(req: URLScanMoreRequest):
+def urlscan_more(req: URLScanMoreRequest, _u: dict = Depends(require_role("viewer"))):
     # Pagination for historical searches: larger size window, same passive query.
     kind = (req.kind or "").strip().lower()
     value = (req.value or "").strip()
@@ -3655,7 +3670,7 @@ def _archive_indicator(value: str, query_type: str) -> str:
     return normalized
 
 @app.post("/api/archive-lazy")
-def archive_lazy(req: ArchiveLazyRequest):
+def archive_lazy(req: ArchiveLazyRequest, _u: dict = Depends(require_role("viewer"))):
     # Passive Wayback intelligence only. This is not a generic Internet Archive
     # proxy and has no Save Page Now, upload, metadata, task, review or delete path.
     kind = (req.kind or "").strip().lower()
@@ -3711,7 +3726,7 @@ def _pulsedive_clean_text(value: str, label: str, max_len: int = 500, required: 
     return text
 
 @app.post("/api/pulsedive-lazy")
-def pulsedive_lazy(req: PulsediveLazyRequest):
+def pulsedive_lazy(req: PulsediveLazyRequest, _u: dict = Depends(require_role("viewer"))):
     # Passive Pulsedive intelligence only. This is not a generic Pulsedive
     # proxy: analyze.php, probe, submit, queue and QID workflows are unreachable.
     kind = (req.kind or "").strip().lower()
@@ -3822,7 +3837,7 @@ class GalaxyRefreshRequest(BaseModel):
 
 
 @app.get("/api/misp-galaxy/categories")
-def misp_galaxy_categories():
+def misp_galaxy_categories(_u: dict = Depends(require_role("viewer"))):
     """Allowed search categories/scopes for the Galaxy browser UI."""
     return {
         "categories": {
@@ -3836,7 +3851,7 @@ def misp_galaxy_categories():
 
 
 @app.get("/api/misp-galaxy/search")
-def misp_galaxy_search(category: str = "all", q: str = "", limit: int = 100, offset: int = 0):
+def misp_galaxy_search(category: str = "all", q: str = "", limit: int = 100, offset: int = 0, _u: dict = Depends(require_role("viewer"))):
     """Reusable Galaxy search. ``category`` must be a known category key or a
     virtual All-scope (all / all-threat-actors / all-malware-tools); anything
     else is rejected so callers can never reach arbitrary files or paths."""
@@ -3855,7 +3870,7 @@ def misp_galaxy_search(category: str = "all", q: str = "", limit: int = 100, off
 
 
 @app.post("/api/misp-galaxy/refresh")
-def misp_galaxy_refresh(req: GalaxyRefreshRequest):
+def misp_galaxy_refresh(req: GalaxyRefreshRequest, _u: dict = Depends(require_role("analyst"))):
     category = (req.category or "").strip().lower()
     if category not in MISP_GALAXY_CATEGORIES:
         raise HTTPException(status_code=400, detail=f"Unknown galaxy category: {req.category}")
@@ -4114,11 +4129,11 @@ async def yara_workbench_test_upload(source: str = Form(""), files: List[UploadF
     return out
 
 @app.get("/api/meta/sources")
-def get_meta_sources():
+def get_meta_sources(_u: dict = Depends(require_role("viewer"))):
     return get_source_metadata()
 
 @app.get("/api/meta/tags")
-def get_meta_tags(abusech_key: str = ""):
+def get_meta_tags(abusech_key: str = "", _u: dict = Depends(require_role("viewer"))):
     try:
         headers = {"Content-Type": "application/json"}
         if (abusech_key or "").strip():
@@ -4131,7 +4146,7 @@ def get_meta_tags(abusech_key: str = ""):
         return []
 
 @app.get("/api/meta/malware")
-def get_meta_malware(abusech_key: str = ""):
+def get_meta_malware(abusech_key: str = "", _u: dict = Depends(require_role("viewer"))):
     try:
         headers = {"Content-Type": "application/json"}
         if (abusech_key or "").strip():
@@ -4145,16 +4160,16 @@ def get_meta_malware(abusech_key: str = ""):
 from intel_query import query_tip_actors, query_tip_actor_profile, query_tip_actor_samples
 
 @app.get("/api/ktip/actors")
-def get_ktip_actors(tip_key: str = Header(..., alias="x-tip-key")):
+def get_ktip_actors(tip_key: str = Header(..., alias="x-tip-key"), _u: dict = Depends(require_role("viewer"))):
     return _ktip_or_raise(query_tip_actors(tip_key))
 
 @app.get("/api/ktip/actors/{actor_id}")
-def get_ktip_actor_profile(actor_id: str, tip_key: str = Header(..., alias="x-tip-key")):
+def get_ktip_actor_profile(actor_id: str, tip_key: str = Header(..., alias="x-tip-key"), _u: dict = Depends(require_role("viewer"))):
     actor_id = _require_id(actor_id, "Kaspersky actor ID", _SAFE_ID_RE)
     return _ktip_or_raise(query_tip_actor_profile(actor_id, tip_key))
 
 @app.get("/api/ktip/actors/{actor_id}/samples")
-def get_ktip_actor_samples(actor_id: str, tip_key: str = Header(..., alias="x-tip-key")):
+def get_ktip_actor_samples(actor_id: str, tip_key: str = Header(..., alias="x-tip-key"), _u: dict = Depends(require_role("viewer"))):
     actor_id = _require_id(actor_id, "Kaspersky actor ID", _SAFE_ID_RE)
     return _ktip_or_raise(query_tip_actor_samples(actor_id, tip_key))
 
@@ -5310,20 +5325,20 @@ def _index():
     return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
 @app.get("/api/poc/stats")
-def api_poc_stats():
+def api_poc_stats(_u: dict = Depends(require_role("viewer"))):
     return pocindex_mod.get_stats()
 
 @app.get("/api/poc/sync-status")
-def api_poc_sync_status():
+def api_poc_sync_status(_u: dict = Depends(require_role("viewer"))):
     """Return the current background sync state so the UI can show progress."""
     return pocindex_mod.get_sync_status()
 
 @app.get("/api/poc/trending")
-def api_poc_trending(limit: int = 20):
+def api_poc_trending(limit: int = 20, _u: dict = Depends(require_role("viewer"))):
     return pocindex_mod.get_trending(limit=limit)
 
 @app.get("/api/poc/search")
-def api_poc_search(q: str = "", kev: bool = False, has_poc: bool = False, severity: str = "", source: str = "", limit: int = 50, page: int = 1, sort: str = "NEWEST"):
+def api_poc_search(q: str = "", kev: bool = False, has_poc: bool = False, severity: str = "", source: str = "", limit: int = 50, page: int = 1, sort: str = "NEWEST", _u: dict = Depends(require_role("viewer"))):
     offset = max(0, (page - 1) * limit)
     return pocindex_mod.search_poc(
         query=q,
@@ -5337,20 +5352,20 @@ def api_poc_search(q: str = "", kev: bool = False, has_poc: bool = False, severi
     )
 
 @app.get("/api/osv/vuln/{vuln_id}")
-def api_osv_vuln(vuln_id: str):
+def api_osv_vuln(vuln_id: str, _u: dict = Depends(require_role("viewer"))):
     return pocindex_mod.query_osv_vulnerability(vuln_id)
 
 @app.get("/api/osv/ecosystems")
-def api_osv_ecosystems():
+def api_osv_ecosystems(_u: dict = Depends(require_role("viewer"))):
     return pocindex_mod.get_osv_ecosystems()
 
 @app.get("/api/osv/malicious-stats")
-def api_osv_malicious_stats():
+def api_osv_malicious_stats(_u: dict = Depends(require_role("viewer"))):
     return pocindex_mod.get_osv_malicious_stats()
 
 @app.get("/api/osv/recent")
 def api_osv_recent(ecosystem: str = "", malicious: bool = False, limit: int = 50, offset: int = 0,
-                   include_details: bool = False, q: str = ""):
+                   include_details: bool = False, q: str = "", _u: dict = Depends(require_role("viewer"))):
     return pocindex_mod.query_osv_recent(
         ecosystem=ecosystem,
         malicious=malicious,
@@ -5361,7 +5376,7 @@ def api_osv_recent(ecosystem: str = "", malicious: bool = False, limit: int = 50
     )
 
 @app.post("/api/osv/query")
-def api_osv_query(req: OSVQueryRequest):
+def api_osv_query(req: OSVQueryRequest, _u: dict = Depends(require_role("viewer"))):
     return pocindex_mod.query_osv_package(
         package_name=req.package_name,
         ecosystem=req.ecosystem,

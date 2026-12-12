@@ -81,11 +81,19 @@
         return (weights[user.role] || 0) >= (weights[minRole] || 1);
     };
 
-    // Inject Authorization header vào mọi fetch
+    // Chỉ gắn token vào request cùng origin: không để lộ token phiên cho máy chủ bên thứ ba.
+    function _isSameOrigin(input) {
+        try {
+            const raw = (typeof input === 'string' || input instanceof URL) ? String(input) : ((input && input.url) || '');
+            return new URL(raw, window.location.href).origin === window.location.origin;
+        } catch (_) { return false; }
+    }
+
+    // Inject Authorization header vào mọi fetch cùng origin
     const _origFetch = window.fetch;
     window.fetch = function (input, init) {
         const token = getToken();
-        if (token) {
+        if (token && _isSameOrigin(input)) {
             init = init || {};
             init.headers = new Headers(init.headers || {});
             if (!init.headers.has('Authorization')) {
@@ -158,6 +166,8 @@
                 _syncKeysFromServer(data.token);
                 overlay.remove();
                 _renderUserMenu();
+                // Các route dữ liệu giờ cần đăng nhập: cho app nạp lại những gì đã bị 401 trước khi đăng nhập.
+                window.dispatchEvent(new CustomEvent('metis:login'));
             } catch (e) {
                 showErr('Lỗi kết nối đến máy chủ.');
                 btn.disabled = false;

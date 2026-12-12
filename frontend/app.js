@@ -4383,7 +4383,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
 
-    fetch('/api/meta/sources')
+    const loadSourceMetadata = () => fetch('/api/meta/sources')
 
 
 
@@ -4396,6 +4396,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
         .catch(() => { /* keep hard-coded fallback */ });
+
+    loadSourceMetadata();
+    // /api/meta/sources needs a login in server mode; reload it once the user has signed in.
+    window.addEventListener('metis:login', loadSourceMetadata);
 
 
 
@@ -22065,14 +22069,8 @@ const KEY_STORE = {
 
 
 
-    window.addEventListener('DOMContentLoaded', async () => {
-
-
-
-        // Fetch metadata for autocomplete
-
-
-
+    const loadAutocompleteMeta = async () => {
+        // Fetch metadata for autocomplete (needs a login in server mode, so it reruns after sign-in)
         try {
 
 
@@ -22098,10 +22096,8 @@ const KEY_STORE = {
 
 
                 const tagList = document.getElementById('tag-list');
-
-
-
-                tags.forEach(t => {
+                // Skip when the list is already filled (login after a page that loaded it).
+                tags.filter(() => tagList && !tagList.children.length).forEach(t => {
 
 
 
@@ -22138,10 +22134,7 @@ const KEY_STORE = {
 
 
                 const mwList = document.getElementById('malware-list');
-
-
-
-                for (const key in mw) {
+                for (const key of (mwList && !mwList.children.length ? Object.keys(mw) : [])) {
 
 
 
@@ -22170,17 +22163,12 @@ const KEY_STORE = {
 
 
             console.error("Không thể tải metadata:", e);
-
-
-
         }
+    };
+    window.addEventListener('metis:login', loadAutocompleteMeta);
 
-
-
-
-
-
-
+    window.addEventListener('DOMContentLoaded', async () => {
+        await loadAutocompleteMeta();
         // Keyword select removed
 
 
