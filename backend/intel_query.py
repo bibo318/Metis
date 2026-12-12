@@ -17,6 +17,7 @@ from collections import Counter
 from typing import Dict, Any, List, Optional, Tuple
 from concurrent.futures import ThreadPoolExecutor
 from misp_query import query_misp_galaxy, query_misp_ioc
+from secret_scrub import scrub as scrub_secrets
 import tweetfeed_service
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -1035,7 +1036,7 @@ def _malshare_call(action: str, api_key: str, params: Dict[str, Any] = None,
     except requests.exceptions.Timeout:
         return {"error": "MalShare request timeout"}
     except Exception as e:
-        return {"error": f"MalShare request failed: {e}"}
+        return {"error": f"MalShare request failed: {scrub_secrets(e, api_key)}"}
 
 def _malshare_detail_record(data: Any) -> Dict[str, Any]:
     if isinstance(data, list):
@@ -4389,7 +4390,8 @@ def query_threatbook_ip(ip: str, api_key: str) -> Dict[str, Any]:
     except requests.exceptions.Timeout:
         return {"error": "ThreatBook request timeout"}
     except Exception as e:
-        return {"error": f"ThreatBook request failed: {e}"}
+        # Khóa nằm trong chuỗi truy vấn nên thông điệp ngoại lệ của requests có thể chứa nó.
+        return {"error": f"ThreatBook request failed: {scrub_secrets(e, api_key)}"}
 
 SILENT_PUSH_API_BASE = "https://api.silentpush.com"
 SILENT_PUSH_PASSIVE_PATHS = (
@@ -6241,7 +6243,7 @@ def _pulsedive_request(path: str, params: Dict[str, Any] = None, api_key: str = 
         _pulsedive_cache_set(cache_key, result, PULSEDIVE_CACHE_TTL["error"])
         return result
     except Exception as e:
-        return {"error": "Pulsedive request failed", "message": str(e)}
+        return {"error": "Pulsedive request failed", "message": scrub_secrets(e, server_key, api_key)}
 
 def _pd_values(value: Any) -> List[Any]:
     if value in (None, ""):
