@@ -766,7 +766,7 @@ test('bulk-ioc.js trên Chromium thật', { timeout: 540000 }, async (t) => {
             assert.deepStrictEqual((await rows()).map((r) => r.level), ['cancelled', 'cancelled', 'cancelled'], 'ngữ cảnh đến muộn không làm đổi bảng');
         });
 
-        await t.test('hủy khi chưa IOC nào xong: không có gì để xuất STIX nhưng CSV vẫn bật', async () => {
+        await t.test('hủy khi chưa IOC nào xong: không có gì để xuất STIX hay truy vấn săn tìm nhưng CSV vẫn bật', async () => {
             await boot({ mutate: (a) => { scenario(a); a.hold(); } });
             await open();
             await fill([MAL_IP, SUS_IP, CLEAR_IP].join('\n'));
@@ -777,6 +777,7 @@ test('bulk-ioc.js trên Chromium thật', { timeout: 540000 }, async (t) => {
             assert.strictEqual(await text('status'), 'Đã hủy: 0/3 IOC đã có kết quả.');
             assert.deepStrictEqual((await rows()).map((r) => r.level), ['cancelled', 'cancelled', 'cancelled']);
             assert.strictEqual(await page.$eval(role('export-stix'), (n) => n.disabled), true);
+            assert.strictEqual(await page.$eval(role('export-hunt'), (n) => n.disabled), true, 'đã dừng mà không dòng nào có kết quả thì chưa có gì để săn tìm');
             assert.strictEqual(await page.$eval(role('export-csv'), (n) => n.disabled), false);
             api.release();
         });
@@ -1255,16 +1256,50 @@ test('bulk-ioc.js trên Chromium thật', { timeout: 540000 }, async (t) => {
             assert.deepStrictEqual(pageErrors, []);
         });
 
-        await t.test('thiếu mô-đun xuất tệp: báo khi tải CSV, nút STIX bị khóa, phần còn lại vẫn chạy', async () => {
+        await t.test('thiếu mô-đun xuất tệp: báo khi tải CSV, nút STIX và săn tìm bị khóa (mở ép rồi bấm cũng không làm gì), phần còn lại vẫn chạy', async () => {
             await boot({ setup: () => { delete window.MetisExport; } });
             await open();
+            assert.strictEqual(await page.$eval(role('hunt-format'), (n) => n.value), 'splunk', 'không có mô-đun nhớ tùy chọn thì mặc định là Splunk');
             await fill(CLEAR_IP);
             await start();
             await finished();
             assert.strictEqual(await page.$eval(role('export-stix'), (n) => n.disabled), true);
+            assert.strictEqual(await page.$eval(role('export-hunt'), (n) => n.disabled), true);
+            await page.evaluate(() => {
+                const button = document.querySelector('[data-role="export-hunt"]');
+                button.disabled = false; // giả lập mã khác mở khóa nút
+                button.click();
+            });
+            await sleep(150);
+            assert.strictEqual(await text('export-status'), '', 'thiếu mô-đun thì hàm xuất truy vấn thoát lặng lẽ: không thông báo, không gửi gì');
+            assert.deepStrictEqual(api.hunts, []);
+            assert.deepStrictEqual(pageErrors, []);
             await page.click(role('export-csv'));
             assert.strictEqual(await text('export-status'), 'Không xuất được CSV: thiếu mô-đun xuất tệp.');
             assert.strictEqual(await page.$eval(role('export-status'), (n) => n.dataset.state), 'error');
+            assert.deepStrictEqual(pageErrors, []);
+        });
+
+        await t.test('mô-đun xuất tệp có nhưng thiếu hàm xuất truy vấn săn tìm: chỉ nút săn tìm bị khóa (STIX và CSV vẫn dùng được); mở ép rồi bấm cũng không làm gì', async () => {
+            await boot({ mutate: scenario, setup: () => { window.MetisExport.exportHunt = undefined; } });
+            await open();
+            await fill(MAL_IP);
+            await start();
+            await finished();
+            const locked = () => page.evaluate(() => ({
+                hunt: document.querySelector('[data-role="export-hunt"]').disabled,
+                stix: document.querySelector('[data-role="export-stix"]').disabled,
+                csv: document.querySelector('[data-role="export-csv"]').disabled,
+            }));
+            assert.deepStrictEqual(await locked(), { hunt: true, stix: false, csv: false });
+            await page.evaluate(() => {
+                const button = document.querySelector('[data-role="export-hunt"]');
+                button.disabled = false; // giả lập mã khác mở khóa nút
+                button.click();
+            });
+            await sleep(150);
+            assert.strictEqual(await text('export-status'), '', 'không có hàm xuất thì bấm ép cũng không báo lỗi hay gửi gì');
+            assert.deepStrictEqual(api.hunts, []);
             assert.deepStrictEqual(pageErrors, []);
         });
 
@@ -1548,16 +1583,18 @@ test('bulk-ioc.js trên Chromium thật', { timeout: 540000 }, async (t) => {
             const exportLocked = () => page.evaluate(() => ({
                 csv: document.querySelector('[data-role="export-csv"]').disabled,
                 stix: document.querySelector('[data-role="export-stix"]').disabled,
+                hunt: document.querySelector('[data-role="export-hunt"]').disabled,
             }));
+            assert.deepStrictEqual(await exportLocked(), { csv: true, stix: true, hunt: true }, 'đã có IOC xong nhưng cả đợt chưa xong');
             await page.click(role('sort'));
-            assert.deepStrictEqual(await exportLocked(), { csv: true, stix: true });
+            assert.deepStrictEqual(await exportLocked(), { csv: true, stix: true, hunt: true });
             await page.keyboard.press('Escape');
             await dialogClosed();
             await open();
-            assert.deepStrictEqual(await exportLocked(), { csv: true, stix: true });
+            assert.deepStrictEqual(await exportLocked(), { csv: true, stix: true, hunt: true });
             api.release();
             await finished();
-            assert.deepStrictEqual(await exportLocked(), { csv: false, stix: false }, 'xong rồi thì xuất được');
+            assert.deepStrictEqual(await exportLocked(), { csv: false, stix: false, hunt: false }, 'xong rồi thì xuất được');
         });
 
         await t.test('Ctrl+Enter và Cmd+Enter chặn hành vi mặc định của phím (không chèn dòng mới), Enter thường vẫn để ô nhập tự xuống dòng', async () => {
@@ -1622,12 +1659,14 @@ test('bulk-ioc.js trên Chromium thật', { timeout: 540000 }, async (t) => {
             await waitUntil(() => api.peakIocs >= 1, 'chưa có IOC nào được hỏi');
             const calls = await page.evaluate(() => {
                 const exporter = window.MetisExport;
-                const counts = { stix: 0, file: 0 };
+                const counts = { stix: 0, hunt: 0, file: 0 };
                 const realStix = exporter.exportStix;
+                const realHunt = exporter.exportHunt;
                 const realSave = exporter.saveBlob;
                 exporter.exportStix = function () { counts.stix += 1; return realStix.apply(this, arguments); };
+                exporter.exportHunt = function () { counts.hunt += 1; return realHunt.apply(this, arguments); };
                 exporter.saveBlob = function () { counts.file += 1; return realSave.apply(this, arguments); };
-                for (const name of ['export-stix', 'export-csv']) {
+                for (const name of ['export-stix', 'export-hunt', 'export-csv']) {
                     const button = document.querySelector(`[data-role="${name}"]`);
                     button.disabled = false; // giả lập mã khác mở khóa nút (hoặc cuộc đua giữa hai lần vẽ lại thanh công cụ)
                     button.click();
@@ -1635,12 +1674,14 @@ test('bulk-ioc.js trên Chromium thật', { timeout: 540000 }, async (t) => {
                 return counts;
             });
             await sleep(150);
-            assert.deepStrictEqual(calls, { stix: 0, file: 0 });
+            assert.deepStrictEqual(calls, { stix: 0, hunt: 0, file: 0 });
             assert.strictEqual(api.exports.length, 0, 'không gửi yêu cầu xuất STIX');
+            assert.strictEqual(api.hunts.length, 0, 'không gửi yêu cầu xuất truy vấn săn tìm');
             assert.strictEqual(await text('export-status'), '', 'không có thông báo xuất nào');
             api.release();
             await finished();
             assert.strictEqual(await page.$eval(role('export-stix'), (n) => n.disabled), false, 'xong đợt thì xuất được bình thường');
+            assert.strictEqual(await page.$eval(role('export-hunt'), (n) => n.disabled), false);
             assert.deepStrictEqual(pageErrors, []);
         });
 
@@ -1762,12 +1803,15 @@ test('bulk-ioc.js trên Chromium thật', { timeout: 540000 }, async (t) => {
                 huntLabel: document.querySelector('[data-role="hunt-format"]').closest('label').firstChild.textContent,
                 huntTitle: document.querySelector('[data-role="export-hunt"]').title,
                 huntText: document.querySelector('[data-role="export-hunt"]').textContent,
+                // Thứ tự trên hàng: CSV, phạm vi, TLP, sighting, rồi STIX; ô chọn định dạng đi liền trước nút săn tìm của nó.
+                order: Array.from(document.querySelector('.bulk-export').children).map((node) => node.dataset.role || node.querySelector('[data-role]').dataset.role),
             }));
             assert.deepStrictEqual(info, {
                 scopeLabel: 'Gồm', scopeTitle: 'Áp dụng cho cả tệp STIX và truy vấn săn tìm.',
                 huntLabel: 'Săn tìm trên',
                 huntTitle: 'Tạo tệp truy vấn để tìm các IOC này trong SIEM/EDR của bạn. Chỉ tạo văn bản, không chạy gì.',
                 huntText: 'Xuất truy vấn săn tìm',
+                order: ['export-csv', 'scope', 'tlp', 'sightings', 'export-stix', 'hunt-format', 'export-hunt'],
             });
         });
 
