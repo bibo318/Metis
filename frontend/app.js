@@ -3809,6 +3809,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             { id: 'sans', label: 'SANS ISC', icon: 'fa-solid fa-shield-halved', key: null },
             { id: 'feodotracker', label: 'Feodo Tracker', icon: 'fa-solid fa-spider', key: null },
+            { id: 'internetdb', label: 'Shodan InternetDB', icon: 'fa-solid fa-door-open', key: null },
             { id: 'criminalip', label: 'Criminal IP', icon: 'fa-solid fa-fingerprint', key: 'criminalip' },
 
 
@@ -4555,6 +4556,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         greynoise: 'infrastructure',
         feodotracker: 'ip_reputation',
+        internetdb: 'infrastructure',
         criminalip: 'ip_reputation',
 
 
@@ -36725,7 +36727,7 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-        'Silent Push', 'Driftnet', 'Pulsedive', 'Shodan', 'Censys', 'Etugen', 'Validin', 'FOFA',
+        'Silent Push', 'Driftnet', 'Pulsedive', 'Shodan', 'Shodan InternetDB', 'Censys', 'Etugen', 'Validin', 'FOFA',
 
 
 
@@ -37121,6 +37123,7 @@ const renderVtExtendedInfo = (data) => {
 
 
 
+        if (titleText.startsWith('Shodan InternetDB') || lower.includes('internetdb')) return 'Shodan InternetDB';
         if (titleText.startsWith('Shodan') || lower.includes('shodan')) return 'Shodan';
 
 
@@ -38357,6 +38360,7 @@ const renderVtExtendedInfo = (data) => {
         'SANS ISC': ['sans'],
         'Feodo Tracker': ['feodotracker'],
         'Criminal IP': ['criminalip'],
+        'Shodan InternetDB': ['internetdb'],
 
 
         'Shodan': ['shodan'],
@@ -45286,6 +45290,109 @@ const renderVtExtendedInfo = (data) => {
         </div>`;
     };
 
+    // Shodan InternetDB (IP công khai): cổng mở, phần mềm (CPE), tên máy chủ, thẻ và CVE suy ra từ banner. Đây là dữ liệu phơi bày dịch vụ, không phải
+    // đánh giá độc hại: trong mẫu 105 IP độc hại đã biết (Feodo, ET compromised, CINS) không IP nào mang thẻ malware/compromised/c2, nên thẻ này
+    // không tham gia verdict. CVE được xếp KEV trước rồi EPSS cao (backend đối chiếu với dữ liệu lỗ hổng cục bộ).
+    const renderInternetDB = (data) => {
+        if (!data) return renderNoData('Không có dữ liệu Shodan InternetDB');
+        if (data.error) return renderError(data.error);
+        const credit = `<div style="font-size:0.72rem;color:var(--text-muted);margin-top:2px;">Nguồn: <a href="https://internetdb.shodan.io/" target="_blank" rel="noopener" style="color:var(--accent);">Shodan InternetDB</a> — cập nhật mỗi tuần một lần. Miễn phí cho mục đích phi thương mại; dùng để kiếm tiền thì Shodan yêu cầu giấy phép doanh nghiệp.</div>`;
+        const emptyCard = (text) => `<div style="display:flex;flex-direction:column;gap:8px;">
+                <div class="hash-intel-empty" style="display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-circle-info" style="color:#94a3b8;"></i><span>${text}</span></div>
+                ${credit}
+            </div>`;
+        if (data.skipped === true) return emptyCard('Không tra IP nội bộ hay dành riêng: Metis không gửi những địa chỉ này tới Shodan InternetDB.');
+        if (data.found === false) return emptyCard('Shodan InternetDB chưa có thông tin về IP này (chưa thấy cổng mở nào). Điều đó không có nghĩa là IP an toàn.');
+        if (data.found !== true) return renderNoData('Không có dữ liệu Shodan InternetDB');
+        const mono = 'font-family:var(--font-mono);';
+        // esc() không xử lý dấu nháy, nên giá trị đặt trong thuộc tính phải qua dạng chặt hơn này.
+        const attr = (v) => esc(v).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        const list = (v) => (Array.isArray(v) ? v : []);
+        const count = (v, fallback) => (v !== null && v !== '' && Number.isFinite(Number(v)) && Number(v) >= 0 ? Math.round(Number(v)) : fallback);
+        const palettes = {
+            info: 'background:rgba(148,163,184,0.12);border:1px solid rgba(148,163,184,0.3);color:#cbd5e1;',
+            warn: 'background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.4);color:#f59e0b;',
+            danger: 'background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.4);color:#f87171;',
+        };
+        const chip = (text, tone, title) => `<span${title ? ` title="${attr(title)}"` : ''} style="${palettes[tone] || palettes.info}padding:2px 8px;border-radius:12px;font-size:0.72rem;">${esc(String(text))}</span>`;
+        const chipRow = (items) => `<div style="display:flex;flex-wrap:wrap;gap:6px;">${items.join('')}</div>`;
+        const heading = (text) => `<div style="font-size:0.75rem;color:var(--text-muted);margin-bottom:5px;font-weight:600;text-transform:uppercase;">${text}</div>`;
+        const more = (total, shown, noun) => (total > shown ? [chip(`+${total - shown} ${noun} khác`, 'info')] : []);
+
+        const PORT_HINTS = { 21: 'FTP', 22: 'SSH', 23: 'Telnet', 25: 'SMTP', 53: 'DNS', 80: 'HTTP', 110: 'POP3', 123: 'NTP', 143: 'IMAP', 161: 'SNMP', 389: 'LDAP', 443: 'HTTPS', 445: 'SMB', 465: 'SMTPS', 587: 'SMTP', 993: 'IMAPS', 995: 'POP3S', 1433: 'MSSQL', 1521: 'Oracle', 2375: 'Docker', 3306: 'MySQL', 3389: 'RDP', 5432: 'PostgreSQL', 5900: 'VNC', 6379: 'Redis', 8080: 'HTTP', 8443: 'HTTPS', 9200: 'Elasticsearch', 11211: 'Memcached', 27017: 'MongoDB' };
+        const RISKY_PORTS = new Set([23, 445, 1433, 1521, 2375, 3306, 3389, 5432, 5900, 6379, 9200, 11211, 27017]);
+        // Chỉ giải thích những thẻ đã gặp trong dữ liệu thật; thẻ lạ vẫn hiện nhưng không đoán nghĩa. Thẻ do Shodan gắn cho thiết bị bị xâm nhập thì tô vàng.
+        const TAG_HINTS = {
+            tor: 'IP là nút của mạng Tor', vpn: 'IP có dịch vụ VPN', cdn: 'Mạng phân phối nội dung, dùng chung cho nhiều khách hàng',
+            cloud: 'Hạ tầng đám mây', scanner: 'Shodan nhận diện là máy quét Internet', 'self-signed': 'Chứng chỉ TLS tự ký',
+            starttls: 'Dịch vụ hỗ trợ STARTTLS', 'eol-os': 'Hệ điều hành đã hết hỗ trợ', 'eol-product': 'Phần mềm đã hết hỗ trợ',
+            database: 'Dịch vụ cơ sở dữ liệu mở ra Internet',
+        };
+        const ALARM_TAGS = new Set(['compromised', 'malware', 'c2']);
+
+        // Chỉ nhận số hoặc chuỗi số: Number(true) = 1 và Number([5]) = 5 sẽ làm giá trị rác hiện như một cổng thật.
+        const ports = list(data.ports).filter((p) => typeof p === 'number' || (typeof p === 'string' && /^\d{1,5}$/.test(p))).map(Number).filter((p) => Number.isInteger(p) && p > 0 && p < 65536);
+        const portsTotal = Math.max(count(data.ports_total, ports.length), ports.length);
+        const shownPorts = ports.slice(0, 24);
+        const tags = list(data.tags).filter((t) => typeof t === 'string' && t.trim()).slice(0, 12);
+        const cpes = list(data.cpes).filter((c) => c && typeof c === 'object' && (c.vendor || c.product));
+        const cpesTotal = Math.max(count(data.cpes_total, cpes.length), cpes.length);
+        const shownCpes = cpes.slice(0, 10);
+        const hostnames = list(data.hostnames).filter((h) => typeof h === 'string' && /^[a-z0-9_.-]{1,253}$/i.test(h));
+        const hostnamesTotal = Math.max(count(data.hostnames_total, hostnames.length), hostnames.length);
+        const shownHosts = hostnames.slice(0, 8);
+        const vulns = list(data.vulns).filter((v) => v && typeof v === 'object' && /^CVE-\d{4}-\d{4,9}$/.test(String(v.id || '')));
+        const vulnsTotal = Math.max(count(data.vulns_total, vulns.length), vulns.length);
+        const shownVulns = vulns.slice(0, 10);
+        const kevCount = count(data.kev_count, vulns.filter((v) => v.kev).length);
+        const kevLoaded = data.kev_catalog_loaded === true;
+        const hostUrl = typeof data.host_url === 'string' && /^https:\/\/www\.shodan\.io\/host\/[0-9a-fA-F:.]+$/.test(data.host_url) ? data.host_url : '';
+
+        const badge = (text, tone) => `<span style="background:${tone}22;border:1px solid ${tone}66;color:${tone};padding:3px 12px;border-radius:20px;font-size:0.78rem;font-weight:700;">${text}</span>`;
+        const sections = [];
+        if (tags.length) {
+            sections.push(`<div>${heading('Thẻ do Shodan gắn')}${chipRow(tags.map((t) => chip(t, ALARM_TAGS.has(t.toLowerCase()) ? 'warn' : 'info', TAG_HINTS[t.toLowerCase()] || '')))}</div>`);
+        }
+        if (shownPorts.length) {
+            const hasRisky = shownPorts.some((p) => RISKY_PORTS.has(p));
+            sections.push(`<div>${heading('Cổng đang mở')}${chipRow(shownPorts.map((p) => {
+                const hint = PORT_HINTS[p] ? `Cổng thường dùng cho ${PORT_HINTS[p]}` : '';
+                return chip(String(p), RISKY_PORTS.has(p) ? 'warn' : 'info', RISKY_PORTS.has(p) ? `${hint}: dịch vụ quản trị hoặc cơ sở dữ liệu, thường không nên mở ra Internet` : hint);
+            }).concat(more(portsTotal, shownPorts.length, 'cổng')))}${hasRisky ? '<div style="font-size:0.72rem;color:var(--text-muted);margin-top:4px;">Cổng tô vàng là dịch vụ quản trị hoặc cơ sở dữ liệu, thường không nên mở ra Internet.</div>' : ''}</div>`);
+        }
+        if (shownCpes.length) {
+            sections.push(`<div>${heading('Phần mềm nhận diện được')}${chipRow(shownCpes.map((c) => chip([c.vendor, c.product, c.version].filter(Boolean).join(' '), 'info', c.part === 'o' ? 'Hệ điều hành' : c.part === 'h' ? 'Phần cứng' : 'Ứng dụng')).concat(more(cpesTotal, shownCpes.length, 'mục')))}</div>`);
+        }
+        if (shownHosts.length) {
+            const hostLink = (h) => `<a href="#" class="pivot-link" data-indicator="${attr(h)}" data-type="domain" style="color:var(--accent);text-decoration:none;border-bottom:1px dashed var(--accent);word-break:break-all;font-size:0.76rem;">${esc(h)}</a>`;
+            sections.push(`<div>${heading('Tên máy chủ liên quan')}<div style="display:flex;flex-wrap:wrap;gap:6px 12px;">${shownHosts.map(hostLink).join('')}${more(hostnamesTotal, shownHosts.length, 'tên').join('')}</div><div style="font-size:0.72rem;color:var(--text-muted);margin-top:4px;">Lấy từ bản ghi DNS đang trỏ về IP này, có thể không liên quan tới chủ sở hữu hiện tại.</div></div>`);
+        }
+        if (vulnsTotal > 0) {
+            const cveRow = (v) => {
+                const pills = [];
+                if (v.kev) pills.push(`<span title="Có trong danh mục Known Exploited Vulnerabilities của CISA: đã có bằng chứng bị khai thác ngoài đời" style="${palettes.danger}padding:1px 7px;border-radius:10px;font-size:0.68rem;font-weight:700;">KEV</span>`);
+                if (v.ransomware) pills.push(`<span title="CISA ghi nhận CVE này đã được dùng trong chiến dịch ransomware" style="${palettes.danger}padding:1px 7px;border-radius:10px;font-size:0.68rem;">ransomware</span>`);
+                const epss = v.epss === null || v.epss === undefined || v.epss === '' ? null : Number(v.epss);
+                if (epss !== null && Number.isFinite(epss) && epss >= 0 && epss <= 1) pills.push(`<span title="EPSS (FIRST): xác suất bị khai thác trong 30 ngày tới" style="color:var(--text-muted);font-size:0.7rem;">EPSS ${(epss * 100).toFixed(epss >= 0.1 ? 0 : 1)}%</span>`);
+                return `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><a href="https://nvd.nist.gov/vuln/detail/${v.id}" target="_blank" rel="noopener" style="${mono}font-size:0.78rem;color:var(--accent);text-decoration:none;">${esc(v.id)}</a>${pills.join('')}</div>`;
+            };
+            const kevLine = kevLoaded
+                ? (kevCount > 0 ? `${kevCount} thuộc danh mục KEV của CISA` : 'không có CVE nào thuộc danh mục KEV của CISA')
+                : 'chưa đối chiếu KEV và EPSS (dữ liệu lỗ hổng cục bộ chưa nạp xong)';
+            sections.push(`<div>${heading(`${vulnsTotal} CVE suy ra từ phiên bản phần mềm · ${kevLine}`)}<div style="display:flex;flex-direction:column;gap:4px;">${shownVulns.map(cveRow).join('')}${vulnsTotal > shownVulns.length ? `<div style="font-size:0.72rem;color:var(--text-muted);">+${vulnsTotal - shownVulns.length} CVE khác${hostUrl ? ' (xem đầy đủ trên Shodan)' : ''}</div>` : ''}</div><div style="font-size:0.72rem;color:var(--text-muted);margin-top:4px;">CVE suy ra từ phiên bản phần mềm trong banner, chưa xác nhận khai thác được: bản đã vá ngược của các bản phân phối Linux vẫn có thể bị liệt kê. Xếp KEV trước, rồi EPSS cao.</div></div>`);
+        }
+        return `<div style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <span style="${mono}font-size:1rem;font-weight:700;color:var(--text-main);">${esc(data.ip || '')}</span>
+                ${badge(`${portsTotal} cổng mở`, '#94a3b8')}
+                ${kevCount > 0 ? badge(`${kevCount} CVE thuộc KEV`, '#ef4444') : ''}
+            </div>
+            <div style="font-size:0.78rem;color:var(--text-muted);">Dịch vụ đang mở ra Internet theo lần quét gần nhất của Shodan. Đây là dữ liệu phơi bày dịch vụ, không phải đánh giá độc hại.</div>
+            ${sections.join('')}
+            ${hostUrl ? `<div style="font-size:0.78rem;"><a href="${attr(hostUrl)}" target="_blank" rel="noopener" style="color:var(--accent);">Xem IP này trên Shodan</a></div>` : ''}
+            ${credit}
+        </div>`;
+    };
     const renderCriminalIP = (data) => {
         if (!data) return renderNoData('Không có dữ liệu Criminal IP');
         if (data.error) return renderError(data.error);
@@ -54870,6 +54977,10 @@ const renderVtExtendedInfo = (data) => {
         if (data.criminalip) {
             hasData = true;
             wrapper.appendChild(createIntelCard('Criminal IP', 'fa-solid fa-fingerprint', renderCriminalIP(data.criminalip)));
+        }
+        if (data.internetdb) {
+            hasData = true;
+            wrapper.appendChild(createIntelCard('Shodan InternetDB', 'fa-solid fa-door-open', renderInternetDB(data.internetdb)));
         }
 
 

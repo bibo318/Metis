@@ -10,6 +10,7 @@ Where a feature has an API route, the route is named so that you can call it wit
 - [Local reputation feeds: age and confidence](#local-reputation-feeds-age-and-confidence)
 - [Warninglists (known-noise context)](#warninglists-known-noise-context)
 - [Known files (CIRCL hashlookup)](#known-files-circl-hashlookup)
+- [Internet exposure (Shodan InternetDB)](#internet-exposure-shodan-internetdb)
 - [Sightings (seen in your network)](#sightings-seen-in-your-network)
 - [Bulk lookup](#bulk-lookup)
 - [AI triage of one indicator](#ai-triage-of-one-indicator)
@@ -99,6 +100,25 @@ A match is context, not a verdict: CIRCL itself says that a match does not tell 
 - **A `KnownMalicious` entry** (for example `malshare.com`): it only says the hash also appears in that source, and ordinary files carry it too (a 1x1 GIF, a plain text file). On a file with trust above 50 it is shown on the card and in the signal text, and the file still counts as known. On a file with lower trust it is a weak signal of weight 0.1 (*Tín hiệu yếu*); it never makes *Đáng ngờ* or *Độc hại* on its own.
 
 Legitimate tools that attackers abuse (administration and penetration-testing tools) can also sit in known-file databases, so treat a known file as a reason to look at the other sources, not as a green light.
+
+## Internet exposure (Shodan InternetDB)
+
+For public IP addresses, the *Shodan InternetDB* source asks the free [Shodan InternetDB](https://internetdb.shodan.io/) service what Shodan last saw on that address: open ports, recognised software (CPE), host names, Shodan's own tags and the CVEs that follow from the software versions. It needs no API key and is listed with the other IP sources, so you pick it on the search page like any of them (untick *Shodan InternetDB* to leave it out). Only the IP address is sent, to `internetdb.shodan.io`. Private, loopback, link-local and other reserved addresses are never sent: the card says so and no request is made. Shodan refreshes the data about once a week; Metis keeps an answer in memory for a day (an address Shodan does not know for 30 minutes) and never caches an error.
+
+```bash
+curl -X POST http://127.0.0.1:9999/api/query/ip \
+  -H "Content-Type: application/json" \
+  -d '{"indicator": "8.8.8.8", "sources": ["internetdb"]}'
+```
+
+The answer is under the `internetdb` key: `found`, `ports`, `cpes`, `hostnames`, `tags`, `vulns` (each with a `*_total` count, because long lists are cut at 200 ports, 60 software entries, 50 host names, 30 tags and 300 CVEs) and a `host_url` that opens the address on shodan.io. An address Shodan has nothing on returns `found: false`, which means no open port was seen, not that the address is safe.
+
+What to keep in mind when reading the card:
+
+- **It describes exposure, not intent.** The verdict banner does not use this source. In a check against 105 addresses that Feodo Tracker, Emerging Threats and CINS list as malicious, none carried a `malware`, `compromised` or `c2` tag, so a missing tag proves nothing, and open ports on their own say nothing about who runs the machine. Ports for administration or databases (RDP, SMB, Telnet, MySQL, Redis, MongoDB and similar) are highlighted because they are rarely meant to face the Internet, and a `compromised`, `malware` or `c2` tag is highlighted if Shodan ever sets one.
+- **The CVE list is a guess from banners.** Shodan matches the software version it saw against known CVEs; a distribution that back-ports fixes (most Linux distributions do) can still be listed, so a CVE here is a lead to verify, not proof that the host is exploitable. Metis sorts the list with data it already has locally and makes no extra request: CVEs in the CISA Known Exploited Vulnerabilities catalogue first (with a *ransomware* label when CISA records ransomware use), then by EPSS score, then newest first. Until that local data has loaded, the card says it has not cross-checked instead of claiming that no CVE is exploited.
+- **Host names can belong to someone else.** They come from DNS records that point at the address, and a domain can point at an address it does not own (or an address can move between customers and keep old names), so the card lists the names with a reminder instead of presenting them as the owner of the address.
+- **Licence.** InternetDB is free for non-commercial use; Shodan asks for an enterprise licence from anyone who uses it to make money. The card says so, and the data is attributed to Shodan. If your organisation falls on the commercial side, leave the source unticked or get the licence.
 
 ## Sightings (seen in your network)
 

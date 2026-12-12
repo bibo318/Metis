@@ -223,6 +223,7 @@ SOURCE_CAPABILITIES = {
                    "url": False, "keyword": False, "infra": False, "passive_only": True, "submission": False},
     "feodotracker": {"label": "Feodo Tracker", "key": None, "icon": "fa-solid fa-spider", "category": "botnet_c2", "requires_api_key": False, "optional_api_key": False, "hash": False, "domain": False, "ip": True, "url": False, "keyword": False, "threat_actor": False, "infra": False, "passive_only": True, "submission": False},
     "circl_hashlookup": {"label": "CIRCL hashlookup", "key": None, "icon": "fa-solid fa-file-circle-check", "category": "known_files", "requires_api_key": False, "optional_api_key": False, "hash": True, "domain": False, "ip": False, "url": False, "keyword": False, "threat_actor": False, "infra": False, "passive_only": True, "submission": False},
+    "internetdb": {"label": "Shodan InternetDB", "key": None, "icon": "fa-solid fa-door-open", "category": "internet_infrastructure", "requires_api_key": False, "optional_api_key": False, "hash": False, "domain": False, "ip": True, "url": False, "keyword": False, "threat_actor": False, "infra": False, "passive_only": True, "submission": False},
     "yara_forge": {"label": "Local Yara Rules", "key": None, "icon": "fa-solid fa-code", "category": "local_rules", "hash": True, "domain": False, "ip": False, "url": False, "keyword": True, "infra": False},
     "ransomlook": {"label": "RansomLook.io", "key": None, "icon": "fa-solid fa-magnifying-glass-dollar", "category": "ransomware", "hash": False, "domain": False, "ip": False, "url": False, "keyword": True, "threat_actor": True, "ransomware_group": True, "ransomware_victim": True, "infra": False},
     "rwlive": {"label": "Ransomware.live", "key": "rwlive", "icon": "fa-solid fa-heart-pulse", "category": "ransomware", "hash": False, "domain": True, "ip": False, "url": False, "keyword": True, "threat_actor": True, "ransomware_group": True, "ransomware_victim": True, "country": True, "sector": True, "yara": True, "kql": False, "infra": False, "api_pro": True, "victim_details": True, "iocs": True, "ransom_notes": True, "negotiations": True, "statistics": True},
@@ -10962,6 +10963,7 @@ def do_ip_intel(ip: str, vt_key: str = "", abusech_key: str = "", otx_key: str =
         if inc("leakix") and leakix_key: futures["leakix"] = executor.submit(query_leakix_host, ip, leakix_key)
         if inc("phishstats"): futures["phishstats"] = executor.submit(query_phishstats_ip, ip, phishstats_key)
         if inc("feodotracker"): futures["feodotracker"] = executor.submit(query_feodotracker_ip, ip)
+        if inc("internetdb"): futures["internetdb"] = executor.submit(query_internetdb_ip, ip)
         if inc("criminalip") and (criminalip_key or has_server_key("criminalip")): futures["criminalip"] = executor.submit(query_criminalip_ip, ip, criminalip_key)
         if inc("misp"): futures["misp"] = executor.submit(query_misp_ioc, ip, "ip", misp_url, misp_key, misp_verify_ssl)
         if inc("sans"): futures["sans"] = executor.submit(query_sans_ip, ip)
@@ -14514,50 +14516,188 @@ def query_circl_hashlookup(file_hash: str) -> Dict[str, Any]:
     return out
 
 
+# ---------------------------------------------------------------------------
+# Shodan InternetDB — cổng mở, CPE, tên máy chủ, thẻ và CVE của một IP công khai. Không cần khóa.
+# Giấy phép: miễn phí cho mục đích phi thương mại; dùng để kiếm tiền thì Shodan yêu cầu giấy phép doanh nghiệp (thẻ kết quả và docs đều ghi rõ).
+# Dữ liệu cập nhật mỗi tuần một lần: đây là ảnh chụp cũ, không phải trạng thái hiện tại của máy chủ.
+# Đã quan sát trên dữ liệu thật: (1) IP riêng vẫn có thể trả dữ liệu của MỘT máy khác trên Internet (10.0.0.1 trả cổng 161/500/1701/4500),
+# nên mã không bao giờ gửi địa chỉ không công khai đi; (2) `vulns` suy ra từ phiên bản dịch vụ trong banner chứ không xác nhận khai thác được
+# (một OpenSSH 9.6 trơn cũng kéo theo hàng chục CVE, và số CVE có thể tới 6 chữ số: CVE-2026-106552); (3) `cpes` có chuỗi mã hóa phần trăm
+# ("joomla%21"), `hostnames` gồm cả tên miền khác đang trỏ về IP (8.8.8.8 kèm một tên không liên quan), `tags` không có thứ tự cố định;
+# (4) 404 nghĩa là "không có thông tin" và rất thường gặp (9/31 IP trong mẫu thử).
+# ---------------------------------------------------------------------------
+INTERNETDB_BASE = "https://internetdb.shodan.io/"
+INTERNETDB_HOST_PAGE = "https://www.shodan.io/host/"
+_INTERNETDB_CVE = re.compile(r"^!?(CVE-\d{4}-\d{4,9})$", re.IGNORECASE)
+_INTERNETDB_CPE = re.compile(r"^cpe:/([aoh]):([^:]*):([^:]*)(?::([^:]*))?", re.IGNORECASE)
+_INTERNETDB_TAG = re.compile(r"^[a-z0-9][a-z0-9_.+-]{0,39}$")
+_INTERNETDB_HOSTNAME = re.compile(r"^[a-z0-9_.-]{1,253}$")
+_INTERNETDB_LIMITS = {"ports": 200, "cpes": 60, "hostnames": 50, "tags": 30, "vulns": 300}
 
 
+def _internetdb_clean(value: Any, limit: int) -> str:
+    """Giải mã phần trăm một lần, bỏ ký tự điều khiển, gộp khoảng trắng và cắt ngắn: chuỗi từ bên ngoài chỉ được phép hiển thị."""
+    if not isinstance(value, str):
+        return ""
+    text = re.sub(r"[\x00-\x1f\x7f]", " ", urllib.parse.unquote(value))
+    return re.sub(r"\s+", " ", text).strip()[:limit]
 
 
+def _internetdb_ports(value: Any) -> List[int]:
+    ports = set()
+    for item in value if isinstance(value, list) else []:
+        if isinstance(item, bool):
+            continue
+        if isinstance(item, int):
+            number = item
+        elif isinstance(item, str) and item.isdigit():
+            number = int(item)
+        else:
+            continue
+        if 1 <= number <= 65535:
+            ports.add(number)
+    return sorted(ports)
 
 
+def _internetdb_cpes(value: Any) -> List[Dict[str, str]]:
+    """CPE 2.2 dạng URI ("cpe:/a:openbsd:openssh:8.0") thành {part, vendor, product, version}; trùng và dòng không đọc được bị bỏ."""
+    out: List[Dict[str, str]] = []
+    seen = set()
+    for item in value if isinstance(value, list) else []:
+        match = _INTERNETDB_CPE.match(item.strip()) if isinstance(item, str) else None
+        if not match:
+            continue
+        part, vendor, product, version = match.group(1).lower(), match.group(2), match.group(3), match.group(4) or ""
+        row = {"part": part, "vendor": _internetdb_clean(vendor, 60), "product": _internetdb_clean(product, 60),
+               "version": _internetdb_clean(version, 40)}
+        # Khóa so sánh bỏ dấu câu và hoa/thường: dữ liệu thật có cả "joomla" lẫn "joomla%21" ("Joomla!") cho cùng một sản phẩm.
+        key = (part, re.sub(r"[^a-z0-9]+", "", row["vendor"].lower()), re.sub(r"[^a-z0-9]+", "", row["product"].lower()), row["version"].lower())
+        if (not row["vendor"] and not row["product"]) or key in seen:
+            continue
+        seen.add(key)
+        out.append(row)
+    return out
 
 
+def _internetdb_hostnames(value: Any) -> List[str]:
+    out: List[str] = []
+    for item in value if isinstance(value, list) else []:
+        name = item.strip().lower().rstrip(".") if isinstance(item, str) else ""
+        if name and _INTERNETDB_HOSTNAME.match(name) and name not in out:
+            out.append(name)
+    return out
 
 
+def _internetdb_tags(value: Any) -> List[str]:
+    return sorted({t.strip().lower() for t in (value if isinstance(value, list) else [])
+                   if isinstance(t, str) and _INTERNETDB_TAG.match(t.strip().lower())})
 
 
+def _internetdb_vulns(value: Any) -> List[str]:
+    out: List[str] = []
+    for item in value if isinstance(value, list) else []:
+        match = _INTERNETDB_CVE.match(item.strip()) if isinstance(item, str) else None
+        if match and match.group(1).upper() not in out:
+            out.append(match.group(1).upper())
+    return out
 
 
+def _internetdb_rank_vulns(cves: List[str]) -> tuple:
+    """Gắn cờ KEV (CISA) và điểm EPSS từ dữ liệu pocindex đã nạp sẵn trong bộ nhớ (không gọi mạng), rồi xếp CVE đáng lo nhất lên trước:
+    đang bị khai thác (KEV) trước, rồi EPSS giảm dần, rồi CVE mới hơn. Trả (danh sách, số CVE thuộc KEV, danh mục KEV đã nạp chưa)."""
+    kev: Dict[str, Any] = {}
+    epss: Dict[str, Any] = {}
+    try:
+        import pocindex_mod
+        kev = pocindex_mod.state.get("kev") or {}
+        epss = pocindex_mod.state.get("epss") or {}
+    except Exception:
+        pass
+    rows: List[Dict[str, Any]] = []
+    for cve in cves:
+        entry = kev.get(cve)
+        pair = epss.get(cve)
+        in_kev = cve in kev          # thuộc danh mục là đủ, không phụ thuộc bản ghi có nội dung hay không
+        score = None
+        if isinstance(pair, (list, tuple)) and pair and not isinstance(pair[0], bool):
+            try:
+                score = float(pair[0])
+            except (TypeError, ValueError):
+                score = None
+        if score is not None and not 0.0 <= score <= 1.0:
+            score = None
+        ransomware = isinstance(entry, dict) and str(entry.get("known_ransomware_campaign_use") or "").strip().lower() == "known"
+        rows.append({"id": cve, "kev": in_kev, "ransomware": ransomware,
+                     "epss": round(score, 5) if score is not None else None})
+
+    def order(row: Dict[str, Any]) -> tuple:
+        _, year, number = row["id"].split("-")
+        return (not row["kev"], -(row["epss"] or 0.0), -int(year), -int(number))
+
+    rows.sort(key=order)
+    return rows, sum(1 for r in rows if r["kev"]), bool(kev)
 
 
+def _internetdb_present(record: Dict[str, Any]) -> Dict[str, Any]:
+    """Bản trả về cho người dùng: đối chiếu KEV/EPSS ở mỗi lần đọc (không đóng băng trong cache), không đụng vào bản đã lưu."""
+    if not isinstance(record.get("vulns"), list):
+        return record
+    vulns, kev_count, catalog_loaded = _internetdb_rank_vulns(record["vulns"])
+    return {**record, "vulns": vulns, "kev_count": kev_count, "kev_catalog_loaded": catalog_loaded}
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+def query_internetdb_ip(ip: str) -> Dict[str, Any]:
+    """Tra một IP công khai trong Shodan InternetDB. Địa chỉ riêng, loopback hay dành riêng không bao giờ bị gửi đi (found=False, skipped=True);
+    không có thông tin (HTTP 404) là found=False."""
+    label = "Shodan InternetDB"
+    address = normalize_ip(ip) if isinstance(ip, str) else ""
+    if not address:
+        return {"error": f"{label}: a valid IP address is required."}
+    base = {"source": label, "ip": address, "service_url": INTERNETDB_BASE}
+    if get_ip_scope(address) != "public":
+        return {**base, "found": False, "skipped": True,
+                "message": "Only public IP addresses are looked up: private, loopback and reserved addresses are never sent to Shodan InternetDB."}
+    cache_key = f"internetdb:{address}"
+    cached = _b3_get(cache_key)
+    if cached is not None:
+        return _internetdb_present(cached)
+    try:
+        resp = requests.get(f"{INTERNETDB_BASE}{address}", timeout=15,
+                            headers={"User-Agent": "Metis-InternetDB/1.0", "Accept": "application/json"})
+    except requests.exceptions.Timeout:
+        return {"error": f"{label}: timed out"}
+    except Exception as e:
+        return {"error": f"{label}: request failed ({type(e).__name__})"}
+    if resp.status_code == 404:
+        out = {**base, "found": False,
+               "message": "Shodan InternetDB has no information for this IP (no open ports seen). That does not make it safe."}
+        _b3_set(cache_key, out, B3_TTL["miss"])
+        return out
+    if resp.status_code != 200:
+        return _b3_http_error(label, resp.status_code)
+    try:
+        raw = resp.json()
+    except ValueError:
+        return {"error": f"{label}: malformed response"}
+    if not isinstance(raw, dict):
+        return {"error": f"{label}: unexpected response shape"}
+    ports = _internetdb_ports(raw.get("ports"))
+    cpes = _internetdb_cpes(raw.get("cpes"))
+    hostnames = _internetdb_hostnames(raw.get("hostnames"))
+    tags = _internetdb_tags(raw.get("tags"))
+    vulns = _internetdb_vulns(raw.get("vulns"))
+    out = {
+        **base,
+        "found": True,
+        "host_url": f"{INTERNETDB_HOST_PAGE}{address}",
+        "ports": ports[:_INTERNETDB_LIMITS["ports"]], "ports_total": len(ports),
+        "cpes": cpes[:_INTERNETDB_LIMITS["cpes"]], "cpes_total": len(cpes),
+        "hostnames": hostnames[:_INTERNETDB_LIMITS["hostnames"]], "hostnames_total": len(hostnames),
+        "tags": tags[:_INTERNETDB_LIMITS["tags"]],
+        "vulns": vulns[:_INTERNETDB_LIMITS["vulns"]], "vulns_total": len(vulns),
+    }
+    _b3_set(cache_key, out, B3_TTL["long"])
+    return _internetdb_present(out)
 
 
 def _cc_collection() -> tuple:
