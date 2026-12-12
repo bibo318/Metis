@@ -280,36 +280,59 @@ def create_user(username: str, password: str, role: str = "analyst") -> Dict[str
     user_id = secrets.token_hex(8)
     now = int(time.time())
 
-    with get_db_connection() as conn:
-        conn.execute(
-            "INSERT INTO users (id, username, password_hash, salt, role, is_active, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)",
-            (user_id, username, pw_hash, salt.hex(), role, now)
-        )
-        conn.commit()
+    try:
+        with get_db_connection() as conn:
+            conn.execute(
+                "INSERT INTO users (id, username, password_hash, salt, role, is_active, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)",
+                (user_id, username, pw_hash, salt.hex(), role, now)
+            )
+            conn.commit()
+    except sqlite3.IntegrityError as e:
+        if "unique" in str(e).lower():
+            raise ValueError("Tên người dùng đã tồn tại.") from None
+        raise
 
     return {"id": user_id, "username": username, "role": role, "created_at": now}
 
 
+_DUMMY_SALT = b"\x00" * 16
+
+
+def _spend_hashing_time(raw_password: bytes) -> None:
+    """Nhánh không có người dùng tốn cùng công băm như nhánh sai mật khẩu, để thời gian phản hồi không lộ tên đăng nhập nào tồn tại."""
+    hashlib.pbkdf2_hmac("sha256", raw_password, _DUMMY_SALT, _PBKDF2_ITERATIONS)
+    hashlib.pbkdf2_hmac("sha256", raw_password, _DUMMY_SALT, _PBKDF2_ITERATIONS_LEGACY)
+
+
 def authenticate_user(username: str, password: str) -> Optional[Dict[str, Any]]:
     username = username.strip().lower()
+    raw_password = password.encode("utf-8")
     with get_db_connection() as conn:
         row = conn.execute(
             "SELECT * FROM users WHERE username = ? AND is_active = 1", (username,)
         ).fetchone()
         if not row:
+            _spend_hashing_time(raw_password)
             return None
         salt = bytes.fromhex(row["salt"])
-        # Lazy migration: thử 210k trước, fallback 120k cho passwords cũ
-        h_new = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, _PBKDF2_ITERATIONS).hex()
-        h_old = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, _PBKDF2_ITERATIONS_LEGACY).hex()
-        matched = hmac.compare_digest(row["password_hash"], h_new) or hmac.compare_digest(row["password_hash"], h_old)
-        if matched:
-            now = int(time.time())
+        stored = row["password_hash"]
+        current = hashlib.pbkdf2_hmac("sha256", raw_password, salt, _PBKDF2_ITERATIONS).hex()
+        matched = hmac.compare_digest(stored, current)
+        upgrade = False
+        if not matched:
+            # Mã băm cũ (120k vòng) vẫn đăng nhập được, rồi được ghi lại bằng mã băm hiện hành: lần sau chỉ tốn một lần băm.
+            legacy = hashlib.pbkdf2_hmac("sha256", raw_password, salt, _PBKDF2_ITERATIONS_LEGACY).hex()
+            matched = upgrade = hmac.compare_digest(stored, legacy)
+        if not matched:
+            return None
+        now = int(time.time())
+        if upgrade:
+            conn.execute("UPDATE users SET password_hash = ?, last_login = ? WHERE id = ?", (current, now, row["id"]))
+        else:
             conn.execute("UPDATE users SET last_login = ? WHERE id = ?", (now, row["id"]))
-            conn.commit()
-            return {"id": row["id"], "username": row["username"], "role": row["role"],
-                    "created_at": row["created_at"], "last_login": now}
-    return None
+        conn.commit()
+        return {"id": row["id"], "username": row["username"], "role": row["role"],
+                "created_at": row["created_at"], "last_login": now}
 
 
 def list_users() -> List[Dict[str, Any]]:
