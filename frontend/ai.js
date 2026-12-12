@@ -3678,7 +3678,7 @@
 
             </div>
 
-            <iframe class="report-viewer-frame" id="report-viewer-iframe" sandbox="allow-same-origin allow-scripts allow-modals allow-downloads"></iframe>
+            <iframe class="report-viewer-frame" id="report-viewer-iframe"></iframe>
 
         `;
 
@@ -3688,7 +3688,13 @@
 
         if (iframe) {
 
-            iframe.srcdoc = htmlContent;
+            // Dữ liệu trong báo cáo không tin cậy (case, kết quả mô hình AI, nhà cung cấp): báo cáo vẫn chạy script của chính nó
+            // nhưng ở origin mờ (KHÔNG có allow-same-origin) nên không đọc được token đăng nhập của Metis, và CSP chặn kết nối ra ngoài.
+            const exporter = window.MetisExport || {};
+            iframe.setAttribute('sandbox', exporter.REPORT_SANDBOX || 'allow-scripts allow-modals allow-downloads');
+            iframe.setAttribute('allow', 'clipboard-write');
+            iframe.setAttribute('referrerpolicy', 'no-referrer');
+            iframe.srcdoc = typeof exporter.withReportCsp === 'function' ? exporter.withReportCsp(htmlContent) : htmlContent;
 
         }
 
@@ -3705,9 +3711,15 @@
 
 
         // Báo cáo đã được tải về kèm token ở trên: mở lại bản đó, không gọi lại API bằng window.open (không có token).
+        // Mở thẳng Blob của báo cáo thì script chạy với origin của Metis (đọc được token): phải đi qua bản bọc cách ly.
         document.getElementById('report-modal-open-tab')?.addEventListener('click', () => {
 
-            window.open(blobUrl, '_blank', 'noopener');
+            try {
+                if (typeof window.MetisExport?.openReport !== 'function') throw new Error('mô-đun xuất chưa nạp');
+                window.MetisExport.openReport(htmlContent, filename || 'mantis_report.html');
+            } catch (err) {
+                notify(`Open in new tab failed: ${err.message}`);
+            }
 
         });
 

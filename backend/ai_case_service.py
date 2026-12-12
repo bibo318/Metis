@@ -4198,14 +4198,36 @@ Key IOCs: {", ".join([str(o.get('value')) for o in observations[:6]])}
             if (btn) btn.classList.toggle('active-toggle', isDefanged);
         }}
 
+        // navigator.clipboard chi co o ngu canh an toan (HTTPS/localhost) ma Metis hay chay qua http trong mang noi bo.
+        function writeClipboard(text) {{
+            if (navigator.clipboard && window.isSecureContext) {{
+                return navigator.clipboard.writeText(text);
+            }}
+            return new Promise((resolve, reject) => {{
+                const area = document.createElement('textarea');
+                area.value = text;
+                area.setAttribute('readonly', '');
+                area.style.cssText = 'position:fixed;top:0;left:0;opacity:0;';
+                document.body.appendChild(area);
+                area.select();
+                try {{
+                    if (document.execCommand('copy')) resolve(); else reject(new Error('copy failed'));
+                }} catch (err) {{
+                    reject(err);
+                }} finally {{
+                    document.body.removeChild(area);
+                }}
+            }});
+        }}
+
         function copyText(text, btn) {{
-            navigator.clipboard.writeText(text).then(() => {{
+            writeClipboard(text).then(() => {{
                 if (btn) {{
                     const old = btn.innerHTML;
                     btn.innerHTML = '<i class="fa-solid fa-check" style="color:var(--success);"></i>';
                     setTimeout(() => {{ btn.innerHTML = old; }}, 1400);
                 }}
-            }});
+            }}).catch(() => {{ alert('Could not copy to the clipboard.'); }});
         }}
 
         // Gia tri IOC lay tu data-raw cua o (thuoc tinh HTML), KHONG bao gio dung vao ma JS.
@@ -4216,9 +4238,9 @@ Key IOCs: {", ".join([str(o.get('value')) for o in observations[:6]])}
 
         function copyBrief() {{
             const brief = document.getElementById('raw-brief-data')?.textContent || '';
-            navigator.clipboard.writeText(brief.trim()).then(() => {{
+            writeClipboard(brief.trim()).then(() => {{
                 alert('Executive incident brief copied to clipboard!');
-            }});
+            }}).catch(() => {{ alert('Could not copy to the clipboard.'); }});
         }}
 
         // Setup download href dynamically

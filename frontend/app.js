@@ -75746,7 +75746,9 @@ if (data.misp) {
 
 
                                 // Báo cáo đã tải về kèm token ở trên; mở lại bản đó vì window.open(API) không gửi Authorization.
-                                window.open(URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' })), '_blank', 'noopener');
+                                // Dữ liệu trong báo cáo không tin cậy: không mở thẳng Blob (cùng origin với Metis, script đọc được token).
+                                if (typeof window.MetisExport?.openReport !== 'function') throw new Error('mô-đun xuất chưa nạp');
+                                window.MetisExport.openReport(html, b.dataset.url.split('/').pop());
 
 
 

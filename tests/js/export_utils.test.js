@@ -265,12 +265,12 @@ function fakeTab() {
 
 const htmlResponse = (html) => ({ ...response(), text: async () => html });
 
-test('openHtml: mở tab ngay lúc bấm (trước khi chờ mạng), tải bằng fetch rồi trỏ tab sang Blob UTF-8', async () => {
+test('openHtml: mở tab ngay lúc bấm (trước khi chờ mạng), tải bằng fetch rồi trỏ tab sang Blob UTF-8 đã bọc cách ly', async () => {
     const tab = fakeTab();
     let release;
     const gate = new Promise((resolve) => { release = resolve; });
     const html = '<!doctype html><title>Báo cáo</title><p>tiếng Việt: đáng ngờ</p>';
-    const { api, fetchCalls, opened, blobs } = load({
+    const { api, fetchCalls, opened, blobs, builtDocs } = load({
         openImpl: () => tab,
         fetchImpl: async () => { await gate; return htmlResponse(html); },
     });
@@ -291,7 +291,12 @@ test('openHtml: mở tab ngay lúc bấm (trước khi chờ mạng), tải bằ
     assert.strictEqual(opened.length, 1, 'không mở thêm tab thứ hai');
     assert.strictEqual(tab.closed, false);
     assert.strictEqual(blobs[0].type, 'text/html;charset=utf-8', 'thiếu charset thì tiếng Việt bị đọc sai');
-    assert.strictEqual(await blobs[0].text(), html);
+    // Báo cáo không được mở thẳng bằng Blob (cùng origin với Metis, script đọc được token): nó nằm trong srcdoc của iframe cách ly.
+    assert.ok(!(await blobs[0].text()).startsWith(html), 'Blob không phải HTML trần của báo cáo');
+    const { frame, csp } = reportFrame(builtDocs[0]);
+    assert.strictEqual(frame.attrs.srcdoc, html);
+    assert.strictEqual(csp.attrs.content, api.REPORT_CSP);
+    assert.strictEqual(builtDocs[0].title, 'mantis_report_7.html');
 });
 
 test('openHtml: lỗi HTTP đóng tab trống và báo thông báo của backend, không tạo Blob', async () => {
@@ -358,6 +363,134 @@ test('openHtml: không thu hồi Blob ngay (tab còn tải lại được), ch�
     assert.deepStrictEqual(revoked, [], 'đủ 20 Blob vẫn giữ nguyên');
     for (let i = 0; i < 3; i += 1) hrefs.push(await api.openHtml('/api/ai/reports/x.html'));
     assert.deepStrictEqual(Array.from(revoked), hrefs.slice(0, 3), 'bỏ theo thứ tự cũ nhất trước');
+});
+
+// ── Báo cáo AI: script của chính nó chạy được nhưng ở origin mờ, không đọc được token ─────────
+
+// Bỏ chú thích khối và chú thích cả dòng: chú thích được phép giải thích vì sao một thứ bị cấm, kiểm tra chỉ áp dụng cho mã.
+function stripComments(text) {
+    return String(text).replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]*\/\/.*$/gm, '');
+}
+
+function reportFrame(doc) {
+    const frame = doc.body.children.find((n) => n.tag === 'iframe');
+    const csp = doc.head.children.find((n) => n.tag === 'meta' && n.attrs['http-equiv'] === 'Content-Security-Policy');
+    return { frame, csp };
+}
+
+test('báo cáo AI: sandbox cho script/tải về/in nhưng KHÔNG BAO GIỜ có allow-same-origin (nếu có thì đọc được token)', () => {
+    const { api } = load();
+    const tokens = api.REPORT_SANDBOX.split(/\s+/);
+    for (const needed of ['allow-scripts', 'allow-modals', 'allow-downloads']) assert.ok(tokens.includes(needed), needed);
+    assert.ok(!tokens.includes('allow-same-origin'));
+    assert.ok(!tokens.includes('allow-top-navigation') && !tokens.includes('allow-forms'));
+    // Người gọi có cố bật lại cũng không được: buildIsolatedPage bỏ allow-same-origin.
+    const { api: a2, builtDocs } = load();
+    a2.buildIsolatedPage('<p>x</p>', "default-src 'none'", 't', 'allow-scripts allow-same-origin allow-modals');
+    assert.strictEqual(reportFrame(builtDocs[0]).frame.attrs.sandbox, 'allow-scripts allow-modals');
+});
+
+test('báo cáo AI: CSP chặn mọi kết nối ra ngoài và chỉ cho tải CSS/font từ cdnjs', () => {
+    const { api } = load();
+    const directives = Object.fromEntries(api.REPORT_CSP.split(';').map((d) => d.trim().split(/\s+/)).map(([k, ...v]) => [k, v]));
+    assert.deepStrictEqual(directives['default-src'], ["'none'"]);
+    assert.deepStrictEqual(directives['connect-src'], ["'none'"], 'script độc không được gửi dữ liệu ra ngoài');
+    assert.deepStrictEqual(directives['form-action'], ["'none'"]);
+    assert.deepStrictEqual(directives['base-uri'], ["'none'"]);
+    assert.deepStrictEqual(directives['img-src'], ['data:'], 'ảnh từ máy chủ ngoài dùng làm beacon');
+    assert.deepStrictEqual(directives['style-src'], ["'unsafe-inline'", 'https://cdnjs.cloudflare.com']);
+    assert.deepStrictEqual(directives['font-src'], ['https://cdnjs.cloudflare.com', 'data:']);
+    for (const [name, values] of Object.entries(directives)) {
+        assert.ok(!values.some((v) => v === '*' || v === 'http:' || v === 'https:'), `${name} quá rộng`);
+    }
+});
+
+test('báo cáo AI: nút Mở tab mới dùng cùng CSP/sandbox với route của backend (không lệch nhau)', () => {
+    const { api } = load();
+    const main = read('backend', 'main.py');
+    const block = main.match(/AI_REPORT_HEADERS = \{\s*"Content-Security-Policy": \(([\s\S]*?)\),\s*"X-Content-Type-Options"/);
+    assert.ok(block, 'không thấy AI_REPORT_HEADERS trong backend/main.py');
+    const header = [...block[1].matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]).join('');
+    const directives = header.split(';').map((d) => d.trim()).filter(Boolean);
+    const sandbox = directives.find((d) => /^sandbox\b/.test(d));
+    assert.ok(sandbox, 'header của backend phải có directive sandbox (mở thẳng URL báo cáo cũng cách ly)');
+    assert.deepStrictEqual(sandbox.split(/\s+/).slice(1).sort(), api.REPORT_SANDBOX.split(/\s+/).sort());
+    assert.ok(!/allow-same-origin/.test(header));
+    // <meta> không hỗ trợ sandbox và frame-ancestors: phần còn lại phải giống hệt.
+    const rest = directives.filter((d) => !/^(sandbox|frame-ancestors)\b/.test(d)).join('; ');
+    assert.strictEqual(rest, api.REPORT_CSP);
+    assert.match(header, /frame-ancestors 'self'/);
+});
+
+test('withReportCsp: chèn CSP ngay sau <head> (trước mọi nội dung khác); không có <head> thì chèn ở đầu', () => {
+    const { api } = load();
+    const tag = `<meta http-equiv="Content-Security-Policy" content="${api.REPORT_CSP}">`;
+    const out = api.withReportCsp('<!DOCTYPE html>\n<html>\n<head>\n<meta charset="UTF-8"><title>x</title></head><body></body></html>');
+    assert.ok(out.includes(`<head>${tag}\n<meta charset="UTF-8">`), out.slice(0, 200));
+    assert.strictEqual(api.withReportCsp('<p>không có head</p>'), `${tag}<p>không có head</p>`);
+    assert.strictEqual(out.split(tag).length - 1, 1);
+});
+
+test('openReport: báo cáo có sẵn trong bộ nhớ mở ngay ở tab mới trong cú bấm, không gọi mạng', () => {
+    const tab = fakeTab();
+    const { api, fetchCalls, opened, blobs, builtDocs } = load({ openImpl: () => tab, fetchImpl: async () => { throw new Error('không được gọi'); } });
+    const href = api.openReport('<p>Báo cáo</p>', 'case.html');
+    assert.deepStrictEqual(Array.from(opened[0]), ['', '_blank']);
+    assert.strictEqual(tab.opener, null);
+    assert.strictEqual(fetchCalls.length, 0);
+    assert.deepStrictEqual(tab.replaced, [href]);
+    assert.strictEqual(blobs[0].type, 'text/html;charset=utf-8');
+    assert.strictEqual(reportFrame(builtDocs[0]).frame.attrs.srcdoc, '<p>Báo cáo</p>');
+    assert.strictEqual(reportFrame(builtDocs[0]).frame.attrs.sandbox, api.REPORT_SANDBOX);
+    assert.strictEqual(reportFrame(builtDocs[0]).frame.attrs.allow, 'clipboard-write');
+});
+
+test('openReport: trình duyệt chặn popup (window.open trả null cả hai lần) thì báo lỗi rõ ràng, không im lặng', () => {
+    const { api, opened } = load({ openImpl: () => null });
+    assert.throws(() => api.openReport('<p>x</p>', 'a.html'), /chặn tab mới/);
+    assert.strictEqual(opened.length, 2, 'thử tab trống rồi thử mở thẳng một lần');
+});
+
+test('openReport: trỏ tab sang trang báo cáo thất bại thì đóng tab trống thay vì để lại tab "Đang tải…"', () => {
+    const tab = fakeTab();
+    tab.location.replace = () => { throw new Error('không điều hướng được'); };
+    const { api } = load({ openImpl: () => tab });
+    assert.throws(() => api.openReport('<p>x</p>', 'a.html'), /không điều hướng được/);
+    assert.strictEqual(tab.closed, true);
+});
+
+test('hộp xem báo cáo AI (ai.js): iframe không còn allow-same-origin và Mở tab mới đi qua bản cách ly', () => {
+    const ai = read('frontend', 'ai.js');
+    const fn = ai.match(/function showReportViewerModal[\s\S]*?\n    \}\n/);
+    assert.ok(fn, 'không thấy showReportViewerModal');
+    const code = stripComments(fn[0]);
+    assert.ok(!/allow-same-origin/.test(code));
+    assert.match(code, /iframe\.setAttribute\('sandbox', exporter\.REPORT_SANDBOX/);
+    assert.match(code, /iframe\.setAttribute\('allow', 'clipboard-write'\)/, 'thiếu quyền clipboard thì nút Copy trong báo cáo không chạy');
+    assert.match(code, /iframe\.setAttribute\('referrerpolicy', 'no-referrer'\)/);
+    assert.match(code, /exporter\.withReportCsp\(htmlContent\)/);
+    assert.match(code, /window\.MetisExport\.openReport\(htmlContent/);
+    assert.ok(!/window\.open\(blobUrl/.test(code), 'mở thẳng Blob của báo cáo là chạy script với origin của Metis');
+});
+
+test('toàn bộ frontend: không nơi nào bật allow-same-origin cho nội dung do dữ liệu tạo ra', () => {
+    for (const file of fs.readdirSync(path.join(ROOT, 'frontend')).filter((f) => /\.(js|html)$/.test(f))) {
+        const text = stripComments(read('frontend', file));
+        const hits = [...text.matchAll(/allow-same-origin/g)].length;
+        // export-utils.js chỉ nhắc tới nó trong mã để LOẠI khỏi sandbox.
+        const allowed = file === 'export-utils.js' ? 1 : 0;
+        assert.ok(hits <= allowed, `${file}: ${hits} chỗ nhắc allow-same-origin`);
+    }
+});
+
+test('không nơi nào mở thẳng Blob HTML ở tab mới (cùng origin với Metis): phải qua openReport/openHtml/openPage', () => {
+    for (const file of fs.readdirSync(path.join(ROOT, 'frontend')).filter((f) => /\.js$/.test(f))) {
+        if (file === 'export-utils.js') continue; // nơi duy nhất dựng trang bọc cách ly rồi mới mở
+        const code = stripComments(read('frontend', file));
+        assert.ok(!/window\.open\(\s*URL\.createObjectURL/.test(code), `${file}: window.open(URL.createObjectURL(...))`);
+        assert.ok(!/window\.open\(\s*(?:blobUrl|blob_url|objectUrl|url)\s*[,)]/.test(code.replace(/window\.open\(\s*url\s*,\s*'_blank'/g, '')),
+            `${file}: window.open() thẳng một Blob URL`);
+    }
 });
 
 // ── Mở tài nguyên không tin cậy (artifact Binary Lab): cách ly, đúng MIME, hoặc tải về ───────────
@@ -765,16 +898,18 @@ test('route Binary Lab mà giao diện mở bằng liên kết đều cần đă
     assert.match(main, /headers\["Content-Security-Policy"\] = \(\s*"sandbox; default-src 'none'; style-src 'unsafe-inline'; "\s*"img-src data:; font-src data:"/);
 });
 
-test('báo cáo HTML mở lại ở tab mới từ Blob phải khai báo charset UTF-8', () => {
+test('Blob HTML của báo cáo (trang bọc mở ở tab mới, tệp tải về) phải khai báo charset UTF-8', () => {
     // Blob URL không có tiêu đề Content-Type của máy chủ: thiếu charset thì tiếng Việt bị đọc sai (mojibake).
+    // Chỉ còn hai nơi tạo Blob HTML: trang bọc cách ly (export-utils.js) và liên kết "Download HTML" của hộp xem (ai.js);
+    // app.js không còn tự mở Blob HTML nữa (đi qua MetisExport.openReport).
     let seen = 0;
     for (const file of ['ai.js', 'app.js', 'export-utils.js']) {
-        for (const m of read('frontend', file).matchAll(/new Blob\(\[(?:html|htmlContent)\],\s*\{\s*type:\s*'([^']*)'/g)) {
+        for (const m of read('frontend', file).matchAll(/new Blob\(\[(?:html|htmlContent|wrapper)\],\s*\{\s*type:\s*'([^']*)'/g)) {
             seen += 1;
             assert.match(m[1], /charset=utf-8/i, `${file}: Blob HTML thiếu charset`);
         }
     }
-    assert.ok(seen >= 3, `chỉ thấy ${seen} Blob HTML`);
+    assert.strictEqual(seen, 2, `thấy ${seen} chỗ tạo Blob HTML (cần đúng 2: trang bọc và tệp tải về)`);
 });
 
 test('mọi window.open(...) còn lại ở frontend không trỏ vào /api/ (sẽ thiếu token)', () => {

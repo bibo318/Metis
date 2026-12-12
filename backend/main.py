@@ -5564,12 +5564,28 @@ def ai_case_aead_run(req: AiCaseAeadRequest, _user: dict = Depends(require_role(
         raise HTTPException(status_code=500, detail="Thao tác thất bại, vui lòng thử lại.")
 
 
+# Bao cao AI la HTML do Metis tu sinh, nhung noi dung (du lieu case, ket qua mo hinh AI, nha cung cap ben ngoai) khong tin cay,
+# va bao cao can script cua chinh no (sao chep, bat/tat defang, tai ve). Cho chay script nhung o origin mo (khong doc duoc
+# token trong localStorage cua Metis) va khong goi ra ngoai duoc. Giu dong bo voi REPORT_CSP / REPORT_SANDBOX trong
+# frontend/export-utils.js (tests/js/export_utils.test.js so sanh hai ben).
+AI_REPORT_HEADERS = {
+    "Content-Security-Policy": (
+        "sandbox allow-scripts allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox; "
+        "default-src 'none'; script-src 'unsafe-inline'; "
+        "style-src 'unsafe-inline' https://cdnjs.cloudflare.com; font-src https://cdnjs.cloudflare.com data:; "
+        "img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
+
+
 @app.get("/api/ai/case/{case_id}/report-html")
 def ai_case_report_html(case_id: str, _user: dict = Depends(require_role("viewer"))):
     from fastapi.responses import HTMLResponse
     try:
         data = ai_case_mod.generate_case_html_report(case_id)
-        return HTMLResponse(data["html"])
+        return HTMLResponse(data["html"], headers=AI_REPORT_HEADERS)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
@@ -5597,13 +5613,13 @@ def ai_report_get_file(filename: str, _user: dict = Depends(require_role("viewer
             case_id = safe_name.replace("mantis_report_", "").replace(".html", "")
             try:
                 data = ai_case_mod.generate_case_html_report(case_id)
-                return HTMLResponse(data["html"])
+                return HTMLResponse(data["html"], headers=AI_REPORT_HEADERS)
             except Exception:
                 pass
         raise HTTPException(status_code=404, detail="Report not found")
     try:
         with open(fpath, "r", encoding="utf-8") as f:
-            return HTMLResponse(f.read())
+            return HTMLResponse(f.read(), headers=AI_REPORT_HEADERS)
     except Exception as e:
         logger.exception("Serving AI report failed")
         raise HTTPException(status_code=500, detail="Failed to read AI report.")

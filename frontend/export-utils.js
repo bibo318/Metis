@@ -3,7 +3,8 @@
  *
  * window.open() mở một tab mới mà không đi qua window.fetch đã được auth.js bọc, nên ở server mode
  * yêu cầu không có token và nhận 401. Mọi lần xuất đều phải đi qua fetch rồi lưu Blob thành tệp.
- * Trang HTML của API (báo cáo AI) mở ở tab mới cũng vậy: openHtml() tải bằng fetch rồi mở Blob.
+ * Trang HTML của API (báo cáo AI) mở ở tab mới cũng vậy: openHtml() tải bằng fetch rồi mở Blob, nhưng bọc trong iframe
+ * sandbox không có allow-same-origin: dữ liệu trong báo cáo không tin cậy, script của nó không được đọc token của Metis.
  * Các hàm thuần (filenameFrom, errorText, buildStixRequest...) được kiểm thử bằng `node --test`.
  */
 (function () {
@@ -179,19 +180,52 @@
         try { return decodeURIComponent(part); } catch (_) { return part; }
     }
 
-    // Trang HTML do CHÍNH Metis sinh (báo cáo AI, cần chạy script của nó). Không dùng cho nội dung không tin cậy:
-    // Blob URL dùng chung origin với Metis, script trong đó đọc được token. Với nội dung khác dùng openPage().
+    // Báo cáo AI: HTML do Metis sinh nhưng dữ liệu bên trong (case, kết quả mô hình AI, nhà cung cấp) không tin cậy, và báo cáo
+    // cần script của chính nó (sao chép, bật/tắt defang, tải về). Mở thẳng bằng Blob URL thì script chạy với origin của Metis và
+    // đọc được token trong localStorage, nên báo cáo chạy trong iframe sandbox KHÔNG có allow-same-origin (origin mờ) cùng CSP chặn
+    // mọi kết nối ra ngoài. Giữ đồng bộ với AI_REPORT_HEADERS trong backend/main.py (có test so sánh hai bên).
+    const REPORT_SANDBOX = 'allow-scripts allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox';
+    const REPORT_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://cdnjs.cloudflare.com; "
+        + "font-src https://cdnjs.cloudflare.com data:; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'";
+
+    // Blob URL không có tiêu đề Content-Type của máy chủ: thiếu charset thì tiếng Việt bị đọc sai.
+    function reportPage(html, title) {
+        const wrapper = buildIsolatedPage(String(html), REPORT_CSP, title, REPORT_SANDBOX);
+        return new Blob([wrapper], { type: 'text/html;charset=utf-8' });
+    }
+
+    // Chèn CSP của báo cáo vào đầu <head> (cho iframe srcdoc trong hộp xem: srcdoc chỉ kế thừa CSP của trang cha).
+    function withReportCsp(html) {
+        const text = String(html);
+        const tag = `<meta http-equiv="Content-Security-Policy" content="${REPORT_CSP}">`;
+        const head = /<head[^>]*>/i.exec(text);
+        return head ? text.slice(0, head.index + head[0].length) + tag + text.slice(head.index + head[0].length) : tag + text;
+    }
+
+    function openReportIn(tab, html, title) {
+        try {
+            const href = URL.createObjectURL(reportPage(html, title));
+            rememberOpened(href);
+            showInTab(tab, href);
+            return href;
+        } catch (err) {
+            closeTab(tab);
+            throw err;
+        }
+    }
+
+    // Báo cáo đã có sẵn trong bộ nhớ (hộp xem báo cáo): mở ở tab mới, đồng bộ trong cú bấm.
+    function openReport(html, title) {
+        return openReportIn(openBlankTab(), html, title);
+    }
+
+    // Tải báo cáo từ API bằng fetch có token rồi mở ở tab mới (cách ly như trên). Không dùng cho nội dung khác: openPage().
     async function openHtml(url, init) {
         const tab = openBlankTab();
         try {
             const resp = await window.fetch(apiUrl(url), init || { method: 'GET' });
             if (!resp.ok) throw new Error(await errorText(resp));
-            const html = await resp.text();
-            // Blob URL không có tiêu đề Content-Type của máy chủ: thiếu charset thì tiếng Việt bị đọc sai.
-            const href = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
-            rememberOpened(href);
-            showInTab(tab, href);
-            return href;
+            return openReportIn(tab, await resp.text(), lastSegment(url));
         } catch (err) {
             closeTab(tab);
             throw err;
@@ -226,9 +260,10 @@
         return kept.length ? kept.join('; ') : DEFAULT_CSP;
     }
 
-    // Trang bọc: iframe sandbox rỗng (không script, không form, không popup, origin mờ không đọc được token) cộng với
+    // Trang bọc: iframe sandbox (mặc định rỗng: không script, không form, không popup, origin mờ không đọc được token) cộng với
     // CSP của máy chủ; iframe srcdoc kế thừa CSP này. Dựng bằng DOM để trình duyệt tự escape nội dung srcdoc.
-    function buildIsolatedPage(html, csp, title) {
+    // `sandbox` chỉ nới thêm quyền cần thiết (báo cáo AI cần script) và không bao giờ gồm allow-same-origin.
+    function buildIsolatedPage(html, csp, title, sandbox) {
         const doc = document.implementation.createHTMLDocument(String(title || 'Metis'));
         const charset = doc.createElement('meta');
         charset.setAttribute('charset', 'utf-8');
@@ -241,8 +276,9 @@
         doc.head.appendChild(policy);
         doc.head.appendChild(style);
         const frame = doc.createElement('iframe');
-        frame.setAttribute('sandbox', '');
+        frame.setAttribute('sandbox', String(sandbox || '').split(/\s+/).filter((t) => t && t !== 'allow-same-origin').join(' '));
         frame.setAttribute('referrerpolicy', 'no-referrer');
+        if (/\ballow-scripts\b/.test(sandbox || '')) frame.setAttribute('allow', 'clipboard-write'); // nút sao chép của báo cáo
         frame.setAttribute('srcdoc', html);
         doc.body.appendChild(frame);
         return '<!doctype html>' + doc.documentElement.outerHTML;
@@ -498,6 +534,10 @@
         saveBlob,
         download,
         openHtml,
+        openReport,
+        withReportCsp,
+        REPORT_SANDBOX,
+        REPORT_CSP,
         openPage,
         mimeOf,
         cspForMeta,
