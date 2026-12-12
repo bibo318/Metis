@@ -909,7 +909,7 @@ python -m pytest
 ruff check .
 ```
 
-- `python -m pytest` runs the unit, API and frontend tests in `tests/`. The JavaScript tests need Node.js 20 or newer and are skipped without it; API tests are skipped when FastAPI/httpx are not installed. `tests/js/history_store.test.js`, `tests/js/sighting_ui.test.js`, `tests/js/triage_ui.test.js` and `tests/js/bulk_ui.test.js` also need Playwright with Chromium and skip themselves without them (run one on its own with `NODE_PATH` pointing at a `node_modules` that has `playwright`).
+- `python -m pytest` runs the unit, API and frontend tests in `tests/`. The JavaScript tests need Node.js 20 or newer and are skipped without it; API tests are skipped when FastAPI/httpx are not installed. `tests/js/history_store.test.js`, `tests/js/sighting_ui.test.js`, `tests/js/triage_ui.test.js`, `tests/js/auth_menu_ui.test.js` and `tests/js/bulk_ui.test.js` also need Playwright with Chromium and skip themselves without them (run one on its own with `NODE_PATH` pointing at a `node_modules` that has `playwright`).
 - Tests never read your `.env` (`tests/conftest.py` sets `METIS_SKIP_DOTENV=1`). Importing `backend/main.py` creates SQLite files under `backend/data/`, which git ignores.
 - `ruff check .` uses the rules in `pyproject.toml`: syntax errors, undefined names and redefined imports only. `tests/test_lint.py` runs it too, so a new `NameError` fails the test suite.
 - Provider adapters are tested with fake HTTP responses; the TAXII client is tested against a local TAXII 2.1 mock server.

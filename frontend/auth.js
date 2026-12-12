@@ -215,6 +215,7 @@
   <button class="auth-dropdown-item danger" id="auth-logout-btn">↩ Đăng xuất</button>
 </div>`;
         document.body.appendChild(wrap);
+        document.body.classList.add('has-user-menu'); // chừa dải trống ở đầu vùng nội dung để menu cố định không đè lên tiêu đề (xem auth.css)
 
         const badge = wrap.querySelector('#auth-badge-btn');
         const dropdown = wrap.querySelector('#auth-dropdown');
@@ -248,6 +249,7 @@
         clearSession();
         const menu = document.getElementById('auth-user-menu');
         if (menu) menu.remove();
+        document.body.classList.remove('has-user-menu');
         renderLoginPage();
     }
 

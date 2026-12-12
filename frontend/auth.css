@@ -136,6 +136,12 @@
     gap: 8px;
 }
 
+/* Menu cố định nằm trên đầu vùng nội dung: chừa một dải riêng để nó không đè lên tiêu đề và các nút của từng màn hình
+   (trước đây nút "Nhập JSON" ở 1366 px và tiêu đề trên điện thoại bị che). auth.js đặt lớp này lúc dựng menu. */
+body.has-user-menu .main-content {
+    padding-top: 56px;
+}
+
 .auth-user-badge {
     display: flex;
     align-items: center;
