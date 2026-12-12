@@ -5999,6 +5999,7 @@ class TaxiiPollRequest(BaseModel):
     collection: str = "enterprise-attack"
     limit: int = 100
     added_after: str = ""
+    types: List[str] = Field(default_factory=list)  # ví dụ ["attack-pattern", "malware"], tối đa 20
 
 class TaxiiAddServerRequest(BaseModel):
     server_id: str
@@ -6011,35 +6012,52 @@ class TaxiiAddServerRequest(BaseModel):
 
 @app.get("/api/taxii/servers")
 def taxii_list_servers(_u: dict = Depends(require_role("viewer"))):
-    """Danh sách các TAXII server đã cấu hình."""
+    """Danh sách các TAXII server đã cấu hình (không bao giờ trả về token)."""
     return {"servers": _taxii_mod.list_servers()}
 
 
 @app.post("/api/taxii/servers")
 def taxii_add_server(req: TaxiiAddServerRequest, _u: dict = Depends(require_role("admin"))):
-    """Thêm custom TAXII server."""
+    """Thêm (hoặc cập nhật) TAXII server tùy chỉnh; cấu hình được lưu bền, token được mã hóa."""
     sid = (req.server_id or "").strip()
     url = (req.url or "").strip()
     if not sid or not url:
         raise HTTPException(400, "server_id và url là bắt buộc.")
-    if not url.startswith(("http://", "https://")):
-        raise HTTPException(400, "URL phải bắt đầu bằng http:// hoặc https://")
-    _taxii_mod.add_custom_server(
-        sid, url, label=req.label, api_root=req.api_root,
-        auth_header=req.auth_header, auth_token=req.auth_token,
-    )
-    return {"ok": True, "server_id": sid}
+    try:
+        _taxii_mod.add_custom_server(
+            sid, url, label=req.label, api_root=req.api_root,
+            auth_header=req.auth_header, auth_token=req.auth_token,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    return {"ok": True, "server_id": sid.lower()}
+
+
+@app.delete("/api/taxii/servers/{server_id}")
+def taxii_delete_server(server_id: str, _u: dict = Depends(require_role("admin"))):
+    """Xóa TAXII server tùy chỉnh (không xóa được máy chủ công cộng có sẵn)."""
+    try:
+        removed = _taxii_mod.remove_custom_server(server_id)
+    except Exception:
+        logger.exception("Failed to remove TAXII server %s", server_id)
+        raise HTTPException(500, "Không xóa được máy chủ TAXII.")
+    if not removed:
+        raise HTTPException(404, "Không tìm thấy máy chủ TAXII tùy chỉnh này.")
+    return {"ok": True}
 
 
 @app.post("/api/taxii/poll")
 def taxii_poll(req: TaxiiPollRequest, _u: dict = Depends(require_role("analyst"))):
     """Poll STIX objects từ TAXII collection."""
+    if len(req.types) > 20:
+        raise HTTPException(400, "Tối đa 20 loại đối tượng STIX mỗi lần đọc.")
     limit = max(1, min(req.limit, 500))
     result = _taxii_mod.poll_collection(
         server_id=req.server_id,
         collection_name=req.collection,
         limit=limit,
         added_after=req.added_after or None,
+        types=req.types,
     )
     if "error" in result:
         raise HTTPException(status_code=502, detail=result["error"])
@@ -6047,9 +6065,14 @@ def taxii_poll(req: TaxiiPollRequest, _u: dict = Depends(require_role("analyst")
 
 
 @app.get("/api/taxii/mitre-attack/techniques")
-def taxii_attack_techniques(limit: int = 200, _u: dict = Depends(require_role("viewer"))):
-    """Lấy MITRE ATT&CK Enterprise techniques."""
-    result = _taxii_mod.get_attack_techniques(limit=min(limit, 500))
+def taxii_attack_techniques(limit: int = 200, domain: str = "enterprise-attack",
+                            include_inactive: bool = False,
+                            _u: dict = Depends(require_role("viewer"))):
+    """Lấy MITRE ATT&CK techniques (domain: enterprise-attack, mobile-attack hoặc ics-attack)."""
+    if domain not in _taxii_mod.PUBLIC_TAXII_SERVERS["mitre-attack"]["collections"]:
+        raise HTTPException(400, "domain phải là enterprise-attack, mobile-attack hoặc ics-attack.")
+    result = _taxii_mod.get_attack_techniques(limit=max(1, min(limit, 500)), domain=domain,
+                                              include_inactive=include_inactive)
     if "error" in result:
         raise HTTPException(status_code=502, detail=result["error"])
     return result
