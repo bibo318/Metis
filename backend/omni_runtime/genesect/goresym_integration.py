@@ -159,7 +159,13 @@ def _extract_archive(archive_path, destination):
         with tarfile.open(archive_path) as archive:
             for member in archive.getmembers():
                 _safe_target(member.name)
-            archive.extractall(destination)
+                # A symlink, hardlink or device entry can write outside the destination even when its own name is safe.
+                if member.issym() or member.islnk() or member.isdev():
+                    raise RuntimeError("GoReSym archive contains a link or device entry: %s" % member.name)
+            if hasattr(tarfile, "data_filter"):
+                archive.extractall(destination, filter="data")
+            else:
+                archive.extractall(destination)
         return
     target = os.path.join(destination, os.path.basename(archive_path))
     shutil.copy2(archive_path, target)
