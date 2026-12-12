@@ -74,4 +74,7 @@ website/dist/
 # OS
 .DS_Store
 Thumbs.db
-/tests
+
+# Test / lint caches (thư mục tests/ được theo dõi)
+.pytest_cache/
+.ruff_cache/

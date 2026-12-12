@@ -234,8 +234,8 @@ SOURCE_CAPABILITIES = {
     "abuseipdb": {"label": "AbuseIPDB", "key": "abuseipdb", "icon": "fa-solid fa-user-ninja", "category": "ip_reputation", "hash": False, "domain": False, "ip": True, "url": False, "keyword": False, "threat_actor": False, "infra": True, "passive_only": True, "submission": False},
     "criminalip": {"label": "Criminal IP", "key": "criminalip", "icon": "fa-solid fa-fingerprint",
                    "category": "ip_intelligence", "hash": False, "domain": True, "ip": True,
-                   "url": False, "keyword": False, "infra": True, "passive_only": True, "submission": False},
-    "feodotracker": {"label": "Feodo Tracker", "key": None, "icon": "fa-solid fa-spider", "category": "botnet_c2", "requires_api_key": False, "optional_api_key": False, "hash": False, "domain": False, "ip": True, "url": False, "keyword": False, "threat_actor": False, "infra": True, "passive_only": True, "submission": False},
+                   "url": False, "keyword": False, "infra": False, "passive_only": True, "submission": False},
+    "feodotracker": {"label": "Feodo Tracker", "key": None, "icon": "fa-solid fa-spider", "category": "botnet_c2", "requires_api_key": False, "optional_api_key": False, "hash": False, "domain": False, "ip": True, "url": False, "keyword": False, "threat_actor": False, "infra": False, "passive_only": True, "submission": False},
     "yara_forge": {"label": "Local Yara Rules", "key": None, "icon": "fa-solid fa-code", "category": "local_rules", "hash": True, "domain": False, "ip": False, "url": False, "keyword": True, "infra": False},
     "ransomlook": {"label": "RansomLook.io", "key": None, "icon": "fa-solid fa-magnifying-glass-dollar", "category": "ransomware", "hash": False, "domain": False, "ip": False, "url": False, "keyword": True, "threat_actor": True, "ransomware_group": True, "ransomware_victim": True, "infra": False},
     "rwlive": {"label": "Ransomware.live", "key": "rwlive", "icon": "fa-solid fa-heart-pulse", "category": "ransomware", "hash": False, "domain": True, "ip": False, "url": False, "keyword": True, "threat_actor": True, "ransomware_group": True, "ransomware_victim": True, "country": True, "sector": True, "yara": True, "kql": False, "infra": True, "api_pro": True, "victim_details": True, "iocs": True, "ransom_notes": True, "negotiations": True, "statistics": True},
@@ -10889,7 +10889,7 @@ def _query_reputation_feeds_ip(ip: str) -> Dict[str, Any]:
     except Exception as e:
         return {"error": f"Local feed query failed: {str(e)}"}
 
-def do_domain_intel(domain: str, vt_key: str = "", abusech_key: str = "", otx_key: str = "", tip_key: str = "", cb_key: str = "", rwlive_key: str = "", triage_key: str = "", ha_key: str = "", silentpush_key: str = "", driftnet_key: str = "", urlscan_key: str = "", shodan_key: str = "", censys_key: str = "", etugen_key: str = "", pulsedive_key: str = "", fofa_key: str = "", validin_key: str = "", netlas_key: str = "", zoomeye_key: str = "", twitter_key: str = "", github_key: str = "", dnsdumpster_key: str = "", leakix_key: str = "", phishstats_key: str = "", misp_url: str = "", misp_key: str = "", misp_verify_ssl: Any = None, sources: list = None) -> Dict[str, Any]:
+def do_domain_intel(domain: str, vt_key: str = "", abusech_key: str = "", otx_key: str = "", tip_key: str = "", cb_key: str = "", rwlive_key: str = "", triage_key: str = "", ha_key: str = "", silentpush_key: str = "", driftnet_key: str = "", urlscan_key: str = "", shodan_key: str = "", censys_key: str = "", etugen_key: str = "", pulsedive_key: str = "", fofa_key: str = "", validin_key: str = "", netlas_key: str = "", zoomeye_key: str = "", twitter_key: str = "", github_key: str = "", dnsdumpster_key: str = "", leakix_key: str = "", phishstats_key: str = "", misp_url: str = "", misp_key: str = "", misp_verify_ssl: Any = None, sources: list = None, criminalip_key: str = "") -> Dict[str, Any]:
     sources = _allowed_sources("domain", sources)
     inc = (lambda s: s in sources)
     domain = normalize_domain(domain)
@@ -10925,6 +10925,7 @@ def do_domain_intel(domain: str, vt_key: str = "", abusech_key: str = "", otx_ke
         if inc("crtsh"): futures["crtsh"] = executor.submit(query_crtsh, domain)
         if inc("leakix") and leakix_key: futures["leakix"] = executor.submit(query_leakix_domain_full, domain, leakix_key)
         if inc("phishstats"): futures["phishstats"] = executor.submit(query_phishstats_domain, domain, phishstats_key)
+        if inc("criminalip") and (criminalip_key or has_server_key("criminalip")): futures["criminalip"] = executor.submit(query_criminalip_domain, domain, criminalip_key)
         if inc("misp"): futures["misp"] = executor.submit(query_misp_ioc, domain, "domain", misp_url, misp_key, misp_verify_ssl)
         if inc("openphish"): futures["openphish"] = executor.submit(_query_openphish_domain, domain)
         if inc("commoncrawl"): futures["commoncrawl"] = executor.submit(query_commoncrawl, domain, "domain")
@@ -10941,7 +10942,7 @@ def do_domain_intel(domain: str, vt_key: str = "", abusech_key: str = "", otx_ke
     res["duration_ms"] = int((time.perf_counter() - started_at) * 1000)
     return res
 
-def do_ip_intel(ip: str, vt_key: str = "", abusech_key: str = "", otx_key: str = "", tip_key: str = "", cb_key: str = "", threatbook_key: str = "", triage_key: str = "", ha_key: str = "", silentpush_key: str = "", driftnet_key: str = "", urlscan_key: str = "", shodan_key: str = "", censys_key: str = "", etugen_key: str = "", pulsedive_key: str = "", fofa_key: str = "", validin_key: str = "", netlas_key: str = "", zoomeye_key: str = "", twitter_key: str = "", github_key: str = "", abuseipdb_key: str = "", greynoise_key: str = "", leakix_key: str = "", phishstats_key: str = "", misp_url: str = "", misp_key: str = "", misp_verify_ssl: Any = None, sources: list = None) -> Dict[str, Any]:
+def do_ip_intel(ip: str, vt_key: str = "", abusech_key: str = "", otx_key: str = "", tip_key: str = "", cb_key: str = "", threatbook_key: str = "", triage_key: str = "", ha_key: str = "", silentpush_key: str = "", driftnet_key: str = "", urlscan_key: str = "", shodan_key: str = "", censys_key: str = "", etugen_key: str = "", pulsedive_key: str = "", fofa_key: str = "", validin_key: str = "", netlas_key: str = "", zoomeye_key: str = "", twitter_key: str = "", github_key: str = "", abuseipdb_key: str = "", greynoise_key: str = "", leakix_key: str = "", phishstats_key: str = "", misp_url: str = "", misp_key: str = "", misp_verify_ssl: Any = None, sources: list = None, criminalip_key: str = "") -> Dict[str, Any]:
     sources = _allowed_sources("ip", sources)
     inc = (lambda s: s in sources)
     ip = normalize_ip(ip)
@@ -10978,6 +10979,8 @@ def do_ip_intel(ip: str, vt_key: str = "", abusech_key: str = "", otx_key: str =
         if inc("ripe"): futures["ripe"] = executor.submit(query_ripe_network, ip)
         if inc("leakix") and leakix_key: futures["leakix"] = executor.submit(query_leakix_host, ip, leakix_key)
         if inc("phishstats"): futures["phishstats"] = executor.submit(query_phishstats_ip, ip, phishstats_key)
+        if inc("feodotracker"): futures["feodotracker"] = executor.submit(query_feodotracker_ip, ip)
+        if inc("criminalip") and (criminalip_key or has_server_key("criminalip")): futures["criminalip"] = executor.submit(query_criminalip_ip, ip, criminalip_key)
         if inc("misp"): futures["misp"] = executor.submit(query_misp_ioc, ip, "ip", misp_url, misp_key, misp_verify_ssl)
         if inc("sans"): futures["sans"] = executor.submit(query_sans_ip, ip)
         if inc("tweetfeed"): futures["tweetfeed"] = executor.submit(query_tweetfeed_ioc, ip)
@@ -14357,26 +14360,27 @@ _FEODO_CACHE: Dict[str, Any] = {}
 _FEODO_FEED_TTL = 300  # 5 minutes — feed refreshes frequently
 _feodo_feed_data: list = []
 _feodo_feed_ts: float = 0.0
+_feodo_fail_ts: float = 0.0
 _feodo_ip_index: Dict[str, Any] = {}
 
 def _feodo_refresh_feed() -> None:
-    global _feodo_feed_data, _feodo_feed_ts, _feodo_ip_index
-    if time.time() - _feodo_feed_ts < _FEODO_FEED_TTL:
+    global _feodo_feed_data, _feodo_feed_ts, _feodo_fail_ts, _feodo_ip_index
+    now = time.time()
+    if now - _feodo_feed_ts < _FEODO_FEED_TTL or now - _feodo_fail_ts < 60:
         return
     try:
         resp = requests.get(_FEODO_FEED_URL, timeout=15,
                             headers={"User-Agent": "Metis-FeodoTracker/1.0"})
-        if resp.status_code != 200:
-            return
-        data = resp.json()
+        data = resp.json() if resp.status_code == 200 else None
         if not isinstance(data, list):
+            _feodo_fail_ts = now
             return
         _feodo_feed_data = data
         _feodo_feed_ts = time.time()
         _feodo_ip_index = {str(e.get("ip_address", "")).strip(): e
-                           for e in data if e.get("ip_address")}
+                           for e in data if isinstance(e, dict) and e.get("ip_address")}
     except Exception:
-        pass
+        _feodo_fail_ts = now
 
 def query_feodotracker_ip(ip: str) -> Dict[str, Any]:
     """Check IP against Feodo Tracker C2 botnet blocklist."""
@@ -14384,6 +14388,8 @@ def query_feodotracker_ip(ip: str) -> Dict[str, Any]:
     if not ip:
         return {"error": "Feodo Tracker: IP address required."}
     _feodo_refresh_feed()
+    if not _feodo_feed_ts:
+        return {"error": "Feodo Tracker: blocklist feed unavailable, try again later."}
     entry = _feodo_ip_index.get(ip)
     if entry is None:
         return {

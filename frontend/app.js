@@ -3808,7 +3808,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             { id: 'sans', label: 'SANS ISC', icon: 'fa-solid fa-shield-halved', key: null },
             { id: 'feodotracker', label: 'Feodo Tracker', icon: 'fa-solid fa-spider', key: null },
-            { id: 'criminalip', label: 'Criminal IP', icon: 'fa-solid fa-fingerprint', key: 'criminalip', requires_api_key: false, optional_api_key: true },
+            { id: 'criminalip', label: 'Criminal IP', icon: 'fa-solid fa-fingerprint', key: 'criminalip' },
 
 
 
@@ -4128,8 +4128,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             { id: 'greynoise', label: 'GreyNoise', icon: 'fa-solid fa-cloud-bolt', key: 'greynoise', requires_api_key: false, optional_api_key: true },
 
-            { id: 'feodotracker', label: 'Feodo Tracker', icon: 'fa-solid fa-spider', key: null },
-            { id: 'criminalip', label: 'Criminal IP', icon: 'fa-solid fa-fingerprint', key: 'criminalip', requires_api_key: false, optional_api_key: true },
+            { id: 'criminalip', label: 'Criminal IP', icon: 'fa-solid fa-fingerprint', key: 'criminalip' },
 
 
             { id: 'ripe', label: 'RIPEstat', icon: 'fa-solid fa-network-wired', key: null },

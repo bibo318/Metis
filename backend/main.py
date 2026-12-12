@@ -1171,6 +1171,7 @@ _INTEL_KEY_PROVIDERS = [
     "etugen_key", "zoomeye_key", "pulsedive_key", "fofa_key", "validin_key",
     "netlas_key", "twitter_key", "github_key", "dnsdumpster_key", "mnemonic_key",
     "greynoise_key", "leakix_key", "phishstats_key", "misp_key", "abuseipdb_key",
+    "criminalip_key",
 ]
 
 
@@ -1227,6 +1228,7 @@ class IntelRequest(BaseModel):
     misp_verify_ssl: bool = True
 
     abuseipdb_key: str = ""
+    criminalip_key: str = ""
     sources: list = Field(default_factory=list)  # empty = all sources
     github_repos: list = Field(default_factory=list)
 
@@ -2122,7 +2124,7 @@ def query_domain(req: IntelRequest, _user: dict = Depends(require_role("viewer")
     domain = normalize_domain(r["indicator"])
     if not is_domain(domain):
         raise HTTPException(status_code=400, detail="Invalid domain format.")
-    return _intel_or_500("domain", do_domain_intel, domain, r["vt_key"], r["abusech_key"], r["otx_key"], tip_key=r["tip_key"], cb_key=r["cb_key"], rwlive_key=r["rwlive_key"], triage_key=r["triage_key"], ha_key=r["ha_key"], silentpush_key=r["silentpush_key"], driftnet_key=r["driftnet_key"], urlscan_key=r["urlscan_key"], shodan_key=r["shodan_key"], censys_key=r["censys_key"], etugen_key=r["etugen_key"], pulsedive_key=r["pulsedive_key"], fofa_key=r["fofa_key"], validin_key=r["validin_key"], netlas_key=r["netlas_key"], zoomeye_key=r["zoomeye_key"], twitter_key=r["twitter_key"], github_key=r["github_key"], dnsdumpster_key=r["dnsdumpster_key"], leakix_key=r["leakix_key"], phishstats_key=r["phishstats_key"], misp_url=r["misp_url"], misp_key=r["misp_key"], misp_verify_ssl=r["misp_verify_ssl"], sources=r["sources"])
+    return _intel_or_500("domain", do_domain_intel, domain, r["vt_key"], r["abusech_key"], r["otx_key"], tip_key=r["tip_key"], cb_key=r["cb_key"], rwlive_key=r["rwlive_key"], triage_key=r["triage_key"], ha_key=r["ha_key"], silentpush_key=r["silentpush_key"], driftnet_key=r["driftnet_key"], urlscan_key=r["urlscan_key"], shodan_key=r["shodan_key"], censys_key=r["censys_key"], etugen_key=r["etugen_key"], pulsedive_key=r["pulsedive_key"], fofa_key=r["fofa_key"], validin_key=r["validin_key"], netlas_key=r["netlas_key"], zoomeye_key=r["zoomeye_key"], twitter_key=r["twitter_key"], github_key=r["github_key"], dnsdumpster_key=r["dnsdumpster_key"], leakix_key=r["leakix_key"], phishstats_key=r["phishstats_key"], misp_url=r["misp_url"], misp_key=r["misp_key"], misp_verify_ssl=r["misp_verify_ssl"], criminalip_key=r["criminalip_key"], sources=r["sources"])
 
 @app.post("/api/query/ip")
 def query_ip(req: IntelRequest, _user: dict = Depends(require_role("viewer"))):
@@ -2130,7 +2132,7 @@ def query_ip(req: IntelRequest, _user: dict = Depends(require_role("viewer"))):
     ip = normalize_ip(r["indicator"])
     if not is_ip(ip):
         raise HTTPException(status_code=400, detail="Invalid IP address format. Must be IPv4 or IPv6.")
-    return _intel_or_500("ip", do_ip_intel, ip, r["vt_key"], r["abusech_key"], r["otx_key"], tip_key=r["tip_key"], cb_key=r["cb_key"], threatbook_key=r["threatbook_key"], triage_key=r["triage_key"], ha_key=r["ha_key"], silentpush_key=r["silentpush_key"], driftnet_key=r["driftnet_key"], urlscan_key=r["urlscan_key"], shodan_key=r["shodan_key"], censys_key=r["censys_key"], etugen_key=r["etugen_key"], pulsedive_key=r["pulsedive_key"], fofa_key=r["fofa_key"], validin_key=r["validin_key"], netlas_key=r["netlas_key"], zoomeye_key=r["zoomeye_key"], twitter_key=r["twitter_key"], github_key=r["github_key"], abuseipdb_key=r["abuseipdb_key"], greynoise_key=r["greynoise_key"], leakix_key=r["leakix_key"], phishstats_key=r["phishstats_key"], misp_url=r["misp_url"], misp_key=r["misp_key"], misp_verify_ssl=r["misp_verify_ssl"], sources=r["sources"])
+    return _intel_or_500("ip", do_ip_intel, ip, r["vt_key"], r["abusech_key"], r["otx_key"], tip_key=r["tip_key"], cb_key=r["cb_key"], threatbook_key=r["threatbook_key"], triage_key=r["triage_key"], ha_key=r["ha_key"], silentpush_key=r["silentpush_key"], driftnet_key=r["driftnet_key"], urlscan_key=r["urlscan_key"], shodan_key=r["shodan_key"], censys_key=r["censys_key"], etugen_key=r["etugen_key"], pulsedive_key=r["pulsedive_key"], fofa_key=r["fofa_key"], validin_key=r["validin_key"], netlas_key=r["netlas_key"], zoomeye_key=r["zoomeye_key"], twitter_key=r["twitter_key"], github_key=r["github_key"], abuseipdb_key=r["abuseipdb_key"], greynoise_key=r["greynoise_key"], leakix_key=r["leakix_key"], phishstats_key=r["phishstats_key"], misp_url=r["misp_url"], misp_key=r["misp_key"], misp_verify_ssl=r["misp_verify_ssl"], criminalip_key=r["criminalip_key"], sources=r["sources"])
 
 @app.post("/api/query/url")
 def query_url(req: IntelRequest, _user: dict = Depends(require_role("viewer"))):
