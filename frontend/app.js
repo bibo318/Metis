@@ -37794,7 +37794,8 @@ const renderVtExtendedInfo = (data) => {
     // Một lỗi ở banner không được làm hỏng trang kết quả: bỏ qua và ghi debug.
     function updateVerdictBanner(index, wrapper) {
         try {
-            window.MetisVerdict?.update(wrapper, index);
+            const verdict = window.MetisVerdict?.update(wrapper, index);
+            window.MetisTriage?.sync(wrapper, index, verdict);
         } catch (err) {
             console.debug('Verdict banner skipped:', err);
         }
@@ -37832,7 +37833,7 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-            const lead = wrapper.querySelector(':scope > .sighting-bar') || wrapper.querySelector(':scope > .verdict-banner') || header;
+            const lead = wrapper.querySelector(':scope > .triage-bar') || wrapper.querySelector(':scope > .sighting-bar') || wrapper.querySelector(':scope > .verdict-banner') || header;
             if (lead?.nextSibling) wrapper.insertBefore(inlineTabs, lead.nextSibling);
 
 
@@ -53436,6 +53437,7 @@ const renderVtExtendedInfo = (data) => {
         window.MetisVerdict?.record(wrapper, data);
         window.MetisWarninglist?.attach(wrapper, index, data?.indicator, data?.type);
         window.MetisSighting?.attach(wrapper, index, data?.indicator, data?.type);
+        window.MetisTriage?.attach(wrapper, index, data?.indicator, data?.type);
 
 
 
@@ -55962,6 +55964,7 @@ if (data.misp) {
                 ensureResultNavGroup(i, { indicator: requestIndicator, type: actualType }, 'loading');
                 const warninglistReady = window.MetisWarninglist?.attach(wrapper, i, requestIndicator, actualType);
                 window.MetisSighting?.attach(wrapper, i, requestIndicator, actualType);
+                window.MetisTriage?.attach(wrapper, i, requestIndicator, actualType);
 
 
 

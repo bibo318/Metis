@@ -274,11 +274,11 @@ test('app.js hỏi sighting ở cả hai chỗ đã hỏi warninglist: kết qu�
     assert.strictEqual(APP_JS.split('MetisSighting?.attach(').length, 3, 'đúng hai chỗ gọi');
 });
 
-test('thanh tab nguồn được chèn dưới cả thanh sighting lẫn banner verdict', () => {
+test('thanh tab nguồn được chèn dưới thanh phân tích AI, thanh sighting hay banner verdict (cái nào có thì lấy theo thứ tự đó)', () => {
     const start = APP_JS.indexOf('const rebuildResultSubNav = (index, wrapper) => {');
     assert.ok(start > 0);
     const body = APP_JS.slice(start, start + 2500);
-    const lead = body.search(/const lead = wrapper\.querySelector\(':scope > \.sighting-bar'\) \|\| wrapper\.querySelector\(':scope > \.verdict-banner'\) \|\| header;/);
+    const lead = body.search(/const lead = wrapper\.querySelector\(':scope > \.triage-bar'\) \|\| wrapper\.querySelector\(':scope > \.sighting-bar'\) \|\| wrapper\.querySelector\(':scope > \.verdict-banner'\) \|\| header;/);
     const insert = body.search(/if \(lead\?\.nextSibling\) wrapper\.insertBefore\(inlineTabs, lead\.nextSibling\);/);
     assert.ok(lead > 0 && insert > lead, 'cách chọn mốc chèn thanh tab');
     assert.ok(!/header\?\.nextSibling/.test(body), 'không còn chèn thẳng sau tiêu đề');

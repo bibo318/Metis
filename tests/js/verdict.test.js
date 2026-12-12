@@ -770,7 +770,7 @@ test('app.js ghi nhận kết quả vào banner và index.html nạp verdict.js 
     const sub = app.match(/const rebuildResultSubNav = \(index, wrapper\) => \{[\s\S]*?\n    \};/);
     assert.ok(sub, 'không thấy rebuildResultSubNav');
     assert.match(sub[0], /inlineTabs\.style\.display = [^\n]*\n\s*updateVerdictBanner\(index, wrapper\);/, 'banner cập nhật ngay sau khi thanh tab đã dựng xong, trước khi kích hoạt tab');
-    assert.match(app, /function updateVerdictBanner\(index, wrapper\) \{\s*try \{\s*window\.MetisVerdict\?\.update\(wrapper, index\);\s*\} catch/, 'lỗi banner không được làm hỏng trang kết quả');
+    assert.match(app, /function updateVerdictBanner\(index, wrapper\) \{\s*try \{\s*const verdict = window\.MetisVerdict\?\.update\(wrapper, index\);\s*window\.MetisTriage\?\.sync\(wrapper, index, verdict\);\s*\} catch/, 'lỗi banner (hay phân tích AI) không được làm hỏng trang kết quả');
     const search = app.slice(app.indexOf('const fetchPromises = sourcesToFetch.map'));
     assert.ok(search.length > 100, 'không thấy fetchPromises của performSearch');
     assert.match(search, /window\.MetisVerdict\?\.record\(wrapper, \{ type: actualType, \[source\]: partialResult \}\);/, 'nguồn trả lỗi HTTP vẫn được ghi nhận');
