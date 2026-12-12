@@ -2,15 +2,15 @@
 import { Expand, X } from '@lucide/astro';
 const base = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/`;
 const screens = [
-  { id: 'actors', label: 'Threat Actors', file: 'threat-actors.png', title: 'Threat Actor Knowledge', text: 'Search known actors and activity clusters, review aliases and references, and pivot names back into MANTIS investigations.', alt: 'MANTIS Threat Actor knowledge base with searchable actor profiles' },
-  { id: 'ransomware', label: 'Ransomware', file: 'ransomware-monitor.png', title: 'Ransomware Monitor', text: 'Monitor victims, groups, regional and sector trends, ransom notes, cryptocurrency addresses, IOCs, and watchlist activity.', alt: 'MANTIS Ransomware Monitor showing ransomware activity and investigation controls' },
-  { id: 'today', label: "Today's Intelligence", file: 'todays-intelligence.png', title: "Today's Intelligence", text: 'Bring CTI articles, vulnerability activity, PoCs, ransomware, regional events, and social signals into one daily operational view.', alt: "MANTIS Today's Intelligence dashboard with daily threat intelligence signals" },
-  { id: 'vulnerability', label: 'Vulnerability Intelligence', file: 'vulnerability-intelligence.png', title: 'Vulnerability Intelligence', text: 'Prioritize vulnerabilities using public PoCs, trending exploit repositories, CISA KEV context, severity, references, and OSV package intelligence.', alt: 'MANTIS Vulnerability Intelligence dashboard with exploit and vulnerability context' },
-  { id: 'telegram', label: 'Telegram Toolkit', file: 'telegram-toolkit.png', title: 'Telegram Toolkit', text: 'Monitor authenticated channels and review collected messages for IOCs, credentials, archives, victim mentions, target references, and investigation artifacts.', alt: 'MANTIS Telegram Toolkit channel monitoring interface' },
-  { id: 'ai', label: 'MANTIS AI', file: 'mantis-ai.png', title: 'Evidence-Aware MANTIS AI', text: 'Summarize collected evidence, examine relationships, guide passive pivots, and produce structured intelligence reporting while keeping source context visible.', alt: 'MANTIS AI investigation interface working with collected threat intelligence evidence' },
-  { id: 'yara', label: 'YARA Workbench', file: 'yara-workbench.png', title: 'YARA Rule Workbench', text: 'Write, validate, test, explain, and save YARA rules through supported local workflows.', alt: 'MANTIS YARA Rule Workbench interface' },
-  { id: 'similarity', label: 'Similarity', file: 'similarity.png', title: 'Malware Similarity', text: 'Compare new samples with defined malware or threat-actor entities and inspect shared static characteristics.', alt: 'MANTIS malware similarity dashboard for comparing samples and entities' },
-  { id: 'binary', label: 'Binary Reporting', file: 'binary-reporting.png', title: 'AI Binary Analysis & Reporting', text: 'Review AI-assisted malware findings and generate Markdown notes, interactive HTML, downloadable PDF reports, or portable AI workspace bundles.', alt: 'MANTIS AI Binary Analysis Lab showing a completed malware report with Markdown HTML and PDF output controls' },
+  { id: 'actors', label: 'Threat Actors', file: 'threat-actors.png', title: 'Threat Actor Knowledge', text: 'Search known actors and activity clusters, review aliases and references, and pivot names back into Metis investigations.', alt: 'Metis Threat Actor knowledge base with searchable actor profiles' },
+  { id: 'ransomware', label: 'Ransomware', file: 'ransomware-monitor.png', title: 'Ransomware Monitor', text: 'Monitor victims, groups, regional and sector trends, ransom notes, cryptocurrency addresses, IOCs, and watchlist activity.', alt: 'Metis Ransomware Monitor showing ransomware activity and investigation controls' },
+  { id: 'today', label: "Today's Intelligence", file: 'todays-intelligence.png', title: "Today's Intelligence", text: 'Bring CTI articles, vulnerability activity, PoCs, ransomware, regional events, and social signals into one daily operational view.', alt: "Metis Today's Intelligence dashboard with daily threat intelligence signals" },
+  { id: 'vulnerability', label: 'Vulnerability Intelligence', file: 'vulnerability-intelligence.png', title: 'Vulnerability Intelligence', text: 'Prioritize vulnerabilities using public PoCs, trending exploit repositories, CISA KEV context, severity, references, and OSV package intelligence.', alt: 'Metis Vulnerability Intelligence dashboard with exploit and vulnerability context' },
+  { id: 'telegram', label: 'Telegram Toolkit', file: 'telegram-toolkit.png', title: 'Telegram Toolkit', text: 'Monitor authenticated channels and review collected messages for IOCs, credentials, archives, victim mentions, target references, and investigation artifacts.', alt: 'Metis Telegram Toolkit channel monitoring interface' },
+  { id: 'ai', label: 'Metis AI', file: 'mantis-ai.png', title: 'Evidence-Aware Metis AI', text: 'Summarize collected evidence, examine relationships, guide passive pivots, and produce structured intelligence reporting while keeping source context visible.', alt: 'Metis AI investigation interface working with collected threat intelligence evidence' },
+  { id: 'yara', label: 'YARA Workbench', file: 'yara-workbench.png', title: 'YARA Rule Workbench', text: 'Write, validate, test, explain, and save YARA rules through supported local workflows.', alt: 'Metis YARA Rule Workbench interface' },
+  { id: 'similarity', label: 'Similarity', file: 'similarity.png', title: 'Malware Similarity', text: 'Compare new samples with defined malware or threat-actor entities and inspect shared static characteristics.', alt: 'Metis malware similarity dashboard for comparing samples and entities' },
+  { id: 'binary', label: 'Binary Reporting', file: 'binary-reporting.png', title: 'AI Binary Analysis & Reporting', text: 'Review AI-assisted malware findings and generate Markdown notes, interactive HTML, downloadable PDF reports, or portable AI workspace bundles.', alt: 'Metis AI Binary Analysis Lab showing a completed malware report with Markdown HTML and PDF output controls' },
 ];
 ---
 
@@ -18,9 +18,9 @@ const screens = [
   <div class="container">
     <span class="section-label">Product</span>
     <h2 class="section-title">Workbenches Built for Real Investigations.</h2>
-    <p class="section-copy">Explore the actual MANTIS knowledge, daily intelligence, CTI, vulnerability, social-monitoring, evidence-aware AI, YARA, similarity, and binary-reporting interfaces.</p>
+    <p class="section-copy">Explore the knowledge, daily intelligence, CTI, vulnerability, social-monitoring, evidence-aware AI, YARA, similarity, and binary-reporting interfaces. The screenshots come from the MANTIS release this fork is based on; Metis has the same pages, with a Vietnamese interface by default.</p>
     <div class="gallery" data-gallery>
-      <div class="tabs" role="tablist" aria-label="MANTIS product screenshots">
+      <div class="tabs" role="tablist" aria-label="Metis product screenshots">
         {screens.map((screen, index) => (
           <button type="button" role="tab" id={`tab-${screen.id}`} aria-controls={`panel-${screen.id}`} aria-selected={index === 0 ? 'true' : 'false'} tabindex={index === 0 ? 0 : -1} data-tab={screen.id}>{screen.label}</button>
         ))}

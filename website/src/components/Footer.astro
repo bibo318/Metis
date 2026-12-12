@@ -6,15 +6,15 @@ const base = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/`;
 
 <footer>
   <div class="container footer-top">
-    <div><a class="footer-brand" href="#top"><img src={`${base}favicon.ico`} width="30" height="30" alt="" aria-hidden="true" /> MANTIS</a><p>Open-source threat intelligence and investigation workbench.</p></div>
+    <div><a class="footer-brand" href="#top"><img src={`${base}favicon.ico`} width="30" height="30" alt="" aria-hidden="true" /> Metis</a><p>Open-source threat intelligence and investigation workbench.</p></div>
     <nav aria-label="Footer navigation">
-      <a href="https://github.com/fareedfauzi/MANTIS" target="_blank" rel="noreferrer">GitHub</a>
-      <a href="https://github.com/fareedfauzi/MANTIS/tree/main/docs" target="_blank" rel="noreferrer">Documentation</a>
-      <a href="https://github.com/fareedfauzi/MANTIS/issues" target="_blank" rel="noreferrer">Issues</a>
-      <a href="https://github.com/fareedfauzi/MANTIS/blob/main/LICENSE" target="_blank" rel="noreferrer">License</a>
+      <a href="https://github.com/bibo318/Metis" target="_blank" rel="noreferrer">GitHub</a>
+      <a href="https://github.com/bibo318/Metis/tree/main/docs" target="_blank" rel="noreferrer">Documentation</a>
+      <a href="https://github.com/bibo318/Metis/issues" target="_blank" rel="noreferrer">Issues</a>
+      <a href="https://github.com/bibo318/Metis/blob/main/LICENSE" target="_blank" rel="noreferrer">License</a>
     </nav>
   </div>
-  <div class="container footer-bottom"><span>© {year} MANTIS. Created by Fareed Fauzi.</span><a href="#top">Back to top <ArrowUp size={14} /></a></div>
+  <div class="container footer-bottom"><span>© {year} Metis. A fork of <a href="https://github.com/fareedfauzi/MANTIS" target="_blank" rel="noreferrer">MANTIS</a> by Fareed Fauzi, released under the MIT licence.</span><a href="#top">Back to top <ArrowUp size={14} /></a></div>
 </footer>
 
 <style>
@@ -26,6 +26,8 @@ const base = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/`;
   nav { display: flex; gap: 1.5rem; color: #8f8f8f; font-size: .75rem; }
   nav a:hover { color: #fff; }
   .footer-bottom { min-height: 67px; display: flex; align-items: center; justify-content: space-between; gap: 1rem; color: #565656; border-top: 1px solid #1c1c1c; font-size: .68rem; }
-  .footer-bottom a { display: flex; align-items: center; gap: .4rem; color: #7d7d7d; }
+  .footer-bottom > a { display: flex; align-items: center; gap: .4rem; color: #7d7d7d; }
+  .footer-bottom span a { color: #7d7d7d; text-decoration: underline; text-underline-offset: 2px; }
+  .footer-bottom span a:hover { color: #fff; }
   @media (max-width: 640px) { .footer-top, .footer-bottom { align-items: flex-start; flex-direction: column; } nav { display: grid; grid-template-columns: 1fr 1fr; } .footer-bottom { padding: 1.2rem 0; } }
 </style>

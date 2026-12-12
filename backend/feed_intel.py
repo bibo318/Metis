@@ -29,7 +29,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "data")
 FEED_DB_PATH = os.path.join(DATA_DIR, "reputation_feeds.db")
 
-UA = "MANTIS-Threat-Intel/1.0"
+UA = "Metis-Threat-Intel/1.0"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS feed_sources (

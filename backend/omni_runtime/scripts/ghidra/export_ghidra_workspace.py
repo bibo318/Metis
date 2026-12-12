@@ -1,10 +1,10 @@
-# Ghidra Headless Python Script for MANTIS Binary Lab
+# Ghidra Headless Python Script for Metis Binary Lab
 #
 # Automatically decompiles functions, extracts symbols, imports, exports,
 # strings, and metadata, and exports an AI workspace compatible with
-# MANTIS Binary Analysis Lab.
+# Metis Binary Analysis Lab.
 #
-# @category MANTIS
+# @category Metis
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-name: Deploy MANTIS website to GitHub Pages
+name: Deploy Metis website to GitHub Pages
 
 on:
   push:

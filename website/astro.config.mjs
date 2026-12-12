@@ -3,8 +3,8 @@ import sitemap from '@astrojs/sitemap';
 import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
-  site: 'https://fareedfauzi.github.io',
-  base: '/MANTIS',
+  site: 'https://bibo318.github.io',
+  base: '/Metis',
   output: 'static',
   integrations: [sitemap()],
   vite: {

@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://fareedfauzi.github.io/MANTIS/sitemap-index.xml
+Sitemap: https://bibo318.github.io/Metis/sitemap-index.xml

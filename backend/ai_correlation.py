@@ -208,7 +208,7 @@ def extract_features(entity: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
     blob = json.dumps(data, ensure_ascii=True, default=str)
     source_hint = merge_sources([entity.get("source"), collect_sources(data), entity.get("label"), entity.get("id")])
     if not source_hint:
-        source_hint = ["MANTIS local evidence"]
+        source_hint = ["Metis local evidence"]
 
     for match in HASH_RE.findall(blob):
         add_feature(features, "hash", match, source_hint)
@@ -357,7 +357,7 @@ def contradiction_evidence(kind: str, entity_values: Dict[str, List[str]]) -> Di
         "value": kind,
         "strength": CONTRADICTING,
         "distinctiveness": "medium",
-        "sources": ["MANTIS correlation"],
+        "sources": ["Metis correlation"],
         "first_seen": "",
         "last_seen": "",
         "details": details,

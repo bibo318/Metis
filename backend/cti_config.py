@@ -22,7 +22,7 @@ CTI_LOCAL_CATALOG_JSON = os.path.join(DATA_DIR, "feeds.json")
 CTI_LOCAL_CATALOG_OPML = os.path.join(DATA_DIR, "sec_feeds_full.xml")
 
 CTI_CATALOG_URL = "https://awesomesecurityfeeds.com/data/feeds.min.json"
-CTI_USER_AGENT = "Mozilla/5.0 (compatible; MANTIS-CTI/1.0; passive research client)"
+CTI_USER_AGENT = "Mozilla/5.0 (compatible; Metis-CTI/1.0; passive research client)"
 
 # Default approved source domains (allowlist). Publication subdomains are
 # matched exactly so broad hosts like medium.com are never ingested whole.

@@ -1,6 +1,6 @@
 """CTI Articles: IOC extraction from normalized article text.
 
-Reuses MANTIS validators (is_ip/is_domain/is_url/get_hash_type,
+Reuses Metis validators (is_ip/is_domain/is_url/get_hash_type,
 refang_value/classify_canonical_ioc) — no duplicate implementations.
 Every indicator keeps observed_value (as printed) + value (canonical).
 Mention semantics: presence is context, never a malicious verdict.

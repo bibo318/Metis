@@ -29,7 +29,7 @@ def list_agent_tools(identity: AgentIdentity = Depends(require_agent)):
 def call_agent_tool(tool_name: str, req: AgentToolRequest, identity: AgentIdentity = Depends(require_agent)):
     spec = TOOLS.get((tool_name or "").strip())
     if not spec:
-        raise HTTPException(status_code=404, detail=f"Unknown MANTIS agent tool: {tool_name}")
+        raise HTTPException(status_code=404, detail=f"Unknown Metis agent tool: {tool_name}")
     require_permission(identity, spec.permission)
     check_rate_limit(identity.token_tag, spec.name)
     started = time.time()

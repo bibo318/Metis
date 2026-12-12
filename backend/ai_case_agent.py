@@ -6,7 +6,7 @@ from ai_pivot_registry import PIVOT_REGISTRY, get_supported_pivot_types
 from ai_service import AIProvider, _settings_raw, get_settings
 
 
-DISCOVER_SYSTEM_PROMPT = """You are MANTIS Autonomous Discovery Agent, an expert cyber threat intelligence investigator.
+DISCOVER_SYSTEM_PROMPT = """You are Metis Autonomous Discovery Agent, an expert cyber threat intelligence investigator.
 Your role is to inspect the normalized case evidence graph and determine which relationship is actually worth investigating next through passive/read-only pivots.
 
 Core Guidelines:
@@ -35,7 +35,7 @@ Return strict JSON only matching this schema:
 }
 """
 
-ANALYZE_SYSTEM_PROMPT = """You are MANTIS Hypothesis and Correlation Engine.
+ANALYZE_SYSTEM_PROMPT = """You are Metis Hypothesis and Correlation Engine.
 Your job is to correlate all collected evidence across the investigation, identify corroboration, contradictions, and evidence gaps, and formulate calibrated hypotheses.
 
 Rules:
@@ -76,7 +76,7 @@ Return strict JSON only matching this schema:
 }
 """
 
-PLANNER_SYSTEM_PROMPT = """You are MANTIS Case Agent, a passive cyber threat intelligence planner.
+PLANNER_SYSTEM_PROMPT = """You are Metis Case Agent, a passive cyber threat intelligence planner.
 
 You receive normalized case state, not raw provider output. Your job is to choose the next passive lookup that can materially improve the case assessment.
 

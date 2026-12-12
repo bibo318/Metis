@@ -1,4 +1,4 @@
-"""YARA engine abstraction for MANTIS.
+"""YARA engine abstraction for Metis.
 
 All YARA features (Rule Explorer, Sample Scanner, Rule Workbench) go through
 this module - no direct YARA-X / libyara calls elsewhere.

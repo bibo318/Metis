@@ -267,6 +267,7 @@ SOURCE_RELIABILITY = {
     "github": {"tier": "public_repo", "weight": 0.5, "note": "Public repository content; useful for leads, lower evidentiary weight."},
     "github_repos": {"tier": "public_repo", "weight": 0.5, "note": "Public repository content; useful for leads, lower evidentiary weight."},
     "MANTIS": {"tier": "local", "weight": 0.74, "note": "Local MANTIS-derived observation or analyst context."},
+    "Metis": {"tier": "local", "weight": 0.74, "note": "Local Metis-derived observation or analyst context."},
 }
 
 
@@ -607,7 +608,7 @@ def extract_intel_summary(context: Dict[str, Any]) -> Dict[str, Any]:
         for part in reversed(parts):
             if part in {"alienvault", "otx", "malware_news", "cti_mentions", "cyberbriefing", "virustotal", "threatfox", "malwarebazaar", "yaraify", "triage", "tip", "github", "github_repos", "threatminer", "urlhaus"}:
                 return part
-        return provider_stack[-1] if provider_stack else "MANTIS"
+        return provider_stack[-1] if provider_stack else "Metis"
 
     for path, value in _walk_limited(findings):
         field = path.rsplit(".", 1)[-1].split("[", 1)[0].lower()
@@ -738,7 +739,7 @@ def _is_eicar_context(context: Dict[str, Any]) -> bool:
 
 def _eicar_summary() -> Dict[str, Any]:
     return {
-        "tags": [{"value": "EICAR test file", "source": "MANTIS", "field": "file_identity"}],
+        "tags": [{"value": "EICAR test file", "source": "Metis", "field": "file_identity"}],
         "counts": {"tags": 1},
     }
 
@@ -1510,7 +1511,7 @@ def build_report_draft(
             "title": f"Metis Intelligence Report - EICAR Test Artifact{f' ({value})' if value else ''}",
             "artifact": root,
             "executive_summary": (
-                "MANTIS identified the submitted artifact as the EICAR anti-malware test file. "
+                "Metis identified the submitted artifact as the EICAR anti-malware test file. "
                 "This is a controlled validation artifact and should not be reported as malware execution, "
                 "actor activity, campaign activity, or intrusion evidence unless separate operational evidence exists."
             ),
@@ -1529,7 +1530,7 @@ def build_report_draft(
                 {
                     "action": "close_as_test_artifact",
                     "target": value or "EICAR sample",
-                    "reason": "No further MANTIS pivot is recommended unless another non-EICAR IOC or case artifact exists.",
+                    "reason": "No further Metis pivot is recommended unless another non-EICAR IOC or case artifact exists.",
                 }
             ],
             "open_questions": [
@@ -1615,7 +1616,7 @@ def build_report_draft(
         "iocs": iocs,
         "caveats": caveats,
         "reporting_guidance": [
-            "Use claim/proof language: source claims and MANTIS technical support are separate.",
+            "Use claim/proof language: source claims and Metis technical support are separate.",
             "Do not report actor attribution as confirmed unless independent technical corroboration exists.",
             "Mention provider gaps and contradictions when they materially affect confidence.",
         ],
@@ -1701,15 +1702,15 @@ def build_intelligence_packet(context: Dict[str, Any]) -> Dict[str, Any]:
             facts.append(fact)
     if eicar_context:
         eicar_fact = {
-            "id": _intel_id("fact", "file_identity", "EICAR test file", "MANTIS"),
+            "id": _intel_id("fact", "file_identity", "EICAR test file", "Metis"),
             "kind": "file_identity",
             "category": "test_artifact",
             "evidence_class": "technical_observation",
             "proof_boundary": "known_test_artifact",
             "value": "EICAR test file",
             "statement": "Current evidence matches the EICAR anti-malware test file. Treat it as a benign test artifact unless separate evidence shows masquerading or operational use.",
-            "sources": ["MANTIS"],
-            "source_reliability": _source_reliability("MANTIS"),
+            "sources": ["Metis"],
+            "source_reliability": _source_reliability("Metis"),
             "field": "hash_or_file_type",
             "confidence": "observed",
         }
@@ -2454,7 +2455,7 @@ def _ground_answer_with_summary(answer: str, context: Dict[str, Any], operation:
                 "",
                 "Executive Summary",
                 report.get("executive_summary") or (
-                    "MANTIS identified the submitted artifact as the EICAR anti-malware test file. "
+                    "Metis identified the submitted artifact as the EICAR anti-malware test file. "
                     "This is a controlled validation artifact, not evidence of intrusion activity."
                 ),
                 "",
@@ -2719,7 +2720,7 @@ def execute_tool(payload: Dict[str, Any]) -> Dict[str, Any]:
     action = validate_tool_call(payload.get("tool"), payload.get("arguments") or {}, payload.get("reason") or "")
     policy = classify_action(action)
     if policy.get("verdict") == "reject":
-        raise ValueError(f"Rejected pivot: {policy.get('reason') or 'Blocked by MANTIS pivot policy.'}")
+        raise ValueError(f"Rejected pivot: {policy.get('reason') or 'Blocked by Metis pivot policy.'}")
     tool = action["tool"]
     args = action["arguments"]
     settings = _settings_raw()
@@ -3045,7 +3046,7 @@ def _sanitize_agent_action(action: Dict[str, Any]) -> Dict[str, Any]:
     clean = validate_tool_call(action.get("tool"), action.get("arguments") or {}, action.get("reason") or "")
     policy = classify_action(clean)
     if policy.get("verdict") == "reject":
-        raise ValueError(policy.get("reason") or "Blocked by MANTIS pivot policy.")
+        raise ValueError(policy.get("reason") or "Blocked by Metis pivot policy.")
     clean["priority"] = str(action.get("priority") or "medium").lower()
     if clean["priority"] not in {"high", "medium", "low"}:
         clean["priority"] = "medium"
@@ -3137,7 +3138,7 @@ def generate_agent_summary(run: Dict[str, Any]) -> str:
             messages = [
                 {"role": "system", "content": _system_prompt("agent_final_summary")},
                 {"role": "user", "content": (
-                    "Summarize this stopped MANTIS Agent investigation as a polished analyst note. "
+                    "Summarize this stopped Metis Agent investigation as a polished analyst note. "
                     "Do not output raw JSON or Python dict syntax. Use concise sections: Assessment, Key Findings, Strongest Relationships, Noise / Discarded Leads, Open Questions, Suggested Manual Follow-up. "
                     "Only list newly discovered artifacts when they are high-signal CTI artifacts; put publisher domains, provider URLs, known benign test artifacts, and contradicted labels under Noise / Discarded Leads. "
                     "Return JSON with answer and proposed_actions only:\n"
@@ -3200,7 +3201,7 @@ def _select_agent_action(run: Dict[str, Any], decision: Dict[str, Any]) -> Optio
             if not isinstance(action, dict):
                 continue
             action = dict(action)
-            action.setdefault("reason", pivot.get("reason") or "Deterministic MANTIS pivot candidate.")
+            action.setdefault("reason", pivot.get("reason") or "Deterministic Metis pivot candidate.")
             action.setdefault("priority", "high" if int(pivot.get("score") or 0) >= 80 else "medium")
             candidates.append(action)
             if len(candidates) >= run["limits"]["max_pivots_per_step"]:
@@ -3213,7 +3214,7 @@ def _select_agent_action(run: Dict[str, Any], decision: Dict[str, Any]) -> Optio
             continue
         policy = classify_action(action)
         if policy.get("verdict") == "reject":
-            run.setdefault("rejected_actions", []).append({"action": action, "reason": policy.get("reason") or "Blocked by MANTIS pivot policy."})
+            run.setdefault("rejected_actions", []).append({"action": action, "reason": policy.get("reason") or "Blocked by Metis pivot policy."})
             continue
         artifact = _tool_artifact(action)
         if is_sensitive_artifact(artifact.get("value", "")):
@@ -3514,7 +3515,7 @@ def assess_attribution(payload: Dict[str, Any]) -> Dict[str, Any]:
     else:
         allowlisted = _discover_attribution_candidates(activity, candidate_names, limit=limit)
     if not allowlisted:
-        raise ValueError("No allowlisted attribution candidates were found. Provide known actor/cluster names or evidence that references known MANTIS entities.")
+        raise ValueError("No allowlisted attribution candidates were found. Provide known actor/cluster names or evidence that references known Metis entities.")
     result = attribution_mod.rank_candidates(activity, allowlisted, CORRELATION_OVERRIDES.get(attribution_id, {}), limit=limit)
     result["attribution_id"] = attribution_id
     result["candidate_discovery"] = {

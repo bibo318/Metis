@@ -1,10 +1,10 @@
-// Ghidra Headless Java Script for MANTIS Binary Lab
+// Ghidra Headless Java Script for Metis Binary Lab
 //
 // Automatically decompiles functions, extracts symbols, imports, exports,
 // strings, and metadata, and exports an AI workspace compatible with
-// MANTIS Binary Analysis Lab.
+// Metis Binary Analysis Lab.
 //
-// @category MANTIS
+// @category Metis
 
 import ghidra.app.decompiler.DecompInterface;
 import ghidra.app.decompiler.DecompileResults;

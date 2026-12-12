@@ -35,7 +35,7 @@ def _vt_headers(api_key: str) -> Dict[str, str]:
         "x-apikey": api_key,
         "Accept": "application/json",
         "Content-Type": "application/json",
-        "User-Agent": "MANTIS-Cyber-HUD-VT-Monitor/2.0"
+        "User-Agent": "Metis-Cyber-HUD-VT-Monitor/2.0"
     }
 
 

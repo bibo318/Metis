@@ -72,7 +72,7 @@ def normalize_candidate(candidate: Dict[str, Any], index: int = 0) -> Dict[str, 
     cid = candidate_id(candidate, index)
     name = candidate_name(candidate, index)
     ctype = str(candidate.get("candidate_type") or candidate.get("type") or data.get("entity") or data.get("group") or "candidate")
-    source = str(candidate.get("source") or data.get("galaxy_label") or data.get("source") or "MANTIS knowledge")
+    source = str(candidate.get("source") or data.get("galaxy_label") or data.get("source") or "Metis knowledge")
     return {
         "candidate_id": cid,
         "candidate_name": name,
@@ -162,9 +162,9 @@ def external_claims(candidate: Dict[str, Any]) -> List[Dict[str, Any]]:
             claims.append({
                 "type": "EXTERNAL_ATTRIBUTION_CLAIM",
                 "candidate": candidate.get("candidate_name", ""),
-                "source": candidate.get("source", "MANTIS knowledge"),
+                "source": candidate.get("source", "Metis knowledge"),
                 "reference": key,
-                "note": "External source links this candidate name or cluster; this is not independent MANTIS verification.",
+                "note": "External source links this candidate name or cluster; this is not independent Metis verification.",
             })
     for claim in data.get("external_attribution_claims", []) or []:
         if not isinstance(claim, dict):
@@ -278,15 +278,15 @@ def rank_candidates(activity: Dict[str, Any], candidates: List[Dict[str, Any]],
     limit = max(1, min(int(limit or 10), 25))
     return {
         "attribution_model_version": MODEL_VERSION,
-        "score_semantics": "Score is deterministic evidence alignment under the configured MANTIS model; it is not probability or confidence.",
+        "score_semantics": "Score is deterministic evidence alignment under the configured Metis model; it is not probability or confidence.",
         "ranking": scored[:limit],
         "candidate_count": len(scored),
         "weights": ATTRIBUTION_WEIGHTS,
         "strength_multipliers": STRENGTH_MULTIPLIERS,
         "distinctiveness_multipliers": DISTINCTIVENESS_MULTIPLIERS,
         "notes": [
-            "MANTIS gathers and scores evidence; the analyst makes the attribution decision.",
-            "External attribution claims are shown separately from MANTIS evidence alignment.",
+            "Metis gathers and scores evidence; the analyst makes the attribution decision.",
+            "External attribution claims are shown separately from Metis evidence alignment.",
         ],
     }
 

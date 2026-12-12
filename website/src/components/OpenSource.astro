@@ -1,10 +1,10 @@
 ---
 import { ArrowUpRight, BookOpen, GitBranch, GitPullRequest, Scale } from '@lucide/astro';
 const items = [
-  { icon: GitBranch, label: 'Repository', href: 'https://github.com/fareedfauzi/MANTIS' },
-  { icon: Scale, label: 'MIT License', href: 'https://github.com/fareedfauzi/MANTIS/blob/main/LICENSE' },
-  { icon: GitPullRequest, label: 'Contribute', href: 'https://github.com/fareedfauzi/MANTIS/pulls' },
-  { icon: BookOpen, label: 'Documentation', href: 'https://github.com/fareedfauzi/MANTIS/tree/main/docs' },
+  { icon: GitBranch, label: 'Repository', href: 'https://github.com/bibo318/Metis' },
+  { icon: Scale, label: 'MIT License', href: 'https://github.com/bibo318/Metis/blob/main/LICENSE' },
+  { icon: GitPullRequest, label: 'Contribute', href: 'https://github.com/bibo318/Metis/pulls' },
+  { icon: BookOpen, label: 'Documentation', href: 'https://github.com/bibo318/Metis/tree/main/docs' },
 ];
 ---
 
@@ -12,7 +12,7 @@ const items = [
   <div class="container">
     <span class="section-label">Open source</span>
     <div class="open-layout">
-      <div><h2 class="section-title">Open Source. Built for Researchers.</h2><p class="section-copy">MANTIS is an open-source project designed to support practical threat intelligence investigations and security research.</p></div>
+      <div><h2 class="section-title">Open Source. Built for Researchers.</h2><p class="section-copy">Metis is an open-source project designed to support practical threat intelligence investigations and security research.</p></div>
       <div class="open-links">
         {items.map(({ icon: Icon, label, href }) => <a href={href} target="_blank" rel="noreferrer"><Icon size={17} /><span>{label}</span><ArrowUpRight size={15} /></a>)}
       </div>

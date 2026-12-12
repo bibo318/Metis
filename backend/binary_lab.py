@@ -1,4 +1,4 @@
-"""MANTIS web-service adapter for the binary analysis engine."""
+"""Metis web-service adapter for the binary analysis engine."""
 
 from __future__ import annotations
 
@@ -1057,7 +1057,7 @@ def list_jobs(limit: int = 50) -> Dict[str, Any]:
         if job.get("status") in {"queued", "running", "cancelling"} and job.get("job_id") not in _CANCEL:
             job["status"] = "interrupted"
             job["finished_at"] = job.get("finished_at") or _now()
-            _append_event(job, "interrupted", {"message": "MANTIS restarted while this job was active; resume is available."})
+            _append_event(job, "interrupted", {"message": "Metis restarted while this job was active; resume is available."})
             try:
                 _write_json(path, job)
             except Exception:

@@ -340,7 +340,7 @@ def _env_flag(name: str) -> bool:
 # deployment they stay off unless the operator sets METIS_ENABLE_DOCS=1.
 _DOCS_ENABLED = not _env_flag("METIS_SERVER_MODE") or _env_flag("METIS_ENABLE_DOCS")
 app = FastAPI(
-    title="MANTIS",
+    title="Metis",
     # Chạy cho mọi route (kể cả router được include, mọi phương thức): tham số int quá lớn thì 422 thay vì làm SQLite ném OverflowError (500).
     dependencies=[Depends(param_guard.reject_oversized_integers)],
     docs_url="/docs" if _DOCS_ENABLED else None,
@@ -1508,7 +1508,7 @@ def ai_settings_save(req: dict, user: dict = Depends(require_role("admin"))):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        logger.exception("MANTIS AI settings save failed")
+        logger.exception("Metis AI settings save failed")
         raise HTTPException(status_code=500, detail="Không thể lưu cài đặt Metis AI. Kiểm tra log backend để biết chi tiết.")
 
 
@@ -2009,7 +2009,7 @@ def ai_chat(req: AiChatRequest, _user: dict = Depends(require_role("analyst"))):
     except ai_mod.AIProviderError as e:
         raise HTTPException(status_code=502, detail=str(e))
     except Exception as e:
-        logger.exception("MANTIS AI chat failed")
+        logger.exception("Metis AI chat failed")
         raise HTTPException(status_code=500, detail="Metis AI chat thất bại. Xem log backend để biết chi tiết.")
 
 
@@ -2020,7 +2020,7 @@ def ai_tool_execute(req: AiToolRequest, _user: dict = Depends(require_role("anal
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        logger.exception("MANTIS AI tool execution failed")
+        logger.exception("Metis AI tool execution failed")
         raise HTTPException(status_code=500, detail="Metis AI tool execution thất bại. Xem log backend để biết chi tiết.")
 
 
@@ -2039,7 +2039,7 @@ def ai_case_list(limit: int = 30, _user: dict = Depends(require_role("viewer")))
     try:
         return ai_case_mod.list_cases(limit=limit)
     except Exception:
-        logger.exception("MANTIS AI case list failed")
+        logger.exception("Metis AI case list failed")
         raise HTTPException(status_code=500, detail="Metis AI case list thất bại. Xem log backend để biết chi tiết.")
 
 
@@ -2050,7 +2050,7 @@ def ai_case_get(case_id: str, _user: dict = Depends(require_role("viewer"))):
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception:
-        logger.exception("MANTIS AI case get failed")
+        logger.exception("Metis AI case get failed")
         raise HTTPException(status_code=500, detail="Metis AI case get thất bại. Xem log backend để biết chi tiết.")
 
 
@@ -2061,7 +2061,7 @@ def ai_case_sync(req: AiCaseSyncRequest, _user: dict = Depends(require_role("ana
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception:
-        logger.exception("MANTIS AI case sync failed")
+        logger.exception("Metis AI case sync failed")
         raise HTTPException(status_code=500, detail="Metis AI case sync thất bại. Xem log backend để biết chi tiết.")
 
 
@@ -2072,7 +2072,7 @@ def ai_case_step(req: AiCaseStepRequest, _user: dict = Depends(require_role("ana
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception:
-        logger.exception("MANTIS AI case step failed")
+        logger.exception("Metis AI case step failed")
         raise HTTPException(status_code=500, detail="Metis AI case step thất bại. Xem log backend để biết chi tiết.")
 
 
@@ -2083,7 +2083,7 @@ def ai_case_run_next(req: AiCaseRunNextRequest, _user: dict = Depends(require_ro
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception:
-        logger.exception("MANTIS AI case source execution failed")
+        logger.exception("Metis AI case source execution failed")
         raise HTTPException(status_code=500, detail="Metis AI case source execution thất bại. Xem log backend để biết chi tiết.")
 
 
@@ -2094,7 +2094,7 @@ def ai_case_run_auto(req: AiCaseAutoRunRequest, _user: dict = Depends(require_ro
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception:
-        logger.exception("MANTIS AI case auto-run failed")
+        logger.exception("Metis AI case auto-run failed")
         raise HTTPException(status_code=500, detail="Metis AI case auto-run thất bại. Xem log backend để biết chi tiết.")
 
 
@@ -2105,7 +2105,7 @@ def ai_case_related(case_id: str, limit: int = 10, _user: dict = Depends(require
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception:
-        logger.exception("MANTIS AI related case lookup failed")
+        logger.exception("Metis AI related case lookup failed")
         raise HTTPException(status_code=500, detail="Metis AI related case lookup thất bại. Xem log backend để biết chi tiết.")
 
 
@@ -2116,7 +2116,7 @@ def ai_case_report(case_id: str, _user: dict = Depends(require_role("viewer"))):
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception:
-        logger.exception("MANTIS AI case report failed")
+        logger.exception("Metis AI case report failed")
         raise HTTPException(status_code=500, detail="Metis AI case report thất bại. Xem log backend để biết chi tiết.")
 
 
@@ -2133,7 +2133,7 @@ def ai_agent_start(req: AiAgentStartRequest, _user: dict = Depends(require_role(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        logger.exception("MANTIS AI agent start failed")
+        logger.exception("Metis AI agent start failed")
         raise HTTPException(status_code=500, detail="Khởi động Metis AI agent thất bại. Xem log backend để biết chi tiết.")
 
 
@@ -2148,7 +2148,7 @@ def ai_agent_next(req: AiAgentNextRequest, _user: dict = Depends(require_role("a
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        logger.exception("MANTIS AI agent step failed")
+        logger.exception("Metis AI agent step failed")
         raise HTTPException(status_code=500, detail="Metis AI agent step thất bại. Xem log backend để biết chi tiết.")
 
 
@@ -2159,7 +2159,7 @@ def ai_agent_stop(req: AiAgentStopRequest, _user: dict = Depends(require_role("a
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        logger.exception("MANTIS AI agent stop failed")
+        logger.exception("Metis AI agent stop failed")
         raise HTTPException(status_code=500, detail="Dừng Metis AI agent thất bại. Xem log backend để biết chi tiết.")
 
 
@@ -2178,7 +2178,7 @@ def ai_correlation_compare(req: AiCorrelationRequest, _user: dict = Depends(requ
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        logger.exception("MANTIS AI correlation compare failed")
+        logger.exception("Metis AI correlation compare failed")
         raise HTTPException(status_code=500, detail="Metis AI correlation compare thất bại. Xem log backend để biết chi tiết.")
 
 
@@ -2189,7 +2189,7 @@ def ai_correlation_mark(req: AiCorrelationMarkRequest, _user: dict = Depends(req
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        logger.exception("MANTIS AI correlation mark failed")
+        logger.exception("Metis AI correlation mark failed")
         raise HTTPException(status_code=500, detail="Metis AI correlation mark thất bại. Xem log backend để biết chi tiết.")
 
 
@@ -2200,7 +2200,7 @@ def ai_attribution_assess(req: AiAttributionRequest, _user: dict = Depends(requi
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        logger.exception("MANTIS AI attribution assessment failed")
+        logger.exception("Metis AI attribution assessment failed")
         raise HTTPException(status_code=500, detail="Metis AI attribution assessment thất bại. Xem log backend để biết chi tiết.")
 
 
@@ -2211,7 +2211,7 @@ def ai_yara_explain(req: AiYaraRequest, _user: dict = Depends(require_role("anal
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        logger.exception("MANTIS AI YARA explain failed")
+        logger.exception("Metis AI YARA explain failed")
         raise HTTPException(status_code=500, detail="Metis AI YARA explain thất bại. Xem log backend để biết chi tiết.")
 
 
@@ -2222,7 +2222,7 @@ def ai_yara_analyze_error(req: AiYaraRequest, _user: dict = Depends(require_role
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        logger.exception("MANTIS AI YARA error analysis failed")
+        logger.exception("Metis AI YARA error analysis failed")
         raise HTTPException(status_code=500, detail="Metis AI YARA error analysis thất bại. Xem log backend để biết chi tiết.")
 
 
@@ -2233,7 +2233,7 @@ def ai_yara_suggest_fix(req: AiYaraRequest, _user: dict = Depends(require_role("
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        logger.exception("MANTIS AI YARA suggest fix failed")
+        logger.exception("Metis AI YARA suggest fix failed")
         raise HTTPException(status_code=500, detail="Metis AI YARA suggest fix thất bại. Xem log backend để biết chi tiết.")
 
 
@@ -2244,7 +2244,7 @@ def ai_yara_auto_fix(req: AiYaraRequest, _user: dict = Depends(require_role("ana
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        logger.exception("MANTIS AI YARA auto-fix failed")
+        logger.exception("Metis AI YARA auto-fix failed")
         raise HTTPException(status_code=500, detail="Metis AI YARA auto-fix thất bại. Xem log backend để biết chi tiết.")
 
 
@@ -2255,7 +2255,7 @@ def ai_yara_analyze_test(req: AiYaraRequest, _user: dict = Depends(require_role(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        logger.exception("MANTIS AI YARA test analysis failed")
+        logger.exception("Metis AI YARA test analysis failed")
         raise HTTPException(status_code=500, detail="Metis AI YARA test analysis thất bại. Xem log backend để biết chi tiết.")
 
 @app.post("/api/query/domain")
@@ -4792,7 +4792,7 @@ def tg_messages(bot_id: str = "", text: str = "", msg_type: str = "",
 
 @app.post("/api/tg/discover")
 def tg_discover(req: TgDiscoverRequest, _u: dict = Depends(require_role("analyst"))):
-    # PASSIVE: existing MANTIS provider clients + local CTI only.
+    # PASSIVE: existing Metis provider clients + local CTI only.
     out = {"threatfox": {}, "urlscan": {}, "malwarebazaar": {},
            "cti_articles": {}, "stored": {}}
     out["threatfox"] = tg_mod.discover_threatfox(req.abusech_key or "")
@@ -4823,7 +4823,7 @@ class TgSearchRequest(BaseModel):
 
 @app.post("/api/tg/discover/search")
 def tg_discover_search(req: TgSearchRequest, _u: dict = Depends(require_role("analyst"))):
-    # PASSIVE per-source search (existing MANTIS clients). Results are
+    # PASSIVE per-source search (existing Metis clients). Results are
     # normalized AND stored locally like the full discovery run.
     source = (req.source or "").strip().lower()
     query = (req.query or "").strip()
@@ -5529,7 +5529,7 @@ def ai_case_assess_post(case_id: str, _user: dict = Depends(require_role("analys
     except ValueError as e:  # "Unknown Metis AI case.": giống các route export cùng nhóm
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
-        logger.exception("MANTIS AI case assess failed")
+        logger.exception("Metis AI case assess failed")
         raise HTTPException(status_code=500, detail="Thao tác thất bại, vui lòng thử lại.")
 
 @app.get("/api/ai/case/{case_id}/export")
@@ -5541,8 +5541,8 @@ def ai_case_export(case_id: str, _user: dict = Depends(require_role("viewer"))):
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
-        logger.exception("MANTIS AI case export failed")
-        raise HTTPException(status_code=500, detail="MANTIS AI case export failed.")
+        logger.exception("Metis AI case export failed")
+        raise HTTPException(status_code=500, detail="Metis AI case export failed.")
 
 @app.get("/api/ai/case/{case_id}/export-json")
 def ai_case_export_json(case_id: str, _user: dict = Depends(require_role("viewer"))):
@@ -5556,8 +5556,8 @@ def ai_case_export_json(case_id: str, _user: dict = Depends(require_role("viewer
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
-        logger.exception("MANTIS AI case JSON export failed")
-        raise HTTPException(status_code=500, detail="MANTIS AI case JSON export failed.")
+        logger.exception("Metis AI case JSON export failed")
+        raise HTTPException(status_code=500, detail="Metis AI case JSON export failed.")
 
 @app.get("/api/ai/case/{case_id}/export/stix")
 def ai_case_export_stix(case_id: str, include_sightings: bool = False, _user: dict = Depends(require_role("viewer"))):
@@ -5788,7 +5788,7 @@ def ai_case_aead_run(req: AiCaseAeadRequest, _user: dict = Depends(require_role(
     try:
         return ai_case_mod.run_case_aead(req.model_dump())
     except Exception as e:
-        logger.exception("MANTIS AI AEAD run failed")
+        logger.exception("Metis AI AEAD run failed")
         raise HTTPException(status_code=500, detail="Thao tác thất bại, vui lòng thử lại.")
 
 
@@ -5817,7 +5817,7 @@ def ai_case_report_html(case_id: str, _user: dict = Depends(require_role("viewer
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
-        logger.exception("MANTIS AI case HTML report generation failed")
+        logger.exception("Metis AI case HTML report generation failed")
         raise HTTPException(status_code=500, detail="Thao tác thất bại, vui lòng thử lại.")
 
 @app.get("/api/ai/reports")

@@ -1,8 +1,8 @@
-"""TweetFeed integration helpers for MANTIS.
+"""TweetFeed integration helpers for Metis.
 
 TweetFeed is a public social-IOC feed generated from security researcher posts.
 This module keeps the integration intentionally small: exact IOC lookups for
-MANTIS lookup pages, and compact aggregate/campaign summaries for Today's
+Metis lookup pages, and compact aggregate/campaign summaries for Today's
 Intelligence.
 """
 from __future__ import annotations
@@ -17,7 +17,7 @@ import requests
 
 
 BASE_URL = "https://api.tweetfeed.live/v1"
-HEADERS = {"User-Agent": "MANTIS-TweetFeed/1.0"}
+HEADERS = {"User-Agent": "Metis-TweetFeed/1.0"}
 TYPE_FILTERS = {"url", "domain", "ip", "sha256", "md5"}
 WINDOWS = {"today", "week", "month", "year"}
 _CACHE: Dict[str, tuple[float, Any]] = {}

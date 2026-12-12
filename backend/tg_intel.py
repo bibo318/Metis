@@ -1,6 +1,6 @@
 """Telegram Intelligence: artifact parser + discovery + investigations.
 
-MANTIS-native implementation of Telegram-malware investigation techniques
+Metis-native implementation of Telegram-malware investigation techniques
 (Bot API getMe/getUpdates/forwardMessage, multi-bot collection, artifact
 recovery from intel sources).
 
@@ -35,7 +35,7 @@ TG_DB_PATH = os.path.join(DATA_DIR, "telegram_intel.db")
 
 TG_API_BASE = "https://api.telegram.org"
 TG_TIMEOUT = 25
-TG_UA = "Mozilla/5.0 (compatible; MANTIS-TG/1.0; passive research client)"
+TG_UA = "Mozilla/5.0 (compatible; Metis-TG/1.0; passive research client)"
 
 # Strict raw bot-token shape: <bot-id>:<35-char secret>.
 TOKEN_RE = re.compile(r"\b(\d{6,12}):([A-Za-z0-9_-]{35})\b")
@@ -386,7 +386,7 @@ def _tags_of(item: dict) -> list:
 
 
 # ---------------------------------------------------------------------------
-# Artifact Discovery (PASSIVE — existing MANTIS clients only)
+# Artifact Discovery (PASSIVE — existing Metis clients only)
 # ---------------------------------------------------------------------------
 def discover_threatfox(api_key: str = "", query: str = "api.telegram.org",
                        size: int = 100, with_tag: bool = True) -> dict:
@@ -1447,7 +1447,7 @@ def _collection_loop(bot_id: str, stop_ev: threading.Event):
             _set_bot_fields(
                 bot_id,
                 state="error",
-                last_error="Manual collection cannot use getUpdates while a webhook is configured; remove it outside MANTIS first",
+                last_error="Manual collection cannot use getUpdates while a webhook is configured; remove it outside Metis first",
             )
             return
 
@@ -1597,7 +1597,7 @@ def bot_messages_summary(bot_id: str) -> dict:
 
 def aggregate_stream(abusech_key: str = "", urlscan_key: str = "",
                      limit: int = 30) -> dict:
-    """Intelligence Stream: Telegram-focused intel from MANTIS sources.
+    """Intelligence Stream: Telegram-focused intel from Metis sources.
 
     Reports = local CTI articles with Telegram signals; artifacts = stored
     discovery results; malware = recent telegram_bot_api samples (needs key).

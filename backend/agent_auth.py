@@ -54,7 +54,7 @@ def require_agent(
         raise HTTPException(status_code=503, detail="MANTIS_AGENT_TOKEN is required before agent tools are enabled.")
 
     if not supplied or not hmac.compare_digest(supplied, expected):
-        raise HTTPException(status_code=401, detail="Invalid or missing MANTIS agent token.")
+        raise HTTPException(status_code=401, detail="Invalid or missing Metis agent token.")
 
     token_tag = hashlib.sha256(expected.encode("utf-8", errors="ignore")).hexdigest()[:12]
     return AgentIdentity(name="hermes", token_tag=f"sha256:{token_tag}", permissions=_configured_permissions())

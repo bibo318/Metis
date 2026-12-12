@@ -77,7 +77,7 @@ def _osv_cache_set(cache: dict, key: str, val: dict) -> None:
 def download_json(name: str, url: str) -> bool:
     path = os.path.join(DATA_DIR, f"{name}.json")
     try:
-        req = urllib.request.Request(url, headers={'User-Agent': 'MANTIS'})
+        req = urllib.request.Request(url, headers={'User-Agent': 'Metis'})
         with urllib.request.urlopen(req, timeout=30) as response:
             data = response.read()
             with open(path, "wb") as f:
@@ -91,7 +91,7 @@ def download_json(name: str, url: str) -> bool:
 def download_file(url: str, path: str, timeout: int = 900) -> bool:
     tmp_path = f"{path}.tmp"
     try:
-        req = urllib.request.Request(url, headers={'User-Agent': 'MANTIS'})
+        req = urllib.request.Request(url, headers={'User-Agent': 'Metis'})
         with urllib.request.urlopen(req, timeout=timeout) as response, open(tmp_path, "wb") as f:
             while True:
                 chunk = response.read(1024 * 1024)
@@ -121,7 +121,7 @@ def cleanup_cveproject_archives() -> None:
 
 def get_latest_cveproject_asset() -> Dict[str, Any]:
     try:
-        req = urllib.request.Request(CVEPROJECT_RELEASE_API, headers={'User-Agent': 'MANTIS'})
+        req = urllib.request.Request(CVEPROJECT_RELEASE_API, headers={'User-Agent': 'Metis'})
         with urllib.request.urlopen(req, timeout=30) as response:
             release = json.loads(response.read().decode("utf-8", errors="replace"))
         for asset in release.get("assets") or []:
@@ -169,7 +169,7 @@ def load_json_path(path: str, default=None):
 
 def _http_json(url: str, method: str = "GET", payload: Any = None, timeout: int = 30):
     data = None
-    headers = {'User-Agent': 'MANTIS'}
+    headers = {'User-Agent': 'Metis'}
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")
         headers["Content-Type"] = "application/json"
@@ -498,7 +498,7 @@ def get_osv_malicious_stats() -> Dict[str, Any]:
     malicious_records = 0
     last_modified = ""
     try:
-        req = urllib.request.Request(_osv_recent_csv_url(), headers={'User-Agent': 'MANTIS'})
+        req = urllib.request.Request(_osv_recent_csv_url(), headers={'User-Agent': 'Metis'})
         with urllib.request.urlopen(req, timeout=90) as response:
             last_modified = response.headers.get("Last-Modified") or ""
             for raw in response:
@@ -545,7 +545,7 @@ def get_osv_ecosystems() -> Dict[str, Any]:
         return cached.get("data", {})
     ecosystems = list(OSV_DEFAULT_ECOSYSTEMS)
     try:
-        req = urllib.request.Request(f"{OSV_BUCKET_BASE}/ecosystems.txt", headers={'User-Agent': 'MANTIS'})
+        req = urllib.request.Request(f"{OSV_BUCKET_BASE}/ecosystems.txt", headers={'User-Agent': 'Metis'})
         with urllib.request.urlopen(req, timeout=15) as response:
             text = response.read().decode("utf-8", errors="replace")
         fetched = [line.strip() for line in text.splitlines() if line.strip()]
@@ -637,7 +637,7 @@ def query_osv_recent(ecosystem: str = "", malicious: bool = False, limit: int = 
     seen = set()
     max_scan = max(500, min(8000, (offset + limit) * (80 if malicious else 8)))
     try:
-        req = urllib.request.Request(_osv_recent_csv_url(ecosystem), headers={'User-Agent': 'MANTIS'})
+        req = urllib.request.Request(_osv_recent_csv_url(ecosystem), headers={'User-Agent': 'Metis'})
         with urllib.request.urlopen(req, timeout=30) as response:
             scanned = 0
             while scanned < max_scan:
@@ -1274,7 +1274,7 @@ def _sync_loop():
 
 def init_pocindex():
     """
-    Entry point called once at MANTIS startup (already in its own thread).
+    Entry point called once at Metis startup (already in its own thread).
 
     Phase 1 — Fast: load whatever is already on disk (milliseconds).
     Phase 2 — Background: launch the sync loop thread which handles the

@@ -88,7 +88,7 @@ def _misp_headers(api_key: str) -> Dict[str, str]:
         "Authorization": api_key,
         "Accept": "application/json",
         "Content-Type": "application/json",
-        "User-Agent": "MANTIS-MISP-ReadOnly/1.0",
+        "User-Agent": "Metis-MISP-ReadOnly/1.0",
     }
 
 

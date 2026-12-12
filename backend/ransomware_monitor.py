@@ -40,7 +40,7 @@ RANSOMLOOK_BASE = os.environ.get("RANSOMLOOK_API_BASE", "https://www.ransomlook.
 RWLIVE_PRO_BASE = os.environ.get("RANSOMWARE_LIVE_PRO_BASE_URL", "https://api-pro.ransomware.live").rstrip("/")
 THREATLABZ_NOTES_REPO = os.environ.get("THREATLABZ_RANSOMWARE_NOTES_REPO", "ThreatLabz/ransomware_notes").strip()
 THREATLABZ_NOTES_BRANCH = os.environ.get("THREATLABZ_RANSOMWARE_NOTES_BRANCH", "main").strip() or "main"
-USER_AGENT = "MANTIS-Ransomware-Monitor/1.0 passive threat-intelligence client"
+USER_AGENT = "Metis-Ransomware-Monitor/1.0 passive threat-intelligence client"
 
 _CACHE: Dict[Tuple[Any, ...], Dict[str, Any]] = {}
 DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")

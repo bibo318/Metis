@@ -1,4 +1,4 @@
-"""MANTIS Similarity.
+"""Metis Similarity.
 
 Local-only static feature extraction and entity comparison. Uploaded samples are
 copied to a temporary directory by the API layer, processed passively, and never

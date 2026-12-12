@@ -575,7 +575,7 @@ def _report_contains_exact_ioc(report: Dict[str, Any], value: str) -> bool:
 
 
 MALWARE_NEWS_BASE = "https://malware.news"
-MALWARE_NEWS_UA = "Mozilla/5.0 (compatible; MANTIS-CTI/1.0; passive research client)"
+MALWARE_NEWS_UA = "Mozilla/5.0 (compatible; Metis-CTI/1.0; passive research client)"
 # Verified live category map (categories.json).
 MALWARE_NEWS_CATEGORIES = {8: "Malware News", 10: "Malware Analysis", 11: "Forensics",
                            9: "Mirai Botnet", 1: "Uncategorized"}
@@ -3242,7 +3242,7 @@ def query_twitter_follower_ids(username: str, api_key: str, cursor: str = "",
 
 ABUSEIPDB_API_BASE = "https://api.abuseipdb.com/api/v2"
 # Read-only allowlist. Write/report endpoints (report, bulk-report,
-# clear-address) are never reachable from MANTIS: passive lookups only.
+# clear-address) are never reachable from Metis: passive lookups only.
 ABUSEIPDB_READ_ENDPOINTS = ("/check", "/reports", "/check-block")
 # Official category names (abuseipdb.com/categories). Unknown IDs preserved.
 ABUSEIPDB_CATEGORIES = {
@@ -3575,7 +3575,7 @@ def query_abuseipdb_check_block(cidr: str, api_key: str, max_age: int = 30) -> D
     _abuseipdb_cache_set(cache_key, result, _ABUSEIPDB_CACHE_TTL["hit"] if addresses else _ABUSEIPDB_CACHE_TTL["empty"])
     return result
 
-# NOTE (deferred): GET /api/v2/blacklist is not integrated. MANTIS has no
+# NOTE (deferred): GET /api/v2/blacklist is not integrated. Metis has no
 # feed/watchlist feature, blacklist params are partly subscriber-gated, and
 # standard-plan daily limits (5/day) make on-demand calls wasteful.
 
@@ -4927,7 +4927,7 @@ def query_silent_push(indicator: str, query_type: str, api_key: str) -> Dict[str
 # ---------------------------------------------------------------------------
 VALIDIN_BASE = "https://app.validin.com"
 
-# Explicit semantic allowlist: (GET-only) full path patterns MANTIS may call.
+# Explicit semantic allowlist: (GET-only) full path patterns Metis may call.
 # Anything not matching is rejected before any HTTP is issued, so no generic
 # proxying is possible even if a caller passes a crafted value.
 VALIDIN_ALLOWED_PATHS = [
@@ -6046,7 +6046,7 @@ def query_fofa(query_string: str, api_key: str, size: int = 50, page: int = 1, q
         retry = _query_fofa("/search/all", api_key, retry_params)
         if isinstance(retry, dict) and retry.get("error") is not True and not retry.get("error"):
             retry["fields_limited"] = True
-            retry["field_note"] = "FOFA plan restricted one or more enriched fields, so MANTIS retried with the safe infrastructure field set."
+            retry["field_note"] = "FOFA plan restricted one or more enriched fields, so Metis retried with the safe infrastructure field set."
             retry["normalized"] = normalize_fofa_response(retry, query, limited_fields, page, size, full)
             retry["query"] = query
             retry["passive_only"] = True
@@ -6094,7 +6094,7 @@ def query_zoomeye_search(query_string: str, api_key: str, page: int = 1, pagesiz
     headers = {
         "API-KEY": api_key.strip(),
         "Content-Type": "application/json",
-        "User-Agent": "MANTIS-CyberIntel/2.0",
+        "User-Agent": "Metis-CyberIntel/2.0",
     }
     payload = {
         "qbase64": q_b64,
@@ -6122,7 +6122,7 @@ def query_zoomeye_search(query_string: str, api_key: str, page: int = 1, pagesiz
             }
         # Fallback to ZoomEye.org API if v2 returns non-200
         v1_url = f"{ZOOMEYE_API_V1}?query={urllib.parse.quote(q)}&page={page}"
-        v1_headers = {"API-KEY": api_key.strip(), "User-Agent": "MANTIS-CyberIntel/2.0"}
+        v1_headers = {"API-KEY": api_key.strip(), "User-Agent": "Metis-CyberIntel/2.0"}
         v1_resp = requests.get(v1_url, headers=v1_headers, timeout=15)
         if v1_resp.status_code == 200:
             v1_data = v1_resp.json()
@@ -6193,7 +6193,7 @@ def _sanitize_pulsedive_response(value: Any) -> Any:
 
 def _pulsedive_request(path: str, params: Dict[str, Any] = None, api_key: str = "", cache_ttl: int = None) -> Dict[str, Any]:
     if path not in PULSEDIVE_ALLOWED_PATHS:
-        return {"error": "Unsupported Pulsedive endpoint. MANTIS only allows passive indicator, explore, threat, and feed lookups."}
+        return {"error": "Unsupported Pulsedive endpoint. Metis only allows passive indicator, explore, threat, and feed lookups."}
     params = {k: v for k, v in (params or {}).items() if v not in (None, "")}
     lowered_path = path.lower()
     if any(marker in lowered_path for marker in PULSEDIVE_BLOCKED_MARKERS):
@@ -7354,7 +7354,7 @@ def query_driftnet(indicator: str, query_type: str, api_key: str = "") -> Dict[s
     return {"indicator": indicator, "query_type": query_type, "data": raw, "normalized": norm, "provider_errors": provider_errors}
 
 URLSCAN_API_BASE = "https://urlscan.io/api/v1"
-# Passive-only: MANTIS performs GET searches and GET result retrieval only.
+# Passive-only: Metis performs GET searches and GET result retrieval only.
 # Submission (/scan/), rescan, upload or any active crawling is unreachable:
 # no helper accepts an arbitrary endpoint and no POST/PUT/DELETE is issued.
 URLSCAN_READ_PATHS = ("/search/", "/result/")
@@ -7819,7 +7819,7 @@ def query_urlscan_infra(query: str, api_key: str, size: int = 10) -> Dict[str, A
 
 HA_API_BASE = "https://www.hybrid-analysis.com/api/v2"
 # Passive-only allowlist (verified against official API v2 docs). Only
-# read-only search/report retrieval is reachable from MANTIS. Anything
+# read-only search/report retrieval is reachable from Metis. Anything
 # involving submission, upload, quick-scan, rescan/reanalysis or detonation
 # is explicitly denied — there is no generic HA proxy.
 HA_PASSIVE_GET_PREFIXES = ("/search/hash", "/report/")
@@ -14116,7 +14116,7 @@ PHISH_BASES = {
     "phishstats": "https://api.phishstats.info/api/phishing",
     "openphish": "https://openphish.com/feed.txt",
 }
-PHISH_UA = "MANTIS-Threat-Intel/1.0"
+PHISH_UA = "Metis-Threat-Intel/1.0"
 
 
 def _phishstats_headers(api_key: str = "") -> dict:

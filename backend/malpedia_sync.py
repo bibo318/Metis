@@ -16,7 +16,7 @@ MALPEDIA_ACTORS_URL = "https://malpedia.caad.fkie.fraunhofer.de/api/get/actors"
 def fetch_json(url: str, retries=3):
     for i in range(retries):
         try:
-            req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 MANTIS-CTI'})
+            req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 Metis-CTI'})
             with urllib.request.urlopen(req, timeout=30) as response:
                 if response.status == 200:
                     return json.loads(response.read().decode('utf-8'))

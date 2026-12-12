@@ -160,7 +160,7 @@ def refresh_openphish(force: bool = False) -> dict:
         try:
             resp = requests.get(
                 OPENPHISH_FEED_URL, timeout=30,
-                headers={"User-Agent": "MANTIS-Threat-Intel/1.0"})
+                headers={"User-Agent": "Metis-Threat-Intel/1.0"})
         except requests.exceptions.Timeout:
             return {"refreshed": False, "reason": "feed timed out",
                     **feed_status(conn)}

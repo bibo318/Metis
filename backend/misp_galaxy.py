@@ -1,4 +1,4 @@
-"""Shared MISP Galaxy loader / cache / search for MANTIS.
+"""Shared MISP Galaxy loader / cache / search for Metis.
 
 Central mapping of UI categories to verified official MISP Galaxy cluster
 files (https://github.com/MISP/misp-galaxy/tree/main/clusters). All loading,

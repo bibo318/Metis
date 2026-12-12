@@ -166,7 +166,7 @@ def download_elastic_yara():
         os.makedirs(staging_dir, exist_ok=True)
         req = urllib.request.Request(
             ELASTIC_YARA_TREE_API,
-            headers={"User-Agent": "MANTIS-YARA-Elastic-Updater",
+            headers={"User-Agent": "Metis-YARA-Elastic-Updater",
                      "Accept": "application/vnd.github+json"},
         )
         logger.info("downloading Elastic YARA tree from %s ...", ELASTIC_YARA_TREE_API)

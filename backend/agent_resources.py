@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parent.parent
 RESOURCES: Dict[str, Dict[str, str]] = {
     "mantis://docs/hermes-bridge": {
         "name": "Hermes Bridge README",
-        "description": "Operator documentation for the Hermes -> MANTIS bridge.",
+        "description": "Operator documentation for the Hermes -> Metis bridge.",
         "mimeType": "text/markdown",
         "path": "docs/hermes_bridge/README.md",
     },

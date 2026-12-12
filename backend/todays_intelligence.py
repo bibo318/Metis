@@ -1,6 +1,6 @@
-"""Today's Intelligence aggregation for the MANTIS dashboard.
+"""Today's Intelligence aggregation for the Metis dashboard.
 
-Passive, local-first rollup over existing MANTIS datasets:
+Passive, local-first rollup over existing Metis datasets:
 CTI articles, KEV/PoC intelligence, ransomware victims, and lightweight
 actor/malware mentions inferred from today's CTI text.
 """
@@ -1674,7 +1674,7 @@ def _compact_items(value: Any, limit: int) -> List[Any]:
 
 
 def _compact_source_lane(key: str, lane: Dict[str, Any], item_limit: int = 12, extra_limit: int = 8) -> Dict[str, Any]:
-    """Keep every Today's Intelligence source visible to MANTIS AI.
+    """Keep every Today's Intelligence source visible to Metis AI.
 
     Some lanes expose analyst value outside ``items`` (for example TweetFeed
     campaigns and Telegram exposures). The AI prompt should stay bounded, but
@@ -1927,7 +1927,7 @@ def ai_report(snapshot: Dict[str, Any]) -> Dict[str, Any]:
         "available": True,
         "model": settings.get("model"),
         "title": text(data.get("title") or f"Current Intelligence Assessment - {range_label}", 180),
-        "scope": text(data.get("scope") or f"Scope: {range_label} intelligence from configured MANTIS sources.", 500),
+        "scope": text(data.get("scope") or f"Scope: {range_label} intelligence from configured Metis sources.", 500),
         "executive_assessment": text(data.get("executive_assessment") or data.get("executive_summary")),
         "key_judgments": strings(data.get("key_judgments"), limit=8),
         "threat_landscape": text(data.get("threat_landscape")),

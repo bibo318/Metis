@@ -289,7 +289,7 @@ def tool_ioc_lookup(args: Dict[str, Any]) -> Dict[str, Any]:
             sources=sources,
             github_repos=_as_list(args.get("github_repos")),
         )
-    evidence = [{"id": "mantis:ioc_lookup", "source": "MANTIS", "indicator": indicator, "indicator_type": ioc_type}]
+    evidence = [{"id": "mantis:ioc_lookup", "source": "Metis", "indicator": indicator, "indicator_type": ioc_type}]
     return _ok("mantis.v1.ioc_lookup_auto", {"indicator": indicator, "indicator_type": ioc_type, "duration_seconds": round(time.time() - started, 3), "result": _limit(data)}, evidence=evidence)
 
 
@@ -430,7 +430,7 @@ def tool_yara_rule_get(args: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def tool_similarity_dashboard(args: Dict[str, Any]) -> Dict[str, Any]:
-    return _ok("mantis.v1.similarity_dashboard", similarity_service.dashboard(), evidence=[{"id": "mantis:similarity:dashboard", "source": "MANTIS Similarity"}])
+    return _ok("mantis.v1.similarity_dashboard", similarity_service.dashboard(), evidence=[{"id": "mantis:similarity:dashboard", "source": "Metis Similarity"}])
 
 
 def tool_similarity_entities(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -438,7 +438,7 @@ def tool_similarity_entities(args: Dict[str, Any]) -> Dict[str, Any]:
     evidence = [
         {
             "id": f"mantis:similarity:entity:{item.get('id')}",
-            "source": "MANTIS Similarity",
+            "source": "Metis Similarity",
             "title": item.get("name", ""),
         }
         for item in data.get("entities", [])[:20]
@@ -459,7 +459,7 @@ def tool_similarity_entity_get(args: Dict[str, Any]) -> Dict[str, Any]:
         data["functions"] = similarity_service.get_entity_functions(entity_id, max(1, min(int(args.get("function_limit") or 100), 500)))
     if bool(args.get("include_code")):
         data["code"] = similarity_service.get_entity_code(entity_id)
-    return _ok("mantis.v1.similarity_entity_get", _limit(data), evidence=[{"id": f"mantis:similarity:entity:{entity_id}", "source": "MANTIS Similarity", "title": data.get("name", "")}])
+    return _ok("mantis.v1.similarity_entity_get", _limit(data), evidence=[{"id": f"mantis:similarity:entity:{entity_id}", "source": "Metis Similarity", "title": data.get("name", "")}])
 
 
 def tool_case_list(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -468,7 +468,7 @@ def tool_case_list(args: Dict[str, Any]) -> Dict[str, Any]:
     evidence = [
         {
             "id": f"mantis:case:{item.get('case_id')}",
-            "source": "MANTIS Case Workspace",
+            "source": "Metis Case Workspace",
             "title": item.get("title", ""),
         }
         for item in data.get("cases", [])[:20]
@@ -485,7 +485,7 @@ def tool_case_get(args: Dict[str, Any]) -> Dict[str, Any]:
         data = ai_case_service.get_case(case_id)
     except ValueError as exc:
         return _err("mantis.v1.case_get", str(exc))
-    return _ok("mantis.v1.case_get", _limit(data), evidence=[{"id": f"mantis:case:{case_id}", "source": "MANTIS Case Workspace", "title": data.get("title", "")}])
+    return _ok("mantis.v1.case_get", _limit(data), evidence=[{"id": f"mantis:case:{case_id}", "source": "Metis Case Workspace", "title": data.get("title", "")}])
 
 
 def tool_case_related(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -497,7 +497,7 @@ def tool_case_related(args: Dict[str, Any]) -> Dict[str, Any]:
         data = ai_case_service.related_cases(case_id, limit=limit)
     except ValueError as exc:
         return _err("mantis.v1.case_related", str(exc))
-    return _ok("mantis.v1.case_related", data, evidence=[{"id": f"mantis:case:{case_id}:related", "source": "MANTIS Case Workspace"}])
+    return _ok("mantis.v1.case_related", data, evidence=[{"id": f"mantis:case:{case_id}:related", "source": "Metis Case Workspace"}])
 
 
 def tool_case_report(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -508,7 +508,7 @@ def tool_case_report(args: Dict[str, Any]) -> Dict[str, Any]:
         data = ai_case_service.draft_case_report(case_id)
     except ValueError as exc:
         return _err("mantis.v1.case_report", str(exc))
-    return _ok("mantis.v1.case_report", _limit(data), evidence=[{"id": f"mantis:case:{case_id}:report", "source": "MANTIS Case Workspace"}])
+    return _ok("mantis.v1.case_report", _limit(data), evidence=[{"id": f"mantis:case:{case_id}:report", "source": "Metis Case Workspace"}])
 
 
 def tool_permission_policy(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -541,7 +541,7 @@ IOC_LOOKUP_SCHEMA = {
         "sources": {
             "type": "array",
             "items": {"type": "string"},
-            "description": "Optional MANTIS provider/source ids to query. Empty means MANTIS default behavior.",
+            "description": "Optional Metis provider/source ids to query. Empty means Metis default behavior.",
         },
         "provider_keys": PROVIDER_KEYS_SCHEMA,
         "misp": MISP_CONFIG_SCHEMA,
@@ -670,7 +670,7 @@ CASE_ID_SCHEMA = {
 TOOLS: Dict[str, ToolSpec] = {
     "mantis.v1.provider_metadata": ToolSpec(
         "mantis.v1.provider_metadata",
-        "Return MANTIS IOC provider metadata and source groups.",
+        "Return Metis IOC provider metadata and source groups.",
         "read_only",
         tool_provider_metadata,
         COMMON_OBJECT_SCHEMA,
@@ -684,7 +684,7 @@ TOOLS: Dict[str, ToolSpec] = {
     ),
     "mantis.v1.ioc_lookup_auto": ToolSpec(
         "mantis.v1.ioc_lookup_auto",
-        "Run a passive MANTIS IOC lookup for a domain, IP, URL, hash, or keyword.",
+        "Run a passive Metis IOC lookup for a domain, IP, URL, hash, or keyword.",
         "read_only",
         tool_ioc_lookup,
         IOC_LOOKUP_SCHEMA,
@@ -698,7 +698,7 @@ TOOLS: Dict[str, ToolSpec] = {
     ),
     "mantis.v1.cti_search": ToolSpec(
         "mantis.v1.cti_search",
-        "Search local MANTIS CTI articles by keyword or IOC.",
+        "Search local Metis CTI articles by keyword or IOC.",
         "read_only",
         tool_cti_search,
         CTI_SEARCH_SCHEMA,
@@ -775,28 +775,28 @@ TOOLS: Dict[str, ToolSpec] = {
     ),
     "mantis.v1.case_list": ToolSpec(
         "mantis.v1.case_list",
-        "List existing MANTIS case workspace records.",
+        "List existing Metis case workspace records.",
         "read_only",
         tool_case_list,
         CASE_LIST_SCHEMA,
     ),
     "mantis.v1.case_get": ToolSpec(
         "mantis.v1.case_get",
-        "Fetch an existing MANTIS case workspace record with observations, claims, pivots, timeline, and assessment.",
+        "Fetch an existing Metis case workspace record with observations, claims, pivots, timeline, and assessment.",
         "read_only",
         tool_case_get,
         CASE_ID_SCHEMA,
     ),
     "mantis.v1.case_related": ToolSpec(
         "mantis.v1.case_related",
-        "Find cases related to an existing MANTIS case.",
+        "Find cases related to an existing Metis case.",
         "read_only",
         tool_case_related,
         CASE_ID_SCHEMA,
     ),
     "mantis.v1.case_report": ToolSpec(
         "mantis.v1.case_report",
-        "Draft a read-only report from an existing MANTIS case.",
+        "Draft a read-only report from an existing Metis case.",
         "read_only",
         tool_case_report,
         CASE_ID_SCHEMA,
@@ -900,7 +900,7 @@ def validate_arguments(spec: ToolSpec, arguments: Dict[str, Any]) -> List[str]:
 def run_tool(name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
     spec = TOOLS.get((name or "").strip())
     if not spec:
-        return _err(name or "unknown", f"Unknown MANTIS agent tool: {name}")
+        return _err(name or "unknown", f"Unknown Metis agent tool: {name}")
     validation_errors = validate_arguments(spec, arguments or {})
     if validation_errors:
         return _err(spec.name, "Invalid tool arguments", {"validation_errors": validation_errors[:20]})

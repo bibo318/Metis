@@ -1,4 +1,4 @@
-"""Isolated headless-ida runner for MANTIS Similarity.
+"""Isolated headless-ida runner for Metis Similarity.
 
 This process loads IDA/idalib, runs the shared similarity extractor, writes the
 feature JSON, and exits. Keeping it outside the FastAPI process avoids loading

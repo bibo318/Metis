@@ -437,7 +437,7 @@ This is an offline, evidence-first export of Metis case `{case.get('case_id')}` 
 def _workspace_readme_md(case: Dict[str, Any], catalogs: Dict[str, Any]) -> str:
     root = case.get("root") or {}
     assessment = case.get("assessment") or {}
-    return f"""# MANTIS AI Workspace
+    return f"""# Metis AI Workspace
 
 Offline workspace for case `{case.get('case_id')}`.
 
@@ -468,7 +468,7 @@ name: metis-case-investigation
 description: Investigate an exported Metis case using normalized offline evidence.
 ---
 
-# MANTIS Case Investigation
+# Metis Case Investigation
 
 1. Establish the root indicator and case scope from `case.json`.
 2. Review source coverage and failures in `catalog/source_health.json`.
@@ -488,7 +488,7 @@ name: metis-evidence-review
 description: Audit Metis evidence quality, provenance, contradictions, and uncertainty.
 ---
 
-# MANTIS Evidence Review
+# Metis Evidence Review
 
 1. Start with `catalog/observations.json`; these are normalized technical facts.
 2. Review `catalog/claims.json` as attributed provider statements.
@@ -507,7 +507,7 @@ name: metis-pivot-planning
 description: Propose safe next pivots from an exported Metis case without executing them.
 ---
 
-# MANTIS Pivot Planning
+# Metis Pivot Planning
 
 1. Read `catalog/next_step.json`, `catalog/candidate_actions.json`, and `catalog/rejected_pivots.json`.
 2. Prefer pivots tied to existing evidence IDs and likely to change the assessment.
@@ -525,7 +525,7 @@ name: mantis-threat-attribution
 description: Assess actor or campaign attribution from an exported Metis case using evidence categories, alternatives, and explicit confidence.
 ---
 
-# MANTIS Threat Attribution
+# Metis Threat Attribution
 
 Use this workflow only when the case contains an attribution question. It is informed by the [Threat Attribution in Threat Intelligence cheatsheet](https://fareedfauzi.github.io/cheatsheets/threat-attribution/) and 6-category evidence guidelines.
 
@@ -566,10 +566,10 @@ Produce a candidate matrix with evidence categories, supporting IDs, contradicti
 def _workspace_reporting_skill() -> str:
     return """---
 name: mantis-report-writing
-description: Produce an evidence-cited CTI report from an exported MANTIS workspace.
+description: Produce an evidence-cited CTI report from an exported Metis workspace.
 ---
 
-# MANTIS Report Writing
+# Metis Report Writing
 
 1. Use `report.md` only as a draft outline.
 2. Ground the executive summary in `catalog/assessment.json` and cited evidence.
@@ -1526,7 +1526,7 @@ def _executive_summary(case: Dict[str, Any]) -> str:
     root = case.get("root") or {}
     assessment = case.get("assessment") or {}
     return (
-        f"MANTIS is tracking a {root.get('type', 'context')} case for {root.get('value', 'the current evidence')}. "
+        f"Metis is tracking a {root.get('type', 'context')} case for {root.get('value', 'the current evidence')}. "
         f"The case currently has {assessment.get('source_count', 0)} source records, "
         f"{assessment.get('observation_count', 0)} normalized observations, and "
         f"{assessment.get('claim_count', 0)} provider claims. "
@@ -2924,7 +2924,7 @@ def generate_case_html_report(case_id: str) -> Dict[str, Any]:
         eid = o.get("evidence_id")
         if eid:
             evidence_catalog[eid] = {
-                "source": o.get("source") or "MANTIS",
+                "source": o.get("source") or "Metis",
                 "type": o.get("obs_type") or "observation",
                 "value": o.get("value") or "",
                 "statement": o.get("statement") or "",
@@ -2933,7 +2933,7 @@ def generate_case_html_report(case_id: str) -> Dict[str, Any]:
         eid = c.get("evidence_id")
         if eid:
             evidence_catalog[eid] = {
-                "source": c.get("source") or "MANTIS",
+                "source": c.get("source") or "Metis",
                 "type": c.get("claim_type") or "claim",
                 "value": c.get("value") or "",
                 "statement": c.get("statement") or "",
@@ -2989,7 +2989,7 @@ def generate_case_html_report(case_id: str) -> Dict[str, Any]:
         raw_v = str(o.get("value", ""))
         v_clean = html_lib.escape(raw_v)
         v_defanged = html_lib.escape(_defang_ioc(raw_v, o.get("obs_type", "")))
-        raw_s = str(o.get("source", "MANTIS"))
+        raw_s = str(o.get("source", "Metis"))
         clean_s = _clean_obs_source(raw_s, raw_v, o.get("obs_type", ""), str(o.get("statement", "")))
         s_display = html_lib.escape(clean_s)
         stmt = html_lib.escape(str(o.get("statement", "")))
@@ -3356,7 +3356,7 @@ def generate_case_html_report(case_id: str) -> Dict[str, Any]:
     now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     
     # Incident brief text for clipboard
-    raw_brief_text = f"""*MANTIS CTI INCIDENT BRIEF*
+    raw_brief_text = f"""*Metis CTI INCIDENT BRIEF*
 Target: {root.get('type', 'indicator').upper()}: {raw_root_val}
 Verdict: {verdict_label} ({confidence_score}/100)
 Action: {recommended_action}
@@ -3370,7 +3370,7 @@ Key IOCs: {", ".join([str(o.get('value')) for o in observations[:6]])}
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>MANTIS CTI Report - {root_type}: {root_val_defanged}</title>
+    <title>Metis CTI Report - {root_type}: {root_val_defanged}</title>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
         :root {{
@@ -4058,7 +4058,7 @@ Key IOCs: {", ".join([str(o.get('value')) for o in observations[:6]])}
             <div class="brand">
                 <i class="fa-solid fa-shield-virus brand-icon"></i>
                 <div>
-                    <h1>MANTIS // Threat Intelligence Report</h1>
+                    <h1>Metis // Threat Intelligence Report</h1>
                     <p>Autonomous AEAD Case Investigation Engine</p>
                 </div>
             </div>
@@ -4182,7 +4182,7 @@ Key IOCs: {", ".join([str(o.get('value')) for o in observations[:6]])}
         </section>
 
         <footer class="report-footer">
-            MANTIS (Multi-source Analysis and Threat Intelligence Search) // AEAD Case Agent // Strictly Confidential Threat Intelligence Product
+            Metis (Multi-source Analysis and Threat Intelligence Search) // AEAD Case Agent // Strictly Confidential Threat Intelligence Product
         </footer>
     </div>
 
@@ -4269,7 +4269,7 @@ Key IOCs: {", ".join([str(o.get('value')) for o in observations[:6]])}
         
     return {
         "case_id": case_id,
-        "title": f"MANTIS Report - {root_type}: {raw_root_val}",
+        "title": f"Metis Report - {root_type}: {raw_root_val}",
         "html": html_content,
         "filename": filename,
         "filepath": filepath

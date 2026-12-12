@@ -1,4 +1,4 @@
-"""IDAPython extractor for MANTIS code similarity.
+"""IDAPython extractor for Metis code similarity.
 
 Run by IDA with:
     ida64 -A -Ssimilarity_ida_extract.py <output.json> <config.json> <sample>

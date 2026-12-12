@@ -1,4 +1,4 @@
-"""Breach Watcher Engine: Multi-source Data Breach & Leak Monitoring module for MANTIS.
+"""Breach Watcher Engine: Multi-source Data Breach & Leak Monitoring module for Metis.
 
 Aggregates intelligence from:
 1. DailyDarkWeb (RSS) - https://dailydarkweb.net/feed/

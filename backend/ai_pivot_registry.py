@@ -1,8 +1,8 @@
 """
-MANTIS AI Pivot Registry.
+Metis AI Pivot Registry.
 
 Maps deterministic, passive pivot types directly to existing provider adapters
-and capabilities within MANTIS (intel_query.py).
+and capabilities within Metis (intel_query.py).
 Enforces:
 - 100% passive, read-only lookups
 - No fabricated providers

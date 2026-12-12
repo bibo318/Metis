@@ -1,4 +1,4 @@
-"""Command-line wrapper for MANTIS agent tools.
+"""Command-line wrapper for Metis agent tools.
 
 This is a local fallback for agent runtimes that can call terminal commands.
 The HTTP/API bridge remains the preferred integration surface.
@@ -25,7 +25,7 @@ def _load_args(raw: str) -> dict:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run local MANTIS agent tools.")
+    parser = argparse.ArgumentParser(description="Run local Metis agent tools.")
     parser.add_argument("tool", help="Tool name, or 'list'")
     parser.add_argument("--args", default="{}", help="Tool arguments as JSON object")
     parser.add_argument("--pretty", action="store_true", help="Pretty-print JSON")
