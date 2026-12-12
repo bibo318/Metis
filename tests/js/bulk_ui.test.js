@@ -325,6 +325,8 @@ test('bulk-ioc.js trên Chromium thật', { timeout: 540000 }, async (t) => {
             if (mutate) mutate(api);
             await page.setViewportSize(viewport || { width: 1200, height: 900 });
             await page.goto('http://metis.test/');
+            // Gỡ lỗi theo phông: BULK_UI_FONT="'Liberation Sans'" ép phông giao diện (máy CI không có Inter nên rơi về phông hệ thống).
+            if (process.env.BULK_UI_FONT) await page.addStyleTag({ content: `:root { --font-ui: ${process.env.BULK_UI_FONT}; }` });
             await page.evaluate(() => { try { localStorage.clear(); } catch (_) { /* bỏ qua */ } });
             if (setup) await page.evaluate(setup);
         };
@@ -1307,7 +1309,13 @@ test('bulk-ioc.js trên Chromium thật', { timeout: 540000 }, async (t) => {
             await boot({
                 mutate: (a) => {
                     scenario(a);
-                    a.plans[MAL_IP] = { virustotal: vtp(40, 2), feodotracker: FEODO_HIT, threatfox: tfHit('X'.repeat(140), 90) };
+                    // Cả ba tín hiệu đều mang chuỗi dài không có chỗ ngắt: tóm tắt đạt ~260 ký tự (trần là 320) nên cả phông hẹp như Liberation Sans
+                    // (phông máy CI, không có Inter) cũng phải xuống quá 3 dòng. Với 140 ký tự ở riêng ThreatFox thì phông hẹp vẫn vừa 3 dòng.
+                    a.plans[MAL_IP] = {
+                        virustotal: vtp(40, 2),
+                        feodotracker: { ...FEODO_HIT, malware: 'Y'.repeat(60), status: 'S'.repeat(30) },
+                        threatfox: tfHit('X'.repeat(140), 90),
+                    };
                 },
             });
             await open();
@@ -1327,7 +1335,8 @@ test('bulk-ioc.js trên Chromium thật', { timeout: 540000 }, async (t) => {
                     width: Math.round(rect.width),
                     display: style.display, overflow: style.overflow,
                     backdrop: getComputedStyle(dialog, '::backdrop').backgroundColor,
-                    summaryHeight: summary.clientHeight, summaryScrollHeight: summary.scrollHeight,
+                    summaryHeight: summary.clientHeight, summaryScrollHeight: summary.scrollHeight, summaryChars: summary.textContent.length,
+                    summaryFont: getComputedStyle(summary).fontFamily,
                     lineHeight: parseFloat(getComputedStyle(summary).lineHeight), summaryOverflowX: summary.scrollWidth - summary.clientWidth,
                     badge: getComputedStyle(mal.querySelector('.bulk-badge')).getPropertyValue('--bulk-color').trim(),
                     edge: getComputedStyle(mal.querySelector('td')).boxShadow,
@@ -1341,7 +1350,8 @@ test('bulk-ioc.js trên Chromium thật', { timeout: 540000 }, async (t) => {
             assert.strictEqual(layout.display, 'flex');
             assert.strictEqual(layout.overflow, 'hidden');
             assert.strictEqual(layout.backdrop, 'rgba(5, 8, 15, 0.72)');
-            assert.ok(layout.summaryScrollHeight > layout.summaryHeight, 'tóm tắt đủ dài để bị cắt');
+            assert.ok(layout.summaryScrollHeight > layout.summaryHeight,
+                `tóm tắt đủ dài để bị cắt: nội dung cao ${layout.summaryScrollHeight}px, khung ${layout.summaryHeight}px (${layout.summaryChars} ký tự, phông ${layout.summaryFont})`);
             assert.ok(layout.summaryHeight <= 3 * layout.lineHeight + 1, `tóm tắt tối đa 3 dòng: ${layout.summaryHeight}px / dòng ${layout.lineHeight}px`);
             assert.ok(layout.summaryOverflowX <= 1, `chuỗi dài không tràn ngang: ${layout.summaryOverflowX}px`);
             assert.strictEqual(layout.badge, '#ff4757');
