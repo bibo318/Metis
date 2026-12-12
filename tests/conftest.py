@@ -35,3 +35,27 @@ def sw_db(tmp_path, monkeypatch):
     sw._settings_cache.clear()
     sw.init_db()
     return tmp_path / "software_watch.db"
+
+
+class FakeClock:
+    """Đồng hồ giả cho kho sighting: gọi được như time.time() và nhảy tới bằng advance()."""
+
+    def __init__(self, start):
+        self.now = float(start)
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, seconds):
+        self.now += seconds
+
+
+@pytest.fixture
+def ioc_db(tmp_path, monkeypatch):
+    """Kho sighting tạm cùng đồng hồ giả (2027-01-15T08:00:00Z): không chạm vào backend/data."""
+    import ioc_store
+    monkeypatch.setattr(ioc_store, "DB_PATH", str(tmp_path / "ioc_store.db"))
+    monkeypatch.setattr(ioc_store, "_ready_for", None)
+    clock = FakeClock(1_800_000_000)
+    monkeypatch.setattr(ioc_store, "_clock", clock)
+    return clock

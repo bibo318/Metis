@@ -5,7 +5,7 @@ import json
 import env_loader
 env_loader.load_env_file()  # đọc .env trước mọi module có đọc biến môi trường lúc import
 import binary_lab as binary_lab_mod
-from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 import requests
 from typing import Any, Dict, List, Optional, Union
@@ -78,6 +78,7 @@ import pocindex_mod
 import stix_export as _stix_mod
 import taxii_client as _taxii_mod
 import warninglists as warninglists_mod
+import ioc_store as ioc_store_mod
 from intel_query import (
     query_github_search, query_github_repo,
     query_github_commits, query_github_commit_detail, query_github_readme,
@@ -5431,13 +5432,14 @@ def ai_case_export_json(case_id: str, _user: dict = Depends(require_role("viewer
         raise HTTPException(status_code=500, detail="MANTIS AI case JSON export failed.")
 
 @app.get("/api/ai/case/{case_id}/export/stix")
-def ai_case_export_stix(case_id: str, _user: dict = Depends(require_role("viewer"))):
-    """Export AI case thành STIX 2.1 Bundle JSON."""
+def ai_case_export_stix(case_id: str, include_sightings: bool = False, _user: dict = Depends(require_role("viewer"))):
+    """Export AI case thành STIX 2.1 Bundle JSON. `include_sightings=true` kèm số lần "đã thấy trong mạng" của các IOC trong case."""
     from fastapi.responses import Response
     try:
         case = ai_case_mod.get_case(case_id)
         evidence = case.get("steps", [])
-        bundle = _stix_mod.case_to_stix_bundle(case, evidence)
+        bundle = _stix_mod.case_to_stix_bundle(
+            case, evidence, sightings_lookup=ioc_store_mod.totals if include_sightings else None)
         import json as _json
         return Response(
             content=_json.dumps(bundle, indent=2).encode("utf-8"),
@@ -5463,6 +5465,8 @@ class StixExportRequest(BaseModel):
     indicators: List[Union[StixIndicatorItem, str]] = Field(default_factory=list)
     source_name: str = "Metis TI Platform"
     tlp: str = ""  # "", white, green, amber or red
+    # Kèm đối tượng `sighting` (số lần analyst ghi nhận "đã thấy trong mạng"). Đây là dữ liệu nội bộ của tổ chức nên mặc định tắt.
+    include_sightings: bool = False
 
 
 @app.post("/api/export/stix")
@@ -5480,7 +5484,10 @@ def export_stix(req: StixExportRequest, _user: dict = Depends(require_role("view
     if not items:
         raise HTTPException(status_code=400, detail="Không có indicator nào để export.")
     try:
-        bundle = _stix_mod.iocs_to_stix_bundle(items, source_name=req.source_name, tlp=req.tlp or None)
+        bundle = _stix_mod.iocs_to_stix_bundle(
+            items, source_name=req.source_name, tlp=req.tlp or None,
+            sightings_lookup=ioc_store_mod.totals if req.include_sightings else None,
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     if "error" in bundle:
@@ -5542,6 +5549,74 @@ def warninglist_refresh(_user: dict = Depends(require_role("analyst"))):
 
     threading.Thread(target=_run, name="metis-warninglists-refresh", daemon=True).start()
     return {"started": True}
+
+
+class IocSightingCreate(BaseModel):
+    value: str
+    note: str = ""
+
+
+class IocSightingSummaryRequest(BaseModel):
+    values: List[str] = Field(default_factory=list)
+
+
+def _sighting_http_error(exc: "ioc_store_mod.SightingError") -> HTTPException:
+    status = 400
+    if isinstance(exc, ioc_store_mod.LimitReached):
+        status = 409
+    elif isinstance(exc, ioc_store_mod.NotFound):
+        status = 404
+    elif isinstance(exc, ioc_store_mod.NotAllowed):
+        status = 403
+    return HTTPException(status_code=status, detail=str(exc))
+
+
+@app.post("/api/ioc/sightings")
+def ioc_sighting_create(req: IocSightingCreate, user: dict = Depends(require_role("analyst"))):
+    """Ghi nhận "đã thấy IOC này trong mạng của chúng ta" (log, EDR, mail gateway...), kèm ghi chú tùy chọn.
+
+    Sighting chỉ là tín hiệu liên quan tới tổ chức, không đổi điểm verdict. Cùng người, cùng IOC, cùng ghi chú
+    trong vài chục giây là bấm đúp: trả lại bản ghi đã có (200, created=false) thay vì đếm thêm.
+    """
+    try:
+        sighting, created = ioc_store_mod.record(req.value, user["id"], user.get("username") or user["id"], req.note)
+    except ioc_store_mod.SightingError as exc:
+        raise _sighting_http_error(exc)
+    summary = ioc_store_mod.summarize([req.value], user["id"]).get(req.value)
+    return JSONResponse(status_code=201 if created else 200,
+                        content={"created": created, "sighting": sighting, "summary": summary})
+
+
+@app.post("/api/ioc/sightings/summary")
+def ioc_sighting_summary(req: IocSightingSummaryRequest, user: dict = Depends(require_role("viewer"))):
+    """Số lần ghi nhận, mốc đầu/cuối và vài lần gần nhất cho từng IOC. Khóa theo đúng chuỗi người gọi gửi lên;
+    giá trị không phải IOC được hỗ trợ (IP, tên miền, URL, hash) thì vắng mặt trong kết quả."""
+    values = [v for v in (req.values or []) if v.strip()]
+    if not values:
+        raise HTTPException(status_code=400, detail="Không có giá trị nào để tra.")
+    if len(values) > ioc_store_mod.MAX_VALUES_PER_SUMMARY:
+        raise HTTPException(status_code=400, detail=f"Tối đa {ioc_store_mod.MAX_VALUES_PER_SUMMARY} giá trị mỗi lần tra.")
+    return {"summaries": ioc_store_mod.summarize(values, user["id"])}
+
+
+@app.get("/api/ioc/sightings")
+def ioc_sighting_list(value: str, limit: int = Query(50, ge=1, le=ioc_store_mod.LIST_LIMIT_MAX),
+                      user: dict = Depends(require_role("viewer"))):
+    """Các lần ghi nhận của một IOC, mới nhất trước."""
+    try:
+        return ioc_store_mod.list_for(value, limit=limit, viewer_id=user["id"])
+    except ioc_store_mod.SightingError as exc:
+        raise _sighting_http_error(exc)
+
+
+@app.delete("/api/ioc/sightings/{sighting_id}")
+def ioc_sighting_delete(sighting_id: int, user: dict = Depends(require_role("analyst"))):
+    """Xóa một lần ghi nhận (hoàn tác bấm nhầm). Chỉ người đã ghi hoặc quản trị viên; trả lại bản tóm tắt mới của IOC."""
+    try:
+        value = ioc_store_mod.delete(sighting_id, user["id"], is_admin=user.get("role") == "admin")
+    except ioc_store_mod.SightingError as exc:
+        raise _sighting_http_error(exc)
+    return {"deleted": True, "summary": ioc_store_mod.summarize([value], user["id"]).get(value)}
 
 
 class AiCaseAeadRequest(BaseModel):

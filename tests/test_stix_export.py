@@ -189,3 +189,98 @@ def test_case_marking_covers_the_note_too():
     bundle = sx.case_to_stix_bundle({"title": "C", "summary": "203.0.113.9"}, tlp="red")
     (note,) = [o for o in bundle["objects"] if o["type"] == "note"]
     assert note["object_marking_refs"] == _indicators(bundle)[0]["object_marking_refs"]
+
+
+# --- sighting: "đã thấy trong mạng" ---------------------------------------------------
+IDENTITY = "identity--4a2a0da3-6a81-4e1f-9db9-b66fc23e1e3b"
+
+
+def _sightings(bundle):
+    return [o for o in bundle["objects"] if o["type"] == "sighting"]
+
+
+def _seen(**by_name):
+    """Tra cứu giả: chỉ những tên trong `by_name` có số liệu (count, first, last)."""
+    asked = []
+
+    def lookup(names):
+        asked.append(list(names))
+        return {n: {"count": c, "first_seen": f, "last_seen": l} for n, (c, f, l) in by_name.items() if n in names}
+
+    lookup.asked = asked
+    return lookup
+
+
+def test_no_lookup_means_no_sighting_objects():
+    bundle = sx.iocs_to_stix_bundle(["203.0.113.9", "evil.example"])
+    assert _sightings(bundle) == []
+
+
+def test_a_seen_ioc_gets_one_summary_sighting_pointing_at_its_indicator():
+    lookup = _seen(**{"203.0.113.9": (3, "2027-01-15T08:00:00Z", "2027-01-16T09:30:00Z")})
+    bundle = sx.iocs_to_stix_bundle(["203.0.113.9", "evil.example"], sightings_lookup=lookup)
+    indicators = {i["name"]: i for i in _indicators(bundle)}
+    [sighting] = _sightings(bundle)
+    assert sighting["sighting_of_ref"] == indicators["203.0.113.9"]["id"]
+    assert sighting["where_sighted_refs"] == [IDENTITY] and sighting["created_by_ref"] == IDENTITY
+    assert sighting["count"] == 3 and sighting["summary"] is True
+    assert sighting["first_seen"].startswith("2027-01-15T08:00:00") and sighting["last_seen"].startswith("2027-01-16T09:30:00")
+    assert any(o["type"] == "identity" and o["id"] == IDENTITY for o in bundle["objects"])   # where_sighted_refs trỏ tới đâu có đó
+
+
+def test_the_lookup_gets_the_canonical_indicator_names_once():
+    lookup = _seen()
+    sx.iocs_to_stix_bundle(["Evil.Example.COM", "203.0.113.9", "203.0.113.9", "not an ioc"], sightings_lookup=lookup)
+    assert lookup.asked == [["evil.example.com", "203.0.113.9"]]
+
+
+def test_sighting_carries_the_tlp_marking_and_leaks_no_people_or_notes():
+    lookup = _seen(**{"203.0.113.9": (2, "2027-01-15T08:00:00Z", "2027-01-15T09:00:00Z")})
+    bundle = sx.iocs_to_stix_bundle(["203.0.113.9"], tlp="amber", sightings_lookup=lookup)
+    [sighting] = _sightings(bundle)
+    assert sighting["object_marking_refs"] == _indicators(bundle)[0]["object_marking_refs"]
+    assert set(sighting) <= {"type", "spec_version", "id", "created", "modified", "created_by_ref", "description",
+                              "first_seen", "last_seen", "count", "sighting_of_ref", "where_sighted_refs", "summary",
+                              "object_marking_refs"}
+
+
+def test_unusable_rows_are_skipped_without_sinking_the_export():
+    lookup = _seen(**{
+        "203.0.113.1": (0, "2027-01-15T08:00:00Z", "2027-01-15T08:00:00Z"),          # không có lần nào
+        "203.0.113.2": ("nhiều", "2027-01-15T08:00:00Z", "2027-01-15T08:00:00Z"),    # count không phải số
+        "203.0.113.3": (2, "2027-01-16T00:00:00Z", "2027-01-15T00:00:00Z"),          # mốc cuối trước mốc đầu
+        "203.0.113.4": (2, None, "2027-01-15T00:00:00Z"),                             # thiếu mốc
+        "203.0.113.5": (2, "2027-01-15T08:00:00Z", "2027-01-15T08:00:00Z"),          # hợp lệ
+    })
+    bundle = sx.iocs_to_stix_bundle([f"203.0.113.{n}" for n in range(1, 6)], sightings_lookup=lookup)
+    assert len(_indicators(bundle)) == 5
+    refs = {s["sighting_of_ref"] for s in _sightings(bundle)}
+    assert refs == {next(i["id"] for i in _indicators(bundle) if i["name"] == "203.0.113.5")}
+
+
+def test_the_count_is_capped_at_the_stix_maximum():
+    lookup = _seen(**{"203.0.113.9": (10 ** 12, "2027-01-15T08:00:00Z", "2027-01-15T08:00:00Z")})
+    [sighting] = _sightings(sx.iocs_to_stix_bundle(["203.0.113.9"], sightings_lookup=lookup))
+    assert sighting["count"] == 999_999_999
+
+
+def test_a_lookup_that_fails_is_not_hidden():
+    def broken(names):
+        raise RuntimeError("đĩa đầy")
+
+    with pytest.raises(RuntimeError):
+        sx.iocs_to_stix_bundle(["203.0.113.9"], sightings_lookup=broken)
+
+
+def test_a_lookup_answering_none_is_the_same_as_no_data():
+    assert _sightings(sx.iocs_to_stix_bundle(["203.0.113.9"], sightings_lookup=lambda names: None)) == []
+
+
+def test_case_bundles_get_sightings_but_the_note_only_references_indicators():
+    case = {"title": "Case 7", "summary": "C2 tại 203.0.113.9"}
+    lookup = _seen(**{"203.0.113.9": (4, "2027-01-15T08:00:00Z", "2027-01-17T08:00:00Z")})
+    bundle = sx.case_to_stix_bundle(case, [{"iocs": ["203.0.113.9"]}], sightings_lookup=lookup)
+    [sighting] = _sightings(bundle)
+    [note] = [o for o in bundle["objects"] if o["type"] == "note"]
+    assert sighting["id"] not in note["object_refs"] and sighting["sighting_of_ref"] in note["object_refs"]
+    assert _sightings(sx.case_to_stix_bundle(case, [{"iocs": ["203.0.113.9"]}])) == []

@@ -9,18 +9,25 @@ malicious, and a TIP that ingests these bundles would otherwise fill with false 
 """
 import ipaddress
 import json
+import logging
 import re
 import time
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 try:
     from stix2 import (
-        Bundle, ExternalReference, Identity, Indicator, Note,
+        Bundle, ExternalReference, Identity, Indicator, Note, Sighting,
         TLP_AMBER, TLP_GREEN, TLP_RED, TLP_WHITE,
     )
     _STIX2_AVAILABLE = True
 except ImportError:
     _STIX2_AVAILABLE = False
+
+logger = logging.getLogger(__name__)
+
+# Số lần "đã thấy" của một IOC: nhận danh sách giá trị, trả {giá trị: {count, first_seen, last_seen}} chỉ cho IOC có số liệu.
+SightingsLookup = Callable[[Sequence[str]], Mapping[str, Mapping[str, Any]]]
+_MAX_SIGHTING_COUNT = 999_999_999  # trần `count` của STIX 2.1
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -167,6 +174,47 @@ def _build_indicators(
     return indicators, skipped
 
 
+def _build_sightings(indicators: list, lookup: Optional[SightingsLookup], marking=None) -> list:
+    """Một đối tượng `sighting` tóm tắt (summary=true) cho mỗi indicator mà `lookup` có số liệu.
+
+    Chỉ số lần và mốc đầu/cuối được xuất; người ghi nhận và ghi chú ở lại trong Metis. Dữ liệu này là phần của
+    tổ chức (cho biết IOC đã chạm tới mạng nội bộ) nên người gọi phải chủ động bật, mặc định không có `lookup`.
+    """
+    if lookup is None or not indicators:
+        return []
+    found = lookup([indicator.name for indicator in indicators]) or {}
+    sightings: list = []
+    for indicator in indicators:
+        data = found.get(indicator.name)
+        if not data:
+            continue
+        try:
+            count = min(int(data["count"]), _MAX_SIGHTING_COUNT)
+        except (KeyError, TypeError, ValueError):
+            continue
+        first_seen, last_seen = data.get("first_seen"), data.get("last_seen")
+        if count < 1 or not first_seen or not last_seen:  # thiếu một mốc là dữ liệu hỏng: không xuất sighting nửa vời
+            continue
+        props: Dict[str, Any] = {
+            "created_by_ref": _METIS_IDENTITY_ID,
+            "sighting_of_ref": indicator.id,
+            "where_sighted_refs": [_METIS_IDENTITY_ID],
+            "first_seen": first_seen,
+            "last_seen": last_seen,
+            "count": count,
+            "summary": True,
+            "description": f"Recorded {count} time(s) by Metis analysts as seen in the monitored environment.",
+        }
+        if marking is not None:
+            props["object_marking_refs"] = [marking.id]
+        try:
+            sightings.append(Sighting(**props))
+        except Exception:
+            # Một dòng số liệu hỏng không được làm hỏng cả gói xuất.
+            logger.warning("STIX: bỏ qua sighting của %s vì dữ liệu không hợp lệ", indicator.name, exc_info=True)
+    return sightings
+
+
 def _make_bundle(objects: list, marking=None, skipped: Optional[List[str]] = None) -> Dict:
     members = [_metis_identity()] + ([marking] if marking is not None else []) + list(objects)
     extra = {"x_metis_skipped": skipped} if skipped else {}
@@ -181,18 +229,21 @@ def iocs_to_stix_bundle(
     indicators: List[Any],
     source_name: str = "Metis TI Platform",
     tlp: Optional[str] = None,
+    sightings_lookup: Optional[SightingsLookup] = None,
 ) -> Dict:
     """Chuyển danh sách IOC thành STIX 2.1 Bundle JSON.
 
     Mỗi phần tử là chuỗi IOC (type "unknown") hoặc dict {value, verdict, confidence, description}
     với verdict là malicious / suspicious / benign / unknown. IOC không hợp lệ bị bỏ qua và được
     liệt kê trong thuộc tính tùy biến `x_metis_skipped` của bundle. `tlp` là white/green/amber/red
-    hoặc rỗng (không gắn marking); giá trị khác gây ValueError.
+    hoặc rỗng (không gắn marking); giá trị khác gây ValueError. Có `sightings_lookup` thì mỗi indicator đã được
+    ghi nhận "đã thấy trong mạng" kèm một đối tượng `sighting` tóm tắt.
     """
     if not _STIX2_AVAILABLE:
         return {"error": "stix2 library not installed. Run: pip install stix2"}
     marking = _tlp_marking(tlp)
     objects, skipped = _build_indicators(indicators, f"IOC extracted from {source_name}", marking)
+    objects = objects + _build_sightings(objects, sightings_lookup, marking)
     return _make_bundle(objects, marking, skipped)
 
 
@@ -227,6 +278,7 @@ def case_to_stix_bundle(
     case: Dict[str, Any],
     evidence: Optional[List[Dict]] = None,
     tlp: Optional[str] = None,
+    sightings_lookup: Optional[SightingsLookup] = None,
 ) -> Dict:
     """Chuyển AI case + evidence thành STIX 2.1 Bundle.
 
@@ -253,7 +305,7 @@ def case_to_stix_bundle(
                 ioc_set.add(token)
 
     indicators, skipped = _build_indicators(sorted(ioc_set), "IOC mentioned in a Metis AI case", marking)
-    objects: list = list(indicators)
+    objects: list = list(indicators) + _build_sightings(indicators, sightings_lookup, marking)
 
     # Note for case metadata
     case_title = str(case.get("title") or case.get("name") or "AI Case")
