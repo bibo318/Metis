@@ -12029,8 +12029,9 @@ i.spinner {
         max-width: none;
     }
 
-    .bulk-cell-ioc::before,
-    .bulk-cell-action::before { display: none; }
+    /* Phải cụ thể hơn `.bulk-table td::before` ở trên, nếu không nhãn "IOC" vẫn hiện trên thẻ. */
+    .bulk-table td.bulk-cell-ioc::before,
+    .bulk-table td.bulk-cell-action::before { display: none; }
     .bulk-cell-signal { min-width: 0; }
     .bulk-row[data-level="malicious"] td:first-child,
     .bulk-row[data-level="suspicious"] td:first-child,
