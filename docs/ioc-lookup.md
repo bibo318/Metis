@@ -10,6 +10,7 @@ Where a feature has an API route, the route is named so that you can call it wit
 - [Local reputation feeds: age and confidence](#local-reputation-feeds-age-and-confidence)
 - [Warninglists (known-noise context)](#warninglists-known-noise-context)
 - [Known files (CIRCL hashlookup)](#known-files-circl-hashlookup)
+- [Known-bad hashes (Team Cymru MHR)](#known-bad-hashes-team-cymru-mhr)
 - [Internet exposure (Shodan InternetDB)](#internet-exposure-shodan-internetdb)
 - [Sightings (seen in your network)](#sightings-seen-in-your-network)
 - [Bulk lookup](#bulk-lookup)
@@ -24,7 +25,7 @@ Before running a lookup, analysts can choose which intelligence providers to que
 
 ![IOC Search: indicator type tabs, source selector and the lookup box](screenshots/ioc-search.png)
 
-For IPs, domains, URLs and hashes, a **verdict banner** above the cards summarises what the answering sources reported (Feodo Tracker, ThreatFox, VirusTotal, AbuseIPDB, GreyNoise, Criminal IP, MalwareBazaar, URLhaus and CIRCL hashlookup, each only for the indicator types it supports). It is a transparent heuristic, not a provider conclusion: every signal is listed under *Chi tiết tín hiệu* with its own weight, independent sources combine as `1 - Π(1 - p)` so a silent or failed source never dilutes a strong hit, and a listing on a hard source (a Feodo C2, a ThreatFox match at 75% confidence or more, MalwareBazaar, an online URLhaus entry) is enough for *Độc hại*. *Chưa thấy dấu hiệu* needs at least two answering sources and is never presented as benign. The score is capped at 0.99, failed sources are shown but not counted, and the banner pre-selects the verdict in the STIX export box (you can still change it).
+For IPs, domains, URLs and hashes, a **verdict banner** above the cards summarises what the answering sources reported (Feodo Tracker, ThreatFox, VirusTotal, AbuseIPDB, GreyNoise, Criminal IP, MalwareBazaar, URLhaus, CIRCL hashlookup and Team Cymru MHR, each only for the indicator types it supports). It is a transparent heuristic, not a provider conclusion: every signal is listed under *Chi tiết tín hiệu* with its own weight, independent sources combine as `1 - Π(1 - p)` so a silent or failed source never dilutes a strong hit, and a listing on a hard source (a Feodo C2, a ThreatFox match at 75% confidence or more, MalwareBazaar, an online URLhaus entry) is enough for *Độc hại*. *Chưa thấy dấu hiệu* needs at least two answering sources and is never presented as benign. The score is capped at 0.99, failed sources are shown but not counted, and the banner pre-selects the verdict in the STIX export box (you can still change it).
 
 ![Verdict banner, seen-in-your-network bar and AI analysis bar for a documentation IP address](screenshots/ioc-verdict.png)
 
@@ -100,6 +101,26 @@ A match is context, not a verdict: CIRCL itself says that a match does not tell 
 - **A `KnownMalicious` entry** (for example `malshare.com`): it only says the hash also appears in that source, and ordinary files carry it too (a 1x1 GIF, a plain text file). On a file with trust above 50 it is shown on the card and in the signal text, and the file still counts as known. On a file with lower trust it is a weak signal of weight 0.1 (*Tín hiệu yếu*); it never makes *Đáng ngờ* or *Độc hại* on its own.
 
 Legitimate tools that attackers abuse (administration and penetration-testing tools) can also sit in known-file databases, so treat a known file as a reason to look at the other sources, not as a green light.
+
+## Known-bad hashes (Team Cymru MHR)
+
+For MD5 and SHA-1 hashes, the *Team Cymru MHR* source asks the [Team Cymru Malware Hash Registry](https://team-cymru.com/community-services/mhr/) whether antivirus engines already flag the file, and how many of them do. It needs no API key and is listed with the other hash sources, so you pick it on the search page like any of them (untick *Team Cymru MHR* to leave it out). The registry answers over DNS, so Metis asks it through DNS-over-HTTPS at two fixed addresses: `cloudflare-dns.com`, and `dns.google` if the first one fails. The hash travels to that resolver and to Team Cymru as part of a DNS name (never a file), and the address of the resolver never comes from user input. A SHA-256 hash is skipped without a card, because a DNS label holds at most 63 characters and a SHA-256 hash has 64; SHA-512 and SHA3-384 hashes are skipped as well. Metis keeps a record in memory for 6 hours (the detection rate climbs as vendors add signatures), a hash with no record for 30 minutes, and never caches an error.
+
+```bash
+curl -X POST http://127.0.0.1:9999/api/query/hash \
+  -H "Content-Type: application/json" \
+  -d '{"indicator": "44d88612fea8a8f36de82e1278abb02f", "sources": ["cymru_mhr"]}'
+```
+
+The answer is under the `cymru_mhr` key: `found`, `detection_percent` (0-100, the share of more than 30 antivirus engines that flag the hash), `last_seen` (UTC, ISO 8601; empty when the registry returns an implausible time) and `resolver` (which DNS-over-HTTPS service answered). A hash without a record returns `found: false`, which means only that the registry has not seen it: new samples are often not detected yet.
+
+The verdict banner reads the answer with care:
+
+- **A record with a rate above 0%**: a signal of weight `0.9 × min(1, rate / 20)`, so 20% of the engines (about six) count as a full detection. In the banner that reads *Độc hại* from 16%, *Đáng ngờ* from 8% to 15% and a weak signal below 8%. It is never a *hard* signal: one registry cannot name a file malicious on its own.
+- **0%**: the hash has a record but no engine flags it. The source counts as having answered with no sign.
+- **No record**: it counts as an answering source that found nothing. It is never read as malicious, and never as proof that the file is clean.
+- **An old high rate can be wrong.** The MD5 of an empty file (`d41d8cd98f00b204e9800998ecf8427e`) carries a 91% record from 2015, while its SHA-1 has none. The card shows the date last seen for that reason, and a known-file match from CIRCL hashlookup holds such a hash at *Đáng ngờ* with a conflict note instead of *Độc hại*.
+- **Licence.** Team Cymru offers the registry free for non-commercial use, with no query quota on the community tier. The card says so; if your organisation falls on the commercial side, leave the source unticked or ask Team Cymru for a licence.
 
 ## Internet exposure (Shodan InternetDB)
 

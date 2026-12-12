@@ -37,6 +37,8 @@
     const GREYNOISE_NOISE_P = 0.15;
     const CIRCL_FLAG_P = 0.1; // KnownMalicious chỉ cho biết hash cũng có trong nguồn đó (ví dụ malshare.com); tệp lành tính phổ biến cũng mang cờ này
     const CIRCL_NEUTRAL_TRUST = 50; // hashlookup:trust = 50 nghĩa là CIRCL "chưa có ý kiến" (ví dụ chỉ có trong NSRL)
+    const MHR_MAX_P = 0.9;
+    const MHR_FULL_AT = 20; // 20% của hơn 30 CSDL chống virus (khoảng 6 engine) coi như bị phát hiện đầy đủ, ngang ngưỡng VirusTotal ở trên
 
     const SUPPORTED_TYPES = ['ip', 'domain', 'url', 'hash'];
 
@@ -208,6 +210,21 @@
         return { state: 'unknown', text: 'Có trong CSDL tệp đã biết nhưng CIRCL chưa có ý kiến' };
     }
 
+    // Team Cymru MHR (hash MD5/SHA-1, đã chuẩn hóa ở backend): { found, detection_percent 0-100, last_seen ISO|'' } = % trong hơn 30 CSDL chống virus báo hash.
+    // Mức p tăng theo tỷ lệ và KHÔNG đánh dấu "hard": trên dữ liệu thật MD5 của tệp rỗng có bản ghi 91% (từ 2015), nên tỷ lệ cao có thể là cảnh báo sai và
+    // ngữ cảnh lành tính (CIRCL) phải hạ được nhãn xuống "đáng ngờ, trái chiều" thay vì bị ghi đè. Hash chưa có bản ghi là kết quả hẹp, không phải "sạch".
+    function readCymruMhr(raw) {
+        if (raw.found === false) return { state: 'nohit', text: 'Không có trong Malware Hash Registry của Team Cymru' };
+        if (raw.found !== true) return { state: 'unknown', text: 'Phản hồi không rõ' };
+        const pct = toNumber(raw.detection_percent);
+        if (pct === null) return { state: 'unknown', text: 'Thiếu tỷ lệ phát hiện' };
+        const percent = Math.round(clamp(pct, 0, 100));
+        const seen = typeof raw.last_seen === 'string' && /^\d{4}-\d{2}-\d{2}/.test(raw.last_seen) ? raw.last_seen.slice(0, 10) : '';
+        const detail = `${percent}% CSDL chống virus báo${seen ? `, thấy lần cuối ${seen}` : ''}`;
+        if (percent === 0) return { state: 'clean', p: 0, text: `Có bản ghi nhưng 0% CSDL chống virus báo${seen ? `, thấy lần cuối ${seen}` : ''}` };
+        return { state: 'hit', p: MHR_MAX_P * Math.min(1, percent / MHR_FULL_AT), text: detail };
+    }
+
     // Thứ tự ở đây là thứ tự tie-break khi hiển thị.
     const PROVIDERS = [
         { id: 'feodotracker', label: 'Feodo Tracker', types: ['ip'], read: readFeodo },
@@ -216,6 +233,7 @@
         { id: 'threatfox', label: 'ThreatFox', types: ['ip', 'domain', 'url', 'hash'], read: readThreatFox },
         { id: 'virustotal', label: 'VirusTotal', types: ['ip', 'domain', 'url', 'hash'], read: readVirusTotal },
         { id: 'circl_hashlookup', label: 'CIRCL hashlookup', types: ['hash'], read: readCirclHashlookup },
+        { id: 'cymru_mhr', label: 'Team Cymru MHR', types: ['hash'], read: readCymruMhr },
         { id: 'abuseipdb', label: 'AbuseIPDB', types: ['ip'], read: readAbuseIpdb },
         { id: 'greynoise', label: 'GreyNoise', types: ['ip'], read: readGreyNoise },
         { id: 'criminalip', label: 'Criminal IP', types: ['ip', 'domain'], read: readCriminalIp },

@@ -223,6 +223,7 @@ SOURCE_CAPABILITIES = {
                    "url": False, "keyword": False, "infra": False, "passive_only": True, "submission": False},
     "feodotracker": {"label": "Feodo Tracker", "key": None, "icon": "fa-solid fa-spider", "category": "botnet_c2", "requires_api_key": False, "optional_api_key": False, "hash": False, "domain": False, "ip": True, "url": False, "keyword": False, "threat_actor": False, "infra": False, "passive_only": True, "submission": False},
     "circl_hashlookup": {"label": "CIRCL hashlookup", "key": None, "icon": "fa-solid fa-file-circle-check", "category": "known_files", "requires_api_key": False, "optional_api_key": False, "hash": True, "domain": False, "ip": False, "url": False, "keyword": False, "threat_actor": False, "infra": False, "passive_only": True, "submission": False},
+    "cymru_mhr": {"label": "Team Cymru MHR", "key": None, "icon": "fa-solid fa-biohazard", "category": "malware", "requires_api_key": False, "optional_api_key": False, "hash": True, "domain": False, "ip": False, "url": False, "keyword": False, "threat_actor": False, "infra": False, "passive_only": True, "submission": False},
     "internetdb": {"label": "Shodan InternetDB", "key": None, "icon": "fa-solid fa-door-open", "category": "internet_infrastructure", "requires_api_key": False, "optional_api_key": False, "hash": False, "domain": False, "ip": True, "url": False, "keyword": False, "threat_actor": False, "infra": False, "passive_only": True, "submission": False},
     "yara_forge": {"label": "Local Yara Rules", "key": None, "icon": "fa-solid fa-code", "category": "local_rules", "hash": True, "domain": False, "ip": False, "url": False, "keyword": True, "infra": False},
     "ransomlook": {"label": "RansomLook.io", "key": None, "icon": "fa-solid fa-magnifying-glass-dollar", "category": "ransomware", "hash": False, "domain": False, "ip": False, "url": False, "keyword": True, "threat_actor": True, "ransomware_group": True, "ransomware_victim": True, "infra": False},
@@ -11180,6 +11181,8 @@ def do_hash_intel(file_hash: str, vt_key: str = "", abusech_key: str = "", otx_k
         if inc("misp"): futures["misp"] = executor.submit(query_misp_ioc, file_hash, "hash", misp_url, misp_key, misp_verify_ssl)
         # CIRCL hashlookup chỉ có MD5, SHA-1 và SHA-256: các thuật toán khác bỏ qua thay vì hiện một thẻ lỗi.
         if inc("circl_hashlookup") and hash_algorithm in {"md5", "sha1", "sha256"}: futures["circl_hashlookup"] = executor.submit(query_circl_hashlookup, file_hash)
+        # Team Cymru MHR hỏi qua DNS nên chỉ nhận MD5 và SHA-1 (SHA-256 dài hơn một nhãn DNS): các thuật toán khác bỏ qua thay vì hiện thẻ lỗi.
+        if inc("cymru_mhr") and hash_algorithm in {"md5", "sha1"}: futures["cymru_mhr"] = executor.submit(query_cymru_mhr, file_hash)
 
         res.update(_collect_futures(futures))
 
@@ -14698,6 +14701,115 @@ def query_internetdb_ip(ip: str) -> Dict[str, Any]:
     }
     _b3_set(cache_key, out, B3_TTL["long"])
     return _internetdb_present(out)
+
+
+# ---------------------------------------------------------------------------
+# DNS-over-HTTPS (JSON) tới điểm cuối CỐ ĐỊNH: Cloudflare, dự phòng Google.
+# Dành cho các dịch vụ trả lời qua DNS (Team Cymru MHR): thư viện chuẩn của Python không hỏi được bản ghi TXT, còn mạng nội bộ thường chặn cổng 53
+# ra Internet trong khi HTTPS đi qua được và theo cấu hình proxy chung. Địa chỉ máy chủ không bao giờ lấy từ đầu vào của người dùng: chỉ tên cần hỏi
+# nằm trong tham số `name`. Đã quan sát trên dữ liệu thật: cloudflare-dns.com trả 400 khi Accept có nhiều giá trị (phải đúng `application/dns-json`)
+# và bọc nội dung TXT trong dấu nháy, còn Google thì trả nguyên văn.
+# ---------------------------------------------------------------------------
+DOH_ENDPOINTS = (("Cloudflare", "https://cloudflare-dns.com/dns-query"), ("Google", "https://dns.google/resolve"))
+_DOH_ANSWER_STATUS = (0, 3)  # NOERROR và NXDOMAIN là câu trả lời; SERVFAIL, REFUSED... thì thử điểm cuối kế tiếp
+
+
+def _doh_int(value: Any) -> Optional[int]:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _doh_query(name: str, qtype: str) -> Dict[str, Any]:
+    """Hỏi một bản ghi DNS bằng DNS-over-HTTPS. Trả {"resolver", "status", "answers": [{"type", "ttl", "data"}], "comment": [...]} (status 0 hoặc 3,
+    3 là tên không tồn tại) hoặc {"error"} khi mọi điểm cuối đều thất bại. Lỗi ở một điểm cuối chỉ làm chuyển sang điểm cuối kế tiếp."""
+    errors: List[str] = []
+    for resolver, url in DOH_ENDPOINTS:
+        try:
+            resp = requests.get(url, params={"name": name, "type": qtype}, timeout=(5, 10),
+                                headers={"Accept": "application/dns-json", "User-Agent": "Metis-DoH/1.0"})
+        except requests.exceptions.Timeout:
+            errors.append(f"{resolver} timed out")
+            continue
+        except Exception as e:
+            errors.append(f"{resolver} request failed ({type(e).__name__})")
+            continue
+        if resp.status_code != 200:
+            errors.append(f"{resolver} HTTP {resp.status_code}")
+            continue
+        try:
+            raw = resp.json()
+        except ValueError:
+            errors.append(f"{resolver} malformed response")
+            continue
+        status = _doh_int(raw.get("Status")) if isinstance(raw, dict) else None
+        if status not in _DOH_ANSWER_STATUS:
+            errors.append(f"{resolver} DNS status {status if status is not None else 'missing'}")
+            continue
+        answers: List[Dict[str, Any]] = []
+        for item in raw.get("Answer") if isinstance(raw.get("Answer"), list) else []:
+            if isinstance(item, dict) and _doh_int(item.get("type")) is not None and isinstance(item.get("data"), str):
+                answers.append({"type": item["type"], "ttl": _doh_int(item.get("TTL")), "data": item["data"][:512]})
+            if len(answers) >= 20:
+                break
+        comment = raw.get("Comment")  # Cloudflare: danh sách (ví dụ "EDE(16): Censored"); Google: một chuỗi
+        notes = [str(c).strip()[:200] for c in (comment if isinstance(comment, list) else [comment]) if isinstance(c, str) and c.strip()]
+        return {"resolver": resolver, "status": status, "answers": answers, "comment": notes[:5]}
+    return {"error": "; ".join(errors) or "no resolver answered"}
+
+
+# ---------------------------------------------------------------------------
+# Team Cymru Malware Hash Registry (MHR) — hash đã được các CSDL chống virus báo là mã độc. Không cần khóa.
+# Giao thức DNS: TXT của "<hash>.malware.hash.cymru.com" trả "<mốc thời gian Unix thấy gần nhất> <% CSDL chống virus báo>" (hơn 30 CSDL), còn hash chưa
+# từng thấy là NXDOMAIN. Chỉ MD5 và SHA-1: một nhãn DNS tối đa 63 ký tự nên SHA-256 (64) không đi qua được (đã thử: HTTP 400).
+# Điều khoản trên trang dịch vụ: miễn phí cho mục đích phi thương mại, không hạn mức ở bậc cộng đồng.
+# ---------------------------------------------------------------------------
+CYMRU_MHR_ZONE = "malware.hash.cymru.com"
+CYMRU_MHR_PAGE = "https://team-cymru.com/community-services/mhr/"
+_CYMRU_MHR_KINDS = {32: "md5", 40: "sha1"}
+_CYMRU_MHR_RECORD = re.compile(r"^([0-9]{1,12})[ \t]+([0-9]{1,3})$")  # chỉ chữ số ASCII: \d của Python nhận cả chữ số Ả Rập-Ấn Độ
+
+
+def _doh_txt(data: Any) -> str:
+    """Nội dung một bản ghi TXT: Cloudflare bọc trong dấu nháy (\"1797018267 100\"), Google trả nguyên văn."""
+    text = data if isinstance(data, str) else ""
+    parts = re.findall(r'"([^"]*)"', text)
+    return ("".join(parts) if parts else text).strip()
+
+
+def _cymru_mhr_seen(ts: int) -> str:
+    """Thời điểm thấy gần nhất dạng ISO 8601 (UTC); rỗng khi mốc thời gian vô lý (trước năm 2000 hoặc ở tương lai)."""
+    if not (946684800 <= ts <= time.time() + 86400):
+        return ""
+    return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def query_cymru_mhr(file_hash: str) -> Dict[str, Any]:
+    """Tra MD5 hoặc SHA-1 trong Team Cymru MHR qua DNS TXT (DNS-over-HTTPS). Kết quả đã chuẩn hóa; hash chưa từng thấy (NXDOMAIN) là found=False."""
+    label = "Team Cymru MHR"
+    value = file_hash.strip().lower() if isinstance(file_hash, str) else ""
+    kind = _CYMRU_MHR_KINDS.get(len(value))
+    if not kind or not re.fullmatch(r"[0-9a-f]+", value):
+        return {"error": f"{label}: only MD5 and SHA-1 hashes are supported (a SHA-256 hash does not fit in a DNS label)."}
+    cache_key = f"cymru-mhr:{value}"
+    cached = _b3_get(cache_key)
+    if cached is not None:
+        return cached
+    answer = _doh_query(f"{value}.{CYMRU_MHR_ZONE}", "TXT")
+    if "error" in answer:
+        return {"error": f"{label}: DNS lookup failed ({answer['error']})"}
+    base = {"source": label, "hash": value, "hash_type": kind, "service_url": CYMRU_MHR_PAGE}
+    if answer["status"] == 3:
+        out = {**base, "found": False, "resolver": answer["resolver"],
+               "message": "Hash not found in the Team Cymru Malware Hash Registry. That does not make the file safe: new samples are often not detected yet."}
+        _b3_set(cache_key, out, B3_TTL["miss"])
+        return out
+    records = [a for a in answer["answers"] if a["type"] == 16]
+    parsed = _CYMRU_MHR_RECORD.match(_doh_txt(records[0]["data"])) if records else None
+    if not parsed or int(parsed.group(2)) > 100:
+        return {"error": f"{label}: unexpected response"}
+    out = {**base, "found": True, "detection_percent": int(parsed.group(2)),
+           "last_seen": _cymru_mhr_seen(int(parsed.group(1))), "resolver": answer["resolver"]}
+    _b3_set(cache_key, out, B3_TTL["hit"])  # tỷ lệ phát hiện tăng dần khi các hãng thêm chữ ký, nên không giữ lâu như dữ liệu tĩnh
+    return out
 
 
 def _cc_collection() -> tuple:

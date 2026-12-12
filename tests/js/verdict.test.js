@@ -334,6 +334,84 @@ test('CIRCL hashlookup: văn bản từ nguồn bị cắt ngắn và dữ liệ
     }
 });
 
+test('Team Cymru MHR: mức p tăng theo % CSDL chống virus báo, không bao giờ là tín hiệu cứng; chưa có bản ghi chỉ là "chưa thấy"', () => {
+    const mhr = (pct, extra = {}) => Object.assign({ source: 'Team Cymru MHR', hash: 'a'.repeat(32), hash_type: 'md5', found: true, detection_percent: pct,
+        last_seen: '2026-12-08T19:44:25Z', resolver: 'Cloudflare' }, extra);
+    const verdictOf = (raw, more = {}) => V.compute(Object.assign({ type: 'hash', cymru_mhr: raw }, more));
+    const read = (raw) => signalOf(verdictOf(raw), 'cymru_mhr');
+
+    // 97% (WannaCry trên dữ liệu thật): tín hiệu mạnh nhưng không "hard"
+    const strong = verdictOf(mhr(97));
+    assert.strictEqual(signalOf(strong, 'cymru_mhr').state, 'hit');
+    near(signalOf(strong, 'cymru_mhr').p, 0.9);
+    assert.strictEqual(signalOf(strong, 'cymru_mhr').hard, false);
+    assert.strictEqual(signalOf(strong, 'cymru_mhr').text, '97% CSDL chống virus báo, thấy lần cuối 2026-12-08');
+    assert.strictEqual(strong.level, 'malicious');
+    assert.strictEqual(strong.hard, false);
+
+    // thang điểm: 20% (khoảng 6 engine) là đầy đủ; dưới đó tăng tuyến tính; ranh giới "đáng ngờ" nằm giữa 7% và 8%
+    near(read(mhr(20)).p, 0.9);
+    near(read(mhr(100)).p, 0.9, 'kẹp ở 0,9');
+    near(read(mhr(10)).p, 0.45);
+    near(read(mhr(5)).p, 0.225);
+    assert.strictEqual(verdictOf(mhr(10)).level, 'suspicious');
+    assert.strictEqual(verdictOf(mhr(8)).level, 'suspicious', '8% × 0,9 / 20 = 0,36 ≥ 0,35');
+    assert.strictEqual(verdictOf(mhr(7)).level, 'weak', '7% → 0,315 < 0,35: chỉ là tín hiệu yếu');
+    assert.strictEqual(verdictOf(mhr(3)).level, 'weak', '1 engine trong 30 thường là cảnh báo sai');
+    assert.strictEqual(verdictOf(mhr(19)).level, 'malicious');
+    assert.strictEqual(read(mhr(1e9)).text.startsWith('100% '), true, 'kẹp trong 0-100');
+    assert.strictEqual(read(mhr('55')).state, 'hit', 'backend có thể trả số dạng chuỗi');
+
+    // 0%: có bản ghi nhưng chưa ai báo → "sạch" và tính vào số nguồn đã quan sát
+    const zero = verdictOf(mhr(0));
+    assert.strictEqual(signalOf(zero, 'cymru_mhr').state, 'clean');
+    assert.strictEqual(zero.observed, 1);
+    assert.match(signalOf(zero, 'cymru_mhr').text, /^Có bản ghi nhưng 0% CSDL chống virus báo/);
+
+    // chưa có bản ghi: kết quả hẹp, không phải "sạch" và không phải "độc hại"; hai nguồn im lặng mới đủ "chưa thấy dấu hiệu"
+    const miss = verdictOf({ source: 'Team Cymru MHR', hash: 'b'.repeat(40), hash_type: 'sha1', found: false, resolver: 'Google', message: 'x' });
+    assert.strictEqual(signalOf(miss, 'cymru_mhr').state, 'nohit');
+    assert.strictEqual(miss.observed, 1);
+    assert.strictEqual(miss.level, 'insufficient');
+    assert.strictEqual(verdictOf({ found: false }, { virustotal: vt(0) }).level, 'clear');
+
+    // hash tệp rỗng trên dữ liệu thật: MD5 có bản ghi 91% (từ 2015) nhưng SHA-1 thì không → tỷ lệ cao có thể là cảnh báo sai, nên ngữ cảnh lành tính
+    // (CIRCL: tệp đã biết, trust 100) phải hạ nhãn xuống "đáng ngờ, trái chiều" thay vì để MHR khẳng định "độc hại".
+    const knownFile = { source: 'CIRCL hashlookup', hash: 'd41d8cd98f00b204e9800998ecf8427e', hash_type: 'md5', found: true, trust: 100, package_count: 600000, known_malicious: '' };
+    const emptyFile = verdictOf(mhr(91, { last_seen: '2015-10-16T18:06:29Z' }), { circl_hashlookup: knownFile });
+    assert.strictEqual(emptyFile.level, 'suspicious');
+    assert.strictEqual(emptyFile.conflict, true);
+    assert.match(emptyFile.summary, /Trái chiều: CIRCL hashlookup: Tệp đã biết/);
+    assert.match(signalOf(emptyFile, 'cymru_mhr').text, /thấy lần cuối 2015-10-16$/);
+    // …nhưng tín hiệu cứng của nguồn khác vẫn thắng
+    assert.strictEqual(V.compute({ type: 'hash', cymru_mhr: mhr(91), circl_hashlookup: knownFile,
+        malwarebazaar: { query_status: 'ok', data: [{ signature: 'AgentTesla' }] } }).level, 'malicious');
+    // độc lập với VirusTotal: hai nguồn cùng báo thì điểm tăng dần
+    const both = V.compute({ type: 'hash', cymru_mhr: mhr(10), virustotal: vt(3) });
+    assert.ok(both.score > signalOf(both, 'cymru_mhr').p && both.score > signalOf(both, 'virustotal').p, 'noisy-OR');
+
+    // thời điểm thấy gần nhất chỉ hiện khi đúng dạng ngày; lỗi hạ tầng không phải tín hiệu
+    for (const seen of ['', null, undefined, 'abc', 20261208, {}, '12/08/2026', ['2026-12-08T19:44:25Z'], { toString: () => '2026-12-08T19:44:25Z' }]) {
+        assert.strictEqual(read(mhr(50, { last_seen: seen })).text, '50% CSDL chống virus báo', `last_seen ${JSON.stringify(seen)}`);
+    }
+    assert.strictEqual(read({ error: 'Team Cymru MHR: DNS lookup failed (Cloudflare timed out; Google HTTP 500)' }).state, 'error');
+    assert.strictEqual(verdictOf({ error: 'Team Cymru MHR: DNS lookup failed (x)' }).observed, 0);
+    assert.strictEqual(read({ error: 'Team Cymru MHR: only MD5 and SHA-1 hashes are supported (a SHA-256 hash does not fit in a DNS label).' }).state, 'error');
+
+    // thiếu hay sai dữ liệu: không ném lỗi, không bịa tín hiệu
+    for (const raw of [{ found: true }, { found: true, detection_percent: null }, { found: true, detection_percent: '' }, { found: true, detection_percent: 'abc' },
+        { found: true, detection_percent: {} }, { found: true, detection_percent: [] }, { found: true, detection_percent: Infinity }, { found: 'yes', detection_percent: 90 }, { source: 'x' }]) {
+        assert.strictEqual(read(raw).state, 'unknown', JSON.stringify(raw));
+    }
+    for (const raw of [[], 'x', 7, true, { found: true, detection_percent: 50, last_seen: { a: 1 } }]) {
+        assert.doesNotThrow(() => V.compute({ type: 'hash', cymru_mhr: raw }), JSON.stringify(raw));
+    }
+    // chỉ dành cho hash
+    for (const type of ['ip', 'domain', 'url']) {
+        assert.deepStrictEqual(ids(V.compute({ type, virustotal: vt(0), cymru_mhr: mhr(90) })), ['virustotal'], `${type}: MHR chỉ cho hash`);
+    }
+});
+
 // ── Kết hợp tín hiệu ──────────────────────────────────────────────────────────
 
 test('noisy-OR: nhiều nguồn cùng báo thì tăng, nguồn im lặng hay bị lỗi không kéo điểm xuống', () => {
@@ -786,6 +864,8 @@ test('tên trường đọc ở verdict.js có thật trong backend (chống l�
     for (const field of ['"found": True', '"found": False', '"malware"', '"status"', '"port"']) assert.ok(feodoSrc.includes(field), `Feodo thiếu ${field}`);
     const circlSrc = fn('query_circl_hashlookup');
     for (const field of ['"found": True', '"found": False', '"trust"', '"known_malicious"', '"file_name"', '"product"']) assert.ok(circlSrc.includes(field), `CIRCL hashlookup thiếu ${field}`);
+    const mhrSrc = fn('query_cymru_mhr');
+    for (const field of ['"found": True', '"found": False', '"detection_percent"', '"last_seen"']) assert.ok(mhrSrc.includes(field), `Team Cymru MHR thiếu ${field}`);
     const gnSrc = fn('query_greynoise');
     for (const field of ['"noise"', '"riot"', '"classification"', '"name"', '"note"']) assert.ok(gnSrc.includes(field), `GreyNoise thiếu ${field}`);
     const abuseSrc = fn('normalize_abuseipdb_check');
@@ -813,7 +893,7 @@ test('khóa nhà cung cấp trong verdict.js trùng với khóa mà do_*_intel �
         ip: ['feodotracker', 'threatfox', 'virustotal', 'abuseipdb', 'greynoise', 'criminalip'],
         domain: ['threatfox', 'virustotal', 'criminalip'],
         url: ['urlhaus', 'threatfox', 'virustotal'],
-        hash: ['malwarebazaar', 'threatfox', 'virustotal', 'circl_hashlookup'],
+        hash: ['malwarebazaar', 'threatfox', 'virustotal', 'circl_hashlookup', 'cymru_mhr'],
     };
     for (const [type, providers] of Object.entries(expected)) {
         const results = { type };
@@ -830,7 +910,7 @@ test('providers: bảng nhà cung cấp công khai khớp với những gì comp
         ip: ['feodotracker', 'threatfox', 'virustotal', 'abuseipdb', 'greynoise', 'criminalip'],
         domain: ['threatfox', 'virustotal', 'criminalip'],
         url: ['urlhaus', 'threatfox', 'virustotal'],
-        hash: ['malwarebazaar', 'threatfox', 'virustotal', 'circl_hashlookup'],
+        hash: ['malwarebazaar', 'threatfox', 'virustotal', 'circl_hashlookup', 'cymru_mhr'],
     };
     const table = Array.from(V.providers);
     for (const [type, list] of Object.entries(expected)) {
@@ -848,7 +928,7 @@ test('providers: bảng nhà cung cấp công khai khớp với những gì comp
     assert.deepStrictEqual(Object.fromEntries(table.map((p) => [p.id, p.label])), {
         feodotracker: 'Feodo Tracker', malwarebazaar: 'MalwareBazaar', urlhaus: 'URLhaus', threatfox: 'ThreatFox',
         virustotal: 'VirusTotal', abuseipdb: 'AbuseIPDB', greynoise: 'GreyNoise', criminalip: 'Criminal IP',
-        circl_hashlookup: 'CIRCL hashlookup',
+        circl_hashlookup: 'CIRCL hashlookup', cymru_mhr: 'Team Cymru MHR',
     }, 'nhãn hiển thị là tên nguồn, không phải mã nội bộ');
 });
 

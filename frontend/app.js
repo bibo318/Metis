@@ -3456,6 +3456,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             { id: 'yaraify', label: 'YARAify', icon: 'fa-solid fa-code', key: 'abusech' },
             { id: 'circl_hashlookup', label: 'CIRCL hashlookup', icon: 'fa-solid fa-file-circle-check', key: null },
+            { id: 'cymru_mhr', label: 'Team Cymru MHR', icon: 'fa-solid fa-biohazard', key: null },
 
 
 
@@ -4447,6 +4448,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         circl: 'hash',
         circl_hashlookup: 'known_files',
+        cymru_mhr: 'malware',
 
 
 
@@ -36735,7 +36737,7 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-        'MalShare', 'CIRCL hashlookup', 'Malware.News', 'GitHub Code Search', 'GitHub Threat Intel Repos',
+        'MalShare', 'CIRCL hashlookup', 'Team Cymru MHR', 'Malware.News', 'GitHub Code Search', 'GitHub Threat Intel Repos',
 
 
 
@@ -36780,6 +36782,7 @@ const renderVtExtendedInfo = (data) => {
 
 
         'Censys': 'Censys',
+        'CIRCL hashlookup': 'CIRCL hashlookup',
 
 
 
@@ -36792,6 +36795,7 @@ const renderVtExtendedInfo = (data) => {
 
 
         'Common Crawl': 'Common Crawl',
+        'Criminal IP': 'Criminal IP',
 
 
 
@@ -36904,6 +36908,7 @@ const renderVtExtendedInfo = (data) => {
 
 
         'Ransomware.live': 'Ransomware.live',
+        'Ransomware Monitor YARA': 'Ransomware Monitor YARA',
 
 
 
@@ -36912,10 +36917,12 @@ const renderVtExtendedInfo = (data) => {
 
 
         'SANS ISC': 'SANS ISC',
+        'Team Cymru MHR': 'Team Cymru MHR',
 
 
 
         'Shodan': 'Shodan',
+        'Shodan InternetDB': 'Shodan InternetDB',
 
 
 
@@ -37116,6 +37123,7 @@ const renderVtExtendedInfo = (data) => {
 
 
         if (titleText.startsWith('CIRCL hashlookup') || lower.includes('circl hashlookup')) return 'CIRCL hashlookup';
+        if (titleText.startsWith('Team Cymru MHR') || lower.includes('cymru')) return 'Team Cymru MHR';
 
 
 
@@ -38230,6 +38238,7 @@ const renderVtExtendedInfo = (data) => {
 
         'Censys': ['censys'],
         'CIRCL hashlookup': ['circl_hashlookup'],
+        'Team Cymru MHR': ['cymru_mhr'],
 
 
 
@@ -45213,6 +45222,61 @@ const renderVtExtendedInfo = (data) => {
             ${data.first_seen ? `<div class="vt-engine-row"><span>Lần đầu thấy</span><span style="font-family:var(--font-mono);">${esc(data.first_seen)}</span></div>` : ''}
             ${data.last_online ? `<div class="vt-engine-row"><span>Lần cuối online</span><span style="font-family:var(--font-mono);">${esc(data.last_online)}</span></div>` : ''}
             <div style="font-size:0.72rem;color:var(--text-muted);margin-top:2px;">Nguồn: <a href="https://feodotracker.abuse.ch/" target="_blank" rel="noopener" style="color:var(--accent);">Feodo Tracker (abuse.ch)</a> — C2 botnet IP blocklist, cập nhật theo thời gian thực.</div>
+        </div>`;
+    };
+
+    // Team Cymru Malware Hash Registry (MD5/SHA-1, hỏi qua DNS): `detection_percent` là phần trăm trong hơn 30 CSDL chống virus báo hash này, `last_seen` là lần
+    // thấy gần nhất. Tỷ lệ cao CHƯA phải kết luận: trên dữ liệu thật, MD5 của tệp rỗng có bản ghi 91% (từ 2015) còn SHA-1 của nó thì không có. Tỷ lệ thấp
+    // (1-2 engine) thường là cảnh báo sai hoặc phần mềm không mong muốn. Hash chưa có bản ghi không có nghĩa là an toàn: mẫu mới thường chưa được nhận diện.
+    const renderCymruMHR = (data) => {
+        if (!data) return renderNoData('Không có dữ liệu Team Cymru MHR');
+        if (data.error) return renderError(data.error);
+        const via = typeof data.resolver === 'string' && /^[A-Za-z]{2,20}$/.test(data.resolver) ? `qua DNS-over-HTTPS của ${esc(data.resolver)}` : 'qua DNS';
+        const credit = `<div style="font-size:0.72rem;color:var(--text-muted);margin-top:2px;">Nguồn: <a href="https://team-cymru.com/community-services/mhr/" target="_blank" rel="noopener" style="color:var(--accent);">Team Cymru Malware Hash Registry</a>, truy vấn ${via}. Miễn phí cho mục đích phi thương mại.</div>`;
+        if (data.found === false) {
+            return `<div style="display:flex;flex-direction:column;gap:8px;">
+                <div class="hash-intel-empty" style="display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-circle-info" style="color:#94a3b8;"></i><span>Hash này chưa có trong Malware Hash Registry của Team Cymru. Điều đó không có nghĩa là tệp an toàn: mẫu mới thường chưa được các CSDL chống virus nhận diện.</span></div>
+                ${credit}
+            </div>`;
+        }
+        if (data.found !== true) return renderNoData('Không có dữ liệu Team Cymru MHR');
+        // Chỉ nhận số hoặc chuỗi số: Number([]) = 0 và Number(true) = 1 sẽ làm giá trị rác hiện như một tỷ lệ phát hiện thật.
+        const raw = data.detection_percent;
+        const value = typeof raw === 'number' ? raw : (typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN);
+        if (!Number.isFinite(value)) return renderNoData('Không có dữ liệu Team Cymru MHR');
+
+        const mono = 'font-family:var(--font-mono);';
+        const percent = Math.max(0, Math.min(100, Math.round(value)));
+        // Ngưỡng màu khớp mức mà banner verdict đọc từ cùng tỷ lệ này (verdict.js: p = 0,9 × tỷ lệ / 20): dưới 8% là tín hiệu yếu, 8-15% đáng ngờ, từ 16% độc hại.
+        const tone = percent >= 50 ? '#ef4444' : (percent >= 16 ? '#f97316' : (percent >= 8 ? '#eab308' : '#94a3b8'));
+        const hashLabel = ({ md5: 'MD5', sha1: 'SHA-1' })[data.hash_type] || '';
+        const seenMs = typeof data.last_seen === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(data.last_seen) ? Date.parse(data.last_seen) : NaN;
+        const ago = (ms) => {
+            const days = Math.floor((Date.now() - ms) / 86400000);
+            if (!Number.isFinite(days) || days < 0) return '';
+            if (days < 1) return 'hôm nay';
+            if (days < 60) return `${days} ngày trước`;
+            if (days < 730) return `${Math.round(days / 30)} tháng trước`;
+            return `${Math.floor(days / 365)} năm trước`;
+        };
+        const seen = Number.isFinite(seenMs) ? `${data.last_seen.slice(0, 10)}${ago(seenMs) ? ` (${ago(seenMs)})` : ''}` : '';
+        const notes = [];
+        if (percent === 0) notes.push('Hash đã có bản ghi nhưng chưa CSDL chống virus nào báo.');
+        else if (percent < 8) notes.push('Tỷ lệ thấp: thường chỉ vài engine báo, có thể là cảnh báo sai hoặc phần mềm không mong muốn.');
+        notes.push('Tỷ lệ phát hiện không phải kết luận: bản ghi có thể cũ hoặc là cảnh báo sai. Hãy đối chiếu với các nguồn khác và với ngày thấy gần nhất.');
+
+        return `<div style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <span style="${mono}font-size:0.85rem;font-weight:700;color:var(--text-main);word-break:break-all;">${esc(data.hash || '')}</span>
+                ${hashLabel ? `<span style="font-size:0.7rem;color:var(--text-muted);border:1px solid rgba(255,255,255,0.12);border-radius:10px;padding:1px 7px;">${hashLabel}</span>` : ''}
+                <span style="background:${tone}22;border:1px solid ${tone}66;color:${tone};padding:3px 12px;border-radius:20px;font-size:0.78rem;font-weight:700;"><i class="fa-solid fa-biohazard" style="margin-right:4px;"></i>${percent}% CSDL chống virus báo</span>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;">
+                <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:6px;padding:8px 10px;"><div style="font-size:0.7rem;color:var(--text-muted);text-transform:uppercase;">Tỷ lệ phát hiện</div><div style="${mono}font-size:0.85rem;">${percent}% của hơn 30 CSDL</div></div>
+                ${seen ? `<div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:6px;padding:8px 10px;"><div style="font-size:0.7rem;color:var(--text-muted);text-transform:uppercase;">Thấy lần cuối</div><div style="${mono}font-size:0.85rem;">${esc(seen)}</div></div>` : ''}
+            </div>
+            ${notes.map((t) => `<div style="font-size:0.78rem;color:var(--text-muted);">${t}</div>`).join('')}
+            ${credit}
         </div>`;
     };
 
@@ -54067,6 +54131,11 @@ const renderVtExtendedInfo = (data) => {
         if (data.circl_hashlookup) {
             hasData = true;
             wrapper.appendChild(createIntelCard('CIRCL hashlookup', 'fa-solid fa-file-circle-check', renderCirclHashlookup(data.circl_hashlookup)));
+        }
+
+        if (data.cymru_mhr) {
+            hasData = true;
+            wrapper.appendChild(createIntelCard('Team Cymru MHR', 'fa-solid fa-biohazard', renderCymruMHR(data.cymru_mhr)));
         }
 
 
