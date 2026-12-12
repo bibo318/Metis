@@ -5148,6 +5148,35 @@ const KEY_STORE = {
 
 
 
+    // Nguồn chỉ tra được một số dạng giá trị: bỏ qua trước khi gửi yêu cầu, thay vì để một khối "Không có dữ liệu" hiện ra cho mọi lần tra.
+    // Team Cymru MHR hỏi qua DNS và một nhãn DNS tối đa 63 ký tự, nên SHA-256 (64 ký tự) và các hash dài hơn không đi qua được; SHA-256 lại là dạng hash phổ biến nhất.
+    const SOURCE_INPUT_LIMITS = {
+        cymru_mhr: {
+            accepts: (value) => typeof value === 'string' && /^(?:[a-f0-9]{32}|[a-f0-9]{40})$/i.test(value.trim()),
+            reason: 'Team Cymru MHR chỉ nhận hash MD5 và SHA-1'
+        }
+    };
+    const getSourceInputLimit = (source) => {
+        // hasOwnProperty: id nguồn đến từ /api/meta/sources nên có thể trùng tên thuộc tính của Object (toString, constructor...)
+        return Object.prototype.hasOwnProperty.call(SOURCE_INPUT_LIMITS, source) ? SOURCE_INPUT_LIMITS[source] : null;
+    };
+    const splitSourcesForIndicator = (sources, indicator) => {
+        const kept = [];
+        const skipped = [];
+        (Array.isArray(sources) ? sources : []).forEach((source) => {
+            if (source === '__none__') return; // getSelectedSources trả mục giữ chỗ này khi chưa tick nguồn nào: không phải một nguồn thật
+            const limit = getSourceInputLimit(source);
+            (limit && !limit.accepts(indicator) ? skipped : kept).push(source);
+        });
+        return { kept, skipped };
+    };
+    // Gộp lý do của các nguồn bị bỏ qua thành một câu, mỗi lý do một lần.
+    const describeSkippedSources = (skipped) => {
+        const reasons = (Array.isArray(skipped) ? skipped : [])
+            .map((source) => getSourceInputLimit(source)?.reason)
+            .filter(Boolean);
+        return Array.from(new Set(reasons)).join('; ');
+    };
     const getSelectedSources = () => {
 
 
@@ -37319,6 +37348,9 @@ const renderVtExtendedInfo = (data) => {
 
 
         if (isProcessing) return 1;
+        // Nguồn trả lời xong mà không có thẻ nào (ví dụ nguồn không áp dụng được cho dạng hash này): khối giữ chỗ "<nguồn> - Không có dữ liệu" chỉ là
+        // một dòng trạng thái, không phải kết quả. Không đếm nó thì tab nguồn và trạng thái tổng báo "Có kết quả" ngay cả khi mọi nguồn đều trống.
+        if (card.classList.contains('no-data-placeholder')) return 2;
 
 
 
@@ -56238,7 +56270,7 @@ if (data.misp) {
 
 
 
-                const sourcesToFetch = cachedSources;
+                const { kept: sourcesToFetch, skipped: skippedSources } = splitSourcesForIndicator(cachedSources, requestIndicator);
 
 
 
@@ -56246,7 +56278,12 @@ if (data.misp) {
 
 
 
-                    wrapper.innerHTML += `<div class="empty-state"><p>Chưa chọn nguồn nào.</p></div>`;
+                    const skippedWhy = describeSkippedSources(skippedSources);
+                    // insertAdjacentHTML thay vì innerHTML +=: không dựng lại các thanh đã gắn vào khối kết quả (sighting, AI, warninglist) và không làm mất trình nghe sự kiện của chúng.
+                    wrapper.insertAdjacentHTML('beforeend', `<div class="empty-state"><p>${skippedWhy ? `Không có nguồn nào đã chọn tra được IOC này: ${esc(skippedWhy)}.` : 'Chưa chọn nguồn nào.'}</p></div>`);
+                    // Kết thúc như nhánh bình thường, nếu không đầu trang kết quả kẹt ở "Đang tải thông tin tình báo...".
+                    ensureResultNavGroup(i, { indicator: requestIndicator, type: actualType }, 'success');
+                    updateResultEntryStatus(i, wrapper);
 
 
 
