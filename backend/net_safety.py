@@ -122,11 +122,27 @@ class _PublicRedirectHandler(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def _require_http_scheme(req) -> None:
+    """urllib còn mở được file://, ftp:// và data: nên chỉ http(s) được đi tiếp, ở mọi chế độ.
+
+    Một liên kết feed hay bài viết độc hại (thẻ <link href="file:///...">) mà không bị chặn ở đây sẽ khiến máy chủ đọc tệp cục bộ,
+    kể cả trên máy trạm. Dùng chính cách urllib tách scheme (bỏ khoảng trắng và <URL:...>, không phân biệt hoa thường) để không bị lách.
+    """
+    try:
+        scheme = req.type if isinstance(req, urllib.request.Request) else urllib.request.Request(str(req)).type
+    except ValueError:
+        scheme = ""
+    if scheme not in ("http", "https"):
+        raise UnsafeURL("URL must start with http:// or https://")
+
+
 def urlopen_untrusted(req, timeout: float = 15):
     """urllib.request.urlopen cho URL không đáng tin cậy (feed và bài viết CTI do người dùng thêm hoặc do feed liệt kê).
 
-    Ở server mode (chưa cho phép mạng nội bộ) từ chối địa chỉ nội bộ, kể cả sau chuyển hướng, bằng UnsafeURL. Máy trạm giữ hành vi cũ.
+    Mọi chế độ: chỉ nhận http(s). Ở server mode (chưa cho phép mạng nội bộ) còn từ chối địa chỉ nội bộ, kể cả sau chuyển hướng,
+    bằng UnsafeURL. Máy trạm vẫn gọi được địa chỉ nội bộ như trước.
     """
+    _require_http_scheme(req)
     if not restrict_user_urls():
         return urllib.request.urlopen(req, timeout=timeout)
     url = req.full_url if isinstance(req, urllib.request.Request) else str(req)

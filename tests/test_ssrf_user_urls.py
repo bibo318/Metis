@@ -328,6 +328,74 @@ def test_untrusted_urlopen_is_plain_urlopen_outside_server_mode(monkeypatch):
     assert seen == [("http://10.0.0.5/x", 7)]
 
 
+# ── Scheme lạ và khám phá feed của miền được duyệt ─────────────────────────────────────────────────────────
+
+NON_HTTP_URLS = ["file:///etc/hostname", "FILE:///etc/hostname", "  file:///etc/hostname  ", "ftp://127.0.0.1/feed.xml",
+                 "data:text/plain;base64,aGk=", "gopher://127.0.0.1:25/_x", "jar:file:///tmp/x.jar!/y", "//example.org/feed", "feed.xml"]
+
+
+@pytest.fixture
+def opened(monkeypatch):
+    """Ghi lại mọi lần urllib mở một URL (chưa kết nối thật): dùng để chắc rằng URL bị từ chối không chạm tới urllib."""
+    calls = []
+    monkeypatch.setattr(net_safety.urllib.request, "urlopen", lambda req, timeout=None, **kw: calls.append(req) or "response")
+    monkeypatch.setattr(net_safety.urllib.request, "build_opener", lambda *handlers: pytest.fail("không được dựng bộ mở URL cho URL bị từ chối"))
+    return calls
+
+
+@pytest.mark.parametrize("in_server_mode", [False, True], ids=["workstation", "server"])
+@pytest.mark.parametrize("url", NON_HTTP_URLS)
+def test_untrusted_urlopen_only_speaks_http_in_every_mode(monkeypatch, opened, in_server_mode, url):
+    """urllib còn mở được file://, ftp:// và data:. Một liên kết feed độc hại không được đọc tệp cục bộ, kể cả trên máy trạm."""
+    if in_server_mode:
+        server_mode(monkeypatch)
+    with pytest.raises(net_safety.UnsafeURL):
+        net_safety.urlopen_untrusted(url)
+    with pytest.raises(net_safety.UnsafeURL):
+        net_safety.urlopen_untrusted(net_safety.urllib.request.Request("file:///etc/hostname"))
+    assert opened == []
+
+
+@pytest.mark.parametrize("url", ["http://10.0.0.5/x", "https://example.org/x", "HTTP://EXAMPLE.org/x"])
+def test_untrusted_urlopen_still_opens_http_urls_on_the_workstation(monkeypatch, opened, url):
+    assert net_safety.urlopen_untrusted(url, timeout=3) == "response"
+    assert opened == [url]
+
+
+@pytest.mark.parametrize("in_server_mode", [False, True], ids=["workstation", "server"])
+@pytest.mark.parametrize("url", NON_HTTP_URLS)
+def test_feed_discovery_never_opens_other_schemes(monkeypatch, opened, in_server_mode, url):
+    """Trang của miền được duyệt khai <link href="file:///..."> thì không được mở tệp đó để dò xem có phải feed hay không."""
+    import cti_feeds
+    if in_server_mode:
+        server_mode(monkeypatch)
+    assert cti_feeds._try_feed_url(url) is None
+    # URL không có scheme thì urllib.request.Request đã tự từ chối bằng ValueError, trước cả khi tới bộ lọc.
+    with pytest.raises((net_safety.UnsafeURL, ValueError)):
+        cti_feeds._http_get(url, 5)
+    assert opened == []
+
+
+def test_feed_discovery_cannot_reach_internal_addresses_in_server_mode(monkeypatch, loopback):
+    """Cùng đường đi với cti_collect nhưng của khâu dò feed theo miền: liên kết trỏ vào mạng nội bộ không được gọi tới."""
+    import cti_feeds
+    server, hits = loopback
+    server_mode(monkeypatch)
+    url = f"http://127.0.0.1:{server.server_port}/page"
+    assert cti_feeds._try_feed_url(url) is None
+    with pytest.raises(net_safety.UnsafeURL):
+        cti_feeds._http_get(url, 5)
+    assert hits == [], "máy chủ nội bộ không được nhận yêu cầu nào"
+
+
+def test_feed_discovery_keeps_working_on_the_workstation(monkeypatch, loopback):
+    import cti_feeds
+    server, hits = loopback
+    body, _ctype = cti_feeds._http_get(f"http://127.0.0.1:{server.server_port}/page", 5)
+    assert b"internal secret text" in body
+    assert hits == ["/page"]
+
+
 # ── Route quản lý nguồn CTI (analyst) ──────────────────────────────────────────────────────────────────────
 
 @pytest.fixture

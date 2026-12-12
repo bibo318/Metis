@@ -13,6 +13,7 @@ import feedparser
 
 import cti_config as cfg
 import cti_catalog as catalog
+import net_safety
 
 logger = logging.getLogger("mantis.cti.feeds")
 
@@ -27,8 +28,9 @@ COMMON_FEED_PATHS = ("/feed", "/feed/", "/rss", "/rss/", "/atom.xml",
 
 
 def _http_get(url: str, timeout: int):
+    # `url` có thể là liên kết do chính trang của miền được duyệt khai (<link rel="alternate">): đi qua bộ lọc URL không đáng tin.
     req = urllib.request.Request(url, headers={"User-Agent": cfg.CTI_USER_AGENT})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with net_safety.urlopen_untrusted(req, timeout=timeout) as resp:
         ctype = (resp.headers.get("Content-Type") or "").lower()
         return resp.read(cfg.ARTICLE_MAX_BYTES + 1), ctype
 
