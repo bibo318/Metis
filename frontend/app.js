@@ -82251,6 +82251,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
         alertsCachedAt: 0,
         libCachedAt: 0,
         summaryCachedAt: 0,
+        settings: null,         // GET /settings: webhook + quét tự động (nạp lười, null khi chưa có)
     };
 
     const SW_TTL = { summary: 2 * 60 * 1000, data: 5 * 60 * 1000 };
@@ -82287,9 +82288,14 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
         return window.authHasRole ? window.authHasRole(r) : false;
     }
 
-    async function swFetchSummary() {
+    // `fresh === true` bỏ qua bộ nhớ đệm HTTP của trình duyệt (máy chủ cho giữ summary 60 giây, alerts 30 giây):
+    // dùng ngay sau khi dữ liệu vừa đổi (nhập, quét, xác nhận, xóa). Khi hàm được gắn làm trình nghe sự kiện,
+    // tham số là một Event nên không tính là true.
+    const swFetchInit = (fresh) => (fresh === true ? { cache: 'no-cache' } : undefined);
+
+    async function swFetchSummary(fresh) {
         try {
-            const r = await fetch(`${SW_API}/summary`);
+            const r = await fetch(`${SW_API}/summary`, swFetchInit(fresh));
             if (!r.ok) return;
             swState.summary = await r.json();
             swState.summaryCachedAt = Date.now();
@@ -82297,18 +82303,30 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
         } catch (_) {}
     }
 
-    async function swFetchAssets() {
+    // Cài đặt webhook / quét tự động. Lỗi mạng hoặc 401 trả null, không làm hỏng màn hình đang mở.
+    async function swFetchSettings() {
+        try {
+            const r = await fetch(`${SW_API}/settings`, { cache: 'no-cache' });
+            if (!r.ok) return null;
+            swState.settings = await r.json();
+        } catch (_) {
+            return null;
+        }
+        return swState.settings;
+    }
+
+    async function swFetchAssets(fresh) {
         const params = new URLSearchParams();
         if (swState.search) params.set('search', swState.search);
         if (swState.envFilter) params.set('environment', swState.envFilter);
-        const r = await fetch(`${SW_API}/assets?${params}`);
+        const r = await fetch(`${SW_API}/assets?${params}`, swFetchInit(fresh));
         if (!r.ok) throw new Error('Lỗi tải danh sách');
         const d = await r.json();
         swState.assets = d.assets || [];
         swState.assetsCachedAt = Date.now();
     }
 
-    async function swFetchAlerts() {
+    async function swFetchAlerts(fresh) {
         const params = new URLSearchParams({
             page: String(swState.alertPage),
             per_page: String(swState.alertPerPage),
@@ -82317,7 +82335,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
         if (swState.alertFilter) params.set('status', swState.alertFilter);
         if (swState.severityFilter) params.set('severity', swState.severityFilter);
         if (swState.kevFilter) params.set('is_kev', '1');
-        const r = await fetch(`${SW_API}/alerts?${params}`);
+        const r = await fetch(`${SW_API}/alerts?${params}`, swFetchInit(fresh));
         if (!r.ok) throw new Error('Lỗi tải cảnh báo');
         const d = await r.json();
         swState.alerts = d.alerts || [];
@@ -82378,6 +82396,9 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
       </button>` : ''}
       ${swCanRole('analyst') ? `<button id="sw-btn-import" class="sw-btn">
         <i class="fa-solid fa-file-import"></i> Nhập CSV
+      </button>` : ''}
+      ${swCanRole('analyst') ? `<button id="sw-btn-import-sbom" class="sw-btn" title="Nhập danh sách thành phần từ SBOM CycloneDX (JSON)">
+        <i class="fa-solid fa-cubes"></i> Nhập SBOM
       </button>` : ''}
       <button id="sw-btn-export" class="sw-btn">
         <i class="fa-solid fa-file-export"></i> Xuất CSV
@@ -82460,6 +82481,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
         // Action buttons
         document.getElementById('sw-btn-scan-all')?.addEventListener('click', swScanAll);
         document.getElementById('sw-btn-import')?.addEventListener('click', swShowImport);
+        document.getElementById('sw-btn-import-sbom')?.addEventListener('click', swShowSbomImport);
         document.getElementById('sw-btn-export')?.addEventListener('click', swDoExport);
         document.getElementById('sw-btn-add')?.addEventListener('click', () => swShowAddModal());
         document.getElementById('sw-kev-deadline-banner')?.addEventListener('click', () => {
@@ -82494,63 +82516,123 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
         }
     }
 
+    // "generic" nghĩa là để máy chủ đoán định dạng theo tên máy chủ trong URL.
+    const SW_WEBHOOK_FORMATS = [
+        ['generic', 'Tự nhận diện theo URL (mặc định)'],
+        ['slack', 'Slack'],
+        ['teams', 'Microsoft Teams'],
+        ['discord', 'Discord'],
+        ['ntfy', 'ntfy'],
+    ];
+
     async function swRenderSettings(el) {
         el.innerHTML = '<div style="padding:16px;color:var(--text-muted)">Đang tải cài đặt...</div>';
-        try {
-            const res = await fetch('/api/software-watch/settings');
-            if (!res.ok) throw new Error(res.status);
-            const cfg = await res.json();
-            el.innerHTML = `<div style="max-width:520px;padding:20px 0;">
-                <div style="font-size:1rem;font-weight:700;color:var(--accent);margin-bottom:16px;"><i class="fa-solid fa-bell"></i> Thông báo Webhook</div>
-                <div class="sw-form-row">
-                    <label>Webhook URL</label>
-                    <input type="url" id="sw-webhook-url" placeholder="https://ntfy.sh/my-topic hoặc Slack/Discord webhook URL" value="${escapeHtml(cfg.webhook_url||'')}" style="width:100%;padding:7px 10px;background:rgba(10,14,23,0.95);border:1px solid rgba(255,255,255,0.1);border-radius:5px;color:var(--text-main);font-size:0.85rem;">
-                    <div style="font-size:0.72rem;color:var(--text-muted);margin-top:4px;">Hỗ trợ ntfy.sh (thông báo điện thoại), Slack Incoming Webhook, Discord Webhook</div>
-                </div>
-                <div class="sw-form-row" style="margin-top:14px;">
-                    <label>Ngưỡng EPSS cảnh báo</label>
-                    <input type="number" id="sw-epss-threshold" min="0" max="1" step="0.01" value="${escapeHtml(String(cfg.webhook_epss_threshold ?? 0.5))}" style="width:100px;padding:7px 10px;background:rgba(10,14,23,0.95);border:1px solid rgba(255,255,255,0.1);border-radius:5px;color:var(--text-main);font-size:0.85rem;">
-                    <div style="font-size:0.72rem;color:var(--text-muted);margin-top:4px;">0.0 → 1.0 — CVE CRITICAL/HIGH có EPSS ≥ ngưỡng này sẽ được gửi thông báo (mặc định 0.5)</div>
-                </div>
-                <div style="display:flex;align-items:center;gap:10px;margin:10px 0 6px;">
-                    <input type="checkbox" id="sw-webhook-enabled" ${cfg.webhook_enabled ? 'checked' : ''} style="accent-color:var(--accent);width:16px;height:16px;">
-                    <label for="sw-webhook-enabled" style="font-size:0.85rem;color:var(--text-main);cursor:pointer;">Kích hoạt thông báo</label>
-                </div>
-                <div style="font-size:0.78rem;color:var(--text-muted);margin-bottom:16px;padding:8px;background:rgba(255,255,255,0.03);border-radius:6px;">
-                    Gửi thông báo khi phát hiện CVE mới <strong>CRITICAL</strong> hoặc <strong>HIGH</strong> với KEV hoặc EPSS ≥ ngưỡng
-                </div>
-                <div style="display:flex;gap:8px;">
-                    ${swCanRole('analyst') ? `<button class="sw-btn sw-btn-primary" id="sw-webhook-save"><i class="fa-solid fa-floppy-disk"></i> Lưu cài đặt</button>` : ''}
-                    <button class="sw-btn" id="sw-webhook-test"><i class="fa-solid fa-flask"></i> Gửi thử</button>
-                </div>
-                <div id="sw-settings-msg" style="margin-top:10px;font-size:0.82rem;"></div>
-            </div>`;
-            document.getElementById('sw-webhook-save').addEventListener('click', async () => {
-                const url = document.getElementById('sw-webhook-url').value.trim();
-                const enabled = document.getElementById('sw-webhook-enabled').checked;
-                const msg = document.getElementById('sw-settings-msg');
-                try {
-                    const threshold = parseFloat(document.getElementById('sw-epss-threshold')?.value ?? '0.5');
-                    const r = await fetch('/api/software-watch/settings', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({webhook_url:url, webhook_enabled:enabled, webhook_epss_threshold: isNaN(threshold) ? 0.5 : threshold})});
-                    const d = await r.json();
-                    if (r.ok) { msg.style.color='#2ed573'; msg.textContent='✓ Đã lưu cài đặt'; }
-                    else { msg.style.color='var(--danger)'; msg.textContent='Lỗi: '+(d.detail||'Không thể lưu'); }
-                } catch(e) { msg.style.color='var(--danger)'; msg.textContent='Lỗi kết nối: '+e.message; }
-            });
-            document.getElementById('sw-webhook-test').addEventListener('click', async () => {
-                const url = document.getElementById('sw-webhook-url').value.trim();
-                const msg = document.getElementById('sw-settings-msg');
-                if (!url) { msg.style.color='var(--danger)'; msg.textContent='Nhập URL trước'; return; }
-                msg.style.color='var(--text-muted)'; msg.textContent='Đang gửi thử...';
-                try {
-                    const r = await fetch('/api/software-watch/settings/test-webhook', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url})});
-                    if (r.ok) { msg.style.color='#2ed573'; msg.textContent='✓ Webhook gửi thành công!'; }
-                    else { const d = await r.json(); msg.style.color='var(--danger)'; msg.textContent='Lỗi: '+(d.detail||'Thất bại'); }
-                } catch(e) { msg.style.color='var(--danger)'; msg.textContent='Lỗi: '+e.message; }
-            });
-        } catch(e) {
-            el.innerHTML = `<div style="color:var(--danger);padding:16px;">Lỗi tải cài đặt: ${escapeHtml(e.message)}</div>`;
+        const cfg = await swFetchSettings();
+        if (!cfg) {
+            el.innerHTML = '<div style="color:var(--danger);padding:16px;">Không tải được cài đặt. Hãy thử lại sau.</div>';
+            return;
         }
+        // Máy chủ chỉ cho phép phân tích viên trở lên lưu và gửi thử; người chỉ có quyền xem thì xem được nhưng không sửa.
+        const canEdit = swCanRole('analyst');
+        const dis = canEdit ? '' : ' disabled';
+        const hint = 'font-size:0.72rem;color:var(--text-muted);margin-top:4px;';
+        const heading = 'font-size:1rem;font-weight:700;color:var(--accent);margin-bottom:16px;';
+        const format = SW_WEBHOOK_FORMATS.some(([v]) => v === cfg.webhook_format) ? cfg.webhook_format : 'generic';
+        el.innerHTML = `<div style="max-width:520px;padding:20px 0;">
+            <div style="${heading}"><i class="fa-solid fa-bell"></i> Thông báo Webhook</div>
+            <div class="sw-form-row">
+                <label for="sw-webhook-url">Webhook URL</label>
+                <input type="url" id="sw-webhook-url" placeholder="https://ntfy.sh/my-topic hoặc webhook Slack / Teams / Discord" value="${escapeHtml(cfg.webhook_url || '')}"${dis}>
+                <div style="${hint}">Hỗ trợ ntfy.sh (thông báo điện thoại), Slack Incoming Webhook, Microsoft Teams (Workflows) và Discord Webhook. Địa chỉ mạng nội bộ bị chặn.</div>
+            </div>
+            <div class="sw-form-row">
+                <label for="sw-webhook-format">Định dạng tin nhắn</label>
+                <select id="sw-webhook-format"${dis}>
+                    ${SW_WEBHOOK_FORMATS.map(([v, t]) => `<option value="${v}"${v === format ? ' selected' : ''}>${escapeHtml(t)}</option>`).join('')}
+                </select>
+                <div style="${hint}">"Tự nhận diện" chọn theo tên máy chủ trong URL (hooks.slack.com, discord.com, ntfy.sh, ...); webhook khác nhận JSON thuần.</div>
+            </div>
+            <div class="sw-form-row" style="margin-top:14px;">
+                <label for="sw-epss-threshold">Ngưỡng EPSS cảnh báo</label>
+                <input type="number" id="sw-epss-threshold" min="0" max="1" step="0.01" value="${escapeHtml(String(cfg.webhook_epss_threshold ?? 0.5))}" style="width:100px;"${dis}>
+                <div style="${hint}">0.0 → 1.0 — CVE CRITICAL/HIGH có EPSS ≥ ngưỡng này sẽ được gửi thông báo (mặc định 0.5)</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px;margin:10px 0 6px;">
+                <input type="checkbox" id="sw-webhook-enabled" ${cfg.webhook_enabled ? 'checked' : ''}${dis} style="accent-color:var(--accent);width:16px;height:16px;">
+                <label for="sw-webhook-enabled" style="font-size:0.85rem;color:var(--text-main);cursor:pointer;">Kích hoạt thông báo</label>
+            </div>
+            <div style="font-size:0.78rem;color:var(--text-muted);margin-bottom:22px;padding:8px;background:rgba(255,255,255,0.03);border-radius:6px;">
+                Gửi thông báo khi phát hiện CVE mới <strong>CRITICAL</strong> hoặc <strong>HIGH</strong> với KEV hoặc EPSS ≥ ngưỡng
+            </div>
+
+            <div style="${heading}"><i class="fa-solid fa-clock-rotate-left"></i> Quét tự động</div>
+            <div style="display:flex;align-items:center;gap:10px;margin:0 0 12px;">
+                <input type="checkbox" id="sw-auto-scan-enabled" ${cfg.auto_scan_enabled ? 'checked' : ''}${dis} style="accent-color:var(--accent);width:16px;height:16px;">
+                <label for="sw-auto-scan-enabled" style="font-size:0.85rem;color:var(--text-main);cursor:pointer;">Tự động quét CVE định kỳ</label>
+            </div>
+            <div class="sw-form-row">
+                <label for="sw-auto-scan-hours">Chu kỳ quét (giờ)</label>
+                <input type="number" id="sw-auto-scan-hours" min="1" max="168" step="1" value="${escapeHtml(String(cfg.auto_scan_interval_hours ?? 24))}" style="width:100px;"${dis}>
+                <div style="${hint}">1 – 168 giờ. Máy chủ quét mọi phần mềm đang bật theo chu kỳ này; đổi cài đặt có hiệu lực trong vòng một phút. Tắt mục này cũng tắt việc quét khi mở màn hình.</div>
+            </div>
+
+            <div style="display:flex;gap:8px;margin-top:18px;">
+                ${canEdit ? `<button class="sw-btn sw-btn-primary" id="sw-webhook-save"><i class="fa-solid fa-floppy-disk"></i> Lưu cài đặt</button>
+                <button class="sw-btn" id="sw-webhook-test"><i class="fa-solid fa-flask"></i> Gửi thử</button>` : ''}
+            </div>
+            ${canEdit ? '' : `<div style="${hint}margin-top:10px;">Bạn chỉ có quyền xem. Cần quyền phân tích viên để thay đổi cài đặt.</div>`}
+            <div id="sw-settings-msg" role="status" style="margin-top:10px;font-size:0.82rem;"></div>
+        </div>`;
+
+        const byId = (id) => document.getElementById(id);
+        const say = (text, color) => {
+            const m = byId('sw-settings-msg');
+            if (m) { m.style.color = color; m.textContent = text; }
+        };
+        // Giữ nút khóa trong lúc chờ để một cú nhấp đúp không gửi hai lần.
+        const busy = async (btn, task) => {
+            btn.disabled = true;
+            try { await task(); } finally { btn.disabled = false; }
+        };
+
+        byId('sw-webhook-save')?.addEventListener('click', (e) => busy(e.currentTarget, async () => {
+            const threshold = parseFloat(byId('sw-epss-threshold').value);
+            const interval = parseFloat(byId('sw-auto-scan-hours').value);
+            const payload = {
+                webhook_url: byId('sw-webhook-url').value.trim(),
+                webhook_format: byId('sw-webhook-format').value,
+                webhook_enabled: byId('sw-webhook-enabled').checked,
+                webhook_epss_threshold: isNaN(threshold) ? 0.5 : threshold,
+                auto_scan_enabled: byId('sw-auto-scan-enabled').checked,
+                auto_scan_interval_hours: isNaN(interval) ? 24 : interval,
+            };
+            say('Đang lưu...', 'var(--text-muted)');
+            try {
+                const r = await fetch(`${SW_API}/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+                const d = await r.json().catch(() => ({}));
+                if (!r.ok) { say('Lỗi: ' + (d.detail || 'Không thể lưu'), 'var(--danger)'); return; }
+                // Máy chủ chuẩn hóa giá trị (kẹp ngưỡng và chu kỳ, định dạng lạ về generic): đọc lại để form hiện đúng.
+                const saved = await swFetchSettings();
+                if (saved) {
+                    byId('sw-webhook-format').value = saved.webhook_format;
+                    byId('sw-epss-threshold').value = saved.webhook_epss_threshold;
+                    byId('sw-auto-scan-hours').value = saved.auto_scan_interval_hours;
+                }
+                say('✓ Đã lưu cài đặt', '#2ed573');
+            } catch (err) { say('Lỗi kết nối: ' + err.message, 'var(--danger)'); }
+        }));
+
+        byId('sw-webhook-test')?.addEventListener('click', (e) => busy(e.currentTarget, async () => {
+            const url = byId('sw-webhook-url').value.trim();
+            if (!url) { say('Nhập URL trước', 'var(--danger)'); return; }
+            say('Đang gửi thử...', 'var(--text-muted)');
+            try {
+                const r = await fetch(`${SW_API}/settings/test-webhook`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url, format: byId('sw-webhook-format').value }) });
+                const d = await r.json().catch(() => ({}));
+                if (r.ok) say(`✓ Webhook đã nhận tin thử (HTTP ${d.status ?? '?'})`, '#2ed573');
+                else say('Lỗi: ' + (d.detail || 'Thất bại'), 'var(--danger)');
+            } catch (err) { say('Lỗi: ' + err.message, 'var(--danger)'); }
+        }));
     }
 
     function swGetEnvList() {
@@ -83073,10 +83155,12 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
         swState.loading = true;
         swRender();
         try {
-            if (swState.tab === 'assets') await swFetchAssets();
+            // Gọi sau khi dữ liệu vừa đổi (nhập, thêm, sửa, xóa, quét): bỏ qua bộ nhớ đệm HTTP, nếu không
+            // danh sách có thể hiện dữ liệu cũ tới 30 giây vì máy chủ cho phép lưu đệm assets/alerts.
+            if (swState.tab === 'assets') await swFetchAssets(true);
             else if (swState.tab === 'libraries') await swFetchLibraries();
-            else await swFetchAlerts();
-            await swFetchSummary();
+            else await swFetchAlerts(true);
+            await swFetchSummary(true);
         } catch (e) {
             console.error('sw load error', e);
             swShowToast('Tải dữ liệu thất bại. Vui lòng thử lại.', 'error');
@@ -83183,7 +83267,7 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
                 swShowToast('Lỗi, thử lại.', 'error');
                 return;
             }
-            await swFetchSummary();
+            await swFetchSummary(true);
             swRenderTabContent();
         } catch (e) {
             console.error(e);
@@ -83605,6 +83689,84 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
         });
     }
 
+    // ── SBOM Import Modal ─────────────────────────────────────────────────
+
+    const SW_SBOM_MAX_BYTES = 10 * 1024 * 1024; // khớp giới hạn của máy chủ
+
+    function swShowSbomImport() {
+        const overlay = document.createElement('div');
+        overlay.className = 'sw-modal-overlay';
+        const muted = 'color:var(--text-muted);font-weight:400;';
+        overlay.innerHTML = `
+<div class="sw-modal">
+  <h3><i class="fa-solid fa-cubes" style="color:var(--accent);margin-right:8px;"></i>Nhập SBOM (CycloneDX JSON)</h3>
+  <p style="font-size:0.82rem;color:var(--text-secondary);margin-bottom:14px;">
+    Mỗi thành phần có tên và phiên bản trong SBOM trở thành một phần mềm được theo dõi CVE. Thành phần đã có
+    (cùng hệ thống, tên và hãng) được bỏ qua nên có thể nhập lại cùng một file. Tối đa 10MB.
+  </p>
+  <div class="sw-form-row">
+    <label for="sw-sbom-file">Chọn file SBOM (.json, .cdx.json, .bom)</label>
+    <input type="file" id="sw-sbom-file" accept=".json,.bom,application/json">
+  </div>
+  <div class="sw-form-row">
+    <label for="sw-sbom-system">Hệ thống / Dự án <span style="${muted}">(để trống sẽ dùng tên trong SBOM)</span></label>
+    <input id="sw-sbom-system" type="text" placeholder="VD: Cổng thanh toán" maxlength="200">
+  </div>
+  <div class="sw-form-row">
+    <label for="sw-sbom-env">Môi trường</label>
+    <input id="sw-sbom-env" type="text" list="sw-sbom-env-list" value="production" maxlength="64">
+    <datalist id="sw-sbom-env-list">${swGetEnvList().map(e => `<option value="${escapeHtml(e)}">`).join('')}</datalist>
+  </div>
+  <div id="sw-sbom-result" role="status" style="display:none;margin:10px 0;padding:10px 12px;border-radius:6px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.1);font-size:0.82rem;"></div>
+  <div class="sw-btn-row">
+    <button id="sw-sbom-cancel" class="sw-btn">Đóng</button>
+    <button id="sw-sbom-ok" class="sw-btn sw-btn-primary">Nhập</button>
+  </div>
+</div>`;
+        document.body.appendChild(overlay);
+        const result = overlay.querySelector('#sw-sbom-result');
+        const okBtn = overlay.querySelector('#sw-sbom-ok');
+        const show = (html) => { result.style.display = 'block'; result.innerHTML = html; };
+        const fail = (text) => show(`<span style="color:#f87171;"><i class="fa-solid fa-xmark"></i> ${escapeHtml(text)}</span>`);
+
+        overlay.querySelector('#sw-sbom-cancel').addEventListener('click', () => overlay.remove());
+        okBtn.addEventListener('click', async () => {
+            const file = overlay.querySelector('#sw-sbom-file').files[0];
+            if (!file) { fail('Chọn file SBOM trước.'); return; }
+            if (file.size > SW_SBOM_MAX_BYTES) { fail('File quá lớn (tối đa 10MB).'); return; }
+            const params = new URLSearchParams({ environment: overlay.querySelector('#sw-sbom-env').value.trim() || 'production' });
+            const system = overlay.querySelector('#sw-sbom-system').value.trim();
+            if (system) params.set('system_name', system);
+            const form = new FormData();
+            form.append('file', file);
+            okBtn.disabled = true;
+            show('<i class="fa-solid fa-spinner fa-spin"></i> Đang nhập...');
+            try {
+                const r = await fetch(`${SW_API}/import/sbom?${params}`, { method: 'POST', body: form });
+                const d = await r.json().catch(() => ({}));
+                if (!r.ok) { fail(d.detail || `Lỗi ${r.status}`); return; }
+                const errs = Array.isArray(d.errors) ? d.errors : [];
+                show(`
+<div style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:6px;">
+  <span><i class="fa-solid fa-plus" style="color:#4ade80;"></i> <strong>${escapeHtml(String(d.created))}</strong> mới</span>
+  <span><i class="fa-solid fa-rotate" style="color:#60a5fa;"></i> <strong>${escapeHtml(String(d.duplicates))}</strong> đã có</span>
+  <span><i class="fa-solid fa-forward" style="color:var(--text-muted);"></i> <strong>${escapeHtml(String(d.skipped))}</strong> bỏ qua</span>
+  <span style="color:var(--text-muted);">trên ${escapeHtml(String(d.total))} thành phần</span>
+</div>
+<div style="color:var(--text-muted);">Hệ thống: <strong style="color:var(--text-primary);">${escapeHtml(d.system_name || '')}</strong></div>
+${d.skipped ? '<div style="color:var(--text-muted);margin-top:4px;">Bỏ qua: thành phần thiếu tên hoặc phiên bản, và các mục kiểu file/data.</div>' : ''}
+${d.truncated ? '<div style="color:#fbbf24;margin-top:4px;"><i class="fa-solid fa-triangle-exclamation"></i> SBOM quá lớn nên chỉ nhập phần đầu; hãy tách file.</div>' : ''}
+${errs.length ? '<ul style="margin:6px 0 0 14px;padding:0;">' + errs.map(e => `<li style="color:#fbbf24;">${escapeHtml(e.name)} ${escapeHtml(e.version)}: ${escapeHtml(e.error)}</li>`).join('') + '</ul>' : ''}`);
+                swShowToast(`Đã nhập ${d.created} phần mềm từ SBOM (${d.duplicates} đã có).`, 'ok');
+                await swLoadAndRender();
+            } catch (e) {
+                fail('Lỗi nhập SBOM: ' + e.message);
+            } finally {
+                okBtn.disabled = false;
+            }
+        });
+    }
+
     // ── Add/Edit Modal ────────────────────────────────────────────────────
 
     async function swShowAddModal(editId) {
@@ -83822,11 +83984,15 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
         }
         swRender();
 
-        // Tự động scan nếu >24h kể từ lần quét cuối
+        // Quét khi mở màn hình nếu đã quá chu kỳ kể từ lần quét cuối. Chỉ khi quét tự động đang bật và người dùng
+        // được phép quét: máy chủ từ chối POST /scan với quyền xem nên mỗi lần mở lại sẽ hiện lỗi.
         try {
+            const cfg = swState.settings || await swFetchSettings();
+            const autoOn = !cfg || cfg.auto_scan_enabled !== false;
+            const everyHours = (cfg && Number(cfg.auto_scan_interval_hours)) || 24;
             const lastScan = localStorage.getItem('sw_last_scan');
             const hoursSince = lastScan ? (Date.now() - new Date(lastScan)) / 3600000 : 999;
-            if (hoursSince > 24 && swState.assets.length > 0) {
+            if (autoOn && swCanRole('analyst') && hoursSince > everyHours && swState.assets.length > 0) {
                 swScanAll();
             }
         } catch (_) {}

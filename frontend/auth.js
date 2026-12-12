@@ -55,6 +55,8 @@
     // --- Sync API keys từ server về localStorage sau login ---
 
     async function _syncKeysFromServer(token) {
+        // Khóa API lưu trên máy chủ chỉ có với phân tích viên trở lên; với quyền xem máy chủ trả 403.
+        if (!window.authHasRole('analyst')) return;
         try {
             const resp = await fetch('/api/user/api-keys/bulk-decrypt', {
                 headers: { 'Authorization': 'Bearer ' + token }
