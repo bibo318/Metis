@@ -221,6 +221,8 @@ Before running a lookup, analysts can choose which intelligence providers to que
 
 For IPs, domains, URLs and hashes, a **verdict banner** above the cards summarises what the answering sources reported (Feodo Tracker, ThreatFox, VirusTotal, AbuseIPDB, GreyNoise, Criminal IP, MalwareBazaar and URLhaus, each only for the indicator types it supports). It is a transparent heuristic, not a provider conclusion: every signal is listed under *Chi tiết tín hiệu* with its own weight, independent sources combine as `1 - Π(1 - p)` so a silent or failed source never dilutes a strong hit, and a listing on a hard source (a Feodo C2, a ThreatFox match at 75% confidence or more, MalwareBazaar, an online URLhaus entry) is enough for *Độc hại*. *Chưa thấy dấu hiệu* needs at least two answering sources and is never presented as benign. The score is capped at 0.99, failed sources are shown but not counted, and the banner pre-selects the verdict in the STIX export box (you can still change it).
 
+The banner also uses the local [warninglists](#warninglists-known-noise-context) as context, asked from your own Metis backend only (the indicator is never sent to a third party). A `benign` match (a private address, a public DNS resolver, a top-10k domain, an empty-file hash) is added as a signal called *Warninglist · …* and lets the banner read *Có thể lành tính*; it never overrides a hard hit and a strong score is capped at *Đáng ngờ*. `info` matches (Tor exit node, AWS or DigitalOcean range, Shodan scanner, abusable platform and similar) appear as chips on a separate *Ngữ cảnh* row and never change the score or the verdict. A match that was set aside because the value sits on an abusable platform (`github.io`, `pastebin.com`) is explained under *Chi tiết tín hiệu*. If the lookup fails or the lists are not downloaded yet, the banner is built from the sources alone.
+
 Depending on the indicator and available sources, results may include reputation, detections, MISP event context, passive DNS, certificates, related infrastructure, malware families, sandbox observations, sightings, and other provider context. Values returned by providers can also be used as pivots for follow-up searches inside MANTIS.
 
 ### History Lookups
@@ -795,6 +797,7 @@ Comprehensive guides and technical documentation are available in the [`docs/`](
 |   |-- ai.js
 |   |-- export-utils.js
 |   |-- verdict.js
+|   |-- warninglist.js
 |   |-- similarity.js
 |   |-- binary-lab.js
 |   |-- binary-lab.css
@@ -827,7 +830,7 @@ ruff check .
 - `frontend/app.js` is the main SPA controller and contains most non-AI page wiring.
 - `frontend/ai.js` owns AI panel, case controls, agent controls, report controls, and AI rendering.
 - `frontend/similarity.js` owns the Similarity module.
-- `frontend/verdict.js` builds the IOC verdict banner: `compute()` is a pure function (unit-tested in `tests/js/verdict.test.js`, which also checks the field names it reads against `backend/intel_query.py`) and the DOM part only uses `textContent`. `frontend/export-utils.js` owns the STIX export box and the token-aware file downloads.
+- `frontend/verdict.js` builds the IOC verdict banner: `compute()` is a pure function (unit-tested in `tests/js/verdict.test.js`, which also checks the field names it reads against `backend/intel_query.py`) and the DOM part only uses `textContent`. `frontend/warninglist.js` asks `POST /api/warninglist/check` for the indicator of every result (calls are batched per tick, answers are cached for the page session, every failure is swallowed) and hands the answer to the banner through `MetisVerdict.setContext()`; its tests live in `tests/js/warninglist_client.test.js`. `frontend/export-utils.js` owns the STIX export box and the token-aware file downloads.
 - `backend/main.py` is intentionally large because it exposes the API surface directly.
 - For new intelligence sources, update `SOURCE_CAPABILITIES`, add adapter/normalizer logic, expose lazy detail routes if needed, and wire frontend source rendering.
 - For new AI pivots, add a registry entry, map preferred passive sources, ensure policy validation can classify the artifact, and add frontend action handling only if it needs a new action type.

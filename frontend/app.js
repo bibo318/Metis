@@ -53433,6 +53433,7 @@ const renderVtExtendedInfo = (data) => {
 
         // Banner verdict (verdict.js) tổng hợp từ kết quả của mọi nguồn đã trả lời cho IOC này; mỗi lần gọi chỉ mang một nguồn.
         window.MetisVerdict?.record(wrapper, data);
+        window.MetisWarninglist?.attach(wrapper, index, data?.indicator, data?.type);
 
 
 
@@ -56220,6 +56221,7 @@ if (data.misp) {
 
 
                 ensureResultNavGroup(i, { indicator: requestIndicator, type: actualType }, 'loading');
+                window.MetisWarninglist?.attach(wrapper, i, requestIndicator, actualType);
 
 
 

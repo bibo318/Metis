@@ -498,6 +498,193 @@ test('benign context từ warninglist được truyền qua setBenignContext', (
     assert.match(wrapper.children[1].textContent, /Có thể lành tính/);
 });
 
+// ── Ngữ cảnh warninglist: benign vào tín hiệu, info chỉ là chip, suppressed là lời giải thích ──────────────
+
+const infoItems = [
+    { id: 'warninglist:tor-exit-nodes', label: 'Tor exit node', text: 'IP là nút thoát của mạng Tor.' },
+    { id: 'warninglist:amazon-aws', label: 'AWS', text: 'IP thuộc dải AWS.' },
+];
+
+test('ngữ cảnh info không bao giờ làm đổi điểm, nhãn, số nguồn hay STIX', () => {
+    const bare = V.compute(ip({ virustotal: vt(3), abuseipdb: abuse(40) }));
+    const withInfo = V.compute(ip({ virustotal: vt(3), abuseipdb: abuse(40) }), { infoContext: infoItems });
+    for (const key of ['level', 'score', 'observed', 'total', 'hard', 'conflict', 'summary', 'stixVerdict']) {
+        assert.strictEqual(withInfo[key], bare[key], key);
+    }
+    assert.deepStrictEqual(ids(withInfo), ids(bare), 'info không thành tín hiệu');
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(withInfo.info)), infoItems);
+    assert.deepStrictEqual(Array.from(bare.info), [], 'không có ngữ cảnh thì info rỗng');
+    const hard = V.compute(ip({ feodotracker: feodo }), { infoContext: infoItems });
+    assert.strictEqual(hard.level, 'malicious', 'tín hiệu cứng vẫn thắng dù IP nằm trong dải cloud');
+});
+
+test('chỉ có ngữ cảnh info (chưa nguồn nào trả lời) vẫn dựng verdict "không đủ dữ liệu", nhưng loại IOC lạ thì không', () => {
+    const verdict = V.compute({ type: 'ip' }, { infoContext: infoItems });
+    assert.ok(verdict);
+    assert.strictEqual(verdict.level, 'insufficient');
+    assert.strictEqual(verdict.score, 0);
+    assert.strictEqual(verdict.observed, 0);
+    assert.strictEqual(verdict.total, 0);
+    assert.strictEqual(verdict.signals.length, 0);
+    assert.strictEqual(verdict.info.length, 2);
+    for (const type of ['keyword', 'infra', 'ransomware', '']) assert.strictEqual(V.compute({ type }, { infoContext: infoItems }), null, `type "${type}"`);
+    assert.strictEqual(V.compute({ type: 'ip' }, { infoContext: [] }), null);
+    assert.strictEqual(V.compute({ type: 'ip' }, { infoContext: [{ id: 'x' }, { label: '' }, null, 3] }), null, 'mục thiếu nhãn bị bỏ');
+});
+
+test('mục ngữ cảnh được lọc, giới hạn số lượng và cắt ngắn', () => {
+    const many = Array.from({ length: 20 }, (_, i) => ({ id: `warninglist:l${i}`, label: `Danh sách ${i}`, text: 'x' }));
+    assert.strictEqual(V.compute({ type: 'ip' }, { infoContext: many }).info.length, 8);
+    const long = V.compute({ type: 'ip' }, { infoContext: [{ id: 'i'.repeat(200), label: 'L'.repeat(200), text: 'T'.repeat(500) }] }).info[0];
+    assert.ok(long.id.length <= 60 && long.label.length <= 60 && long.text.length <= 200, JSON.stringify([long.id.length, long.label.length, long.text.length]));
+    assert.strictEqual(V.compute({ type: 'ip' }, { infoContext: 'AWS' }), null, 'không phải mảng');
+    const noText = V.compute({ type: 'ip' }, { infoContext: [{ label: 'VPN' }] }).info[0];
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(noText)), { id: 'context', label: 'VPN', text: '' });
+});
+
+test('mục bị bỏ qua (suppressed) được trả về nhưng không ảnh hưởng đánh giá', () => {
+    const verdict = V.compute({ type: 'domain', virustotal: vt(0) }, {
+        infoContext: [{ id: 'warninglist:lots-project', label: 'Nền tảng hay bị lạm dụng', text: 'x' }],
+        suppressedContext: [{ id: 'warninglist:tranco10k', label: 'Tranco top 10k' }],
+    });
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(verdict.suppressed)), [{ id: 'warninglist:tranco10k', label: 'Tranco top 10k', text: '' }]);
+    assert.strictEqual(verdict.level, 'insufficient', 'một nguồn sạch + không có bằng chứng lành tính: chưa đủ');
+    assert.strictEqual(V.compute({ type: 'domain', virustotal: vt(0) }).suppressed.length, 0);
+});
+
+test('setContext đưa ngữ cảnh vào banner: tín hiệu benign, hàng chip info và ghi chú mục bị bỏ qua', () => {
+    const { V: v, document } = load();
+    const { wrapper } = makeWrapper(document);
+    v.record(wrapper, ip({ virustotal: vt(0) }));
+    v.setContext(wrapper, {
+        type: 'ip',
+        benign: [{ id: 'warninglist:builtin:public-dns', label: 'Warninglist · DNS công cộng nổi tiếng', text: 'Google Public DNS.' }],
+        info: infoItems,
+        suppressed: [{ id: 'warninglist:tranco10k', label: 'Tranco top 10k' }],
+    });
+    const verdict = v.update(wrapper, 0);
+    assert.strictEqual(verdict.level, 'benign_likely');
+    assert.strictEqual(signalOf(verdict, 'warninglist:builtin:public-dns').state, 'benign');
+    const banner = wrapper.children[1];
+    assert.deepStrictEqual(banner.children.map((c) => c.className), ['verdict-main', 'verdict-context', 'verdict-details']);
+    const row = banner.children[1];
+    assert.strictEqual(row.children[0].className, 'verdict-context-title');
+    const chips = row.children.filter((c) => c.className === 'verdict-chip');
+    assert.deepStrictEqual(chips.map((c) => c.textContent), ['Tor exit node', 'AWS']);
+    assert.deepStrictEqual(chips.map((c) => c.attrs.title), ['IP là nút thoát của mạng Tor.', 'IP thuộc dải AWS.']);
+    assert.match(banner.textContent, /Đã bỏ qua Tranco top 10k: giá trị này thuộc nhóm nền tảng hay bị lạm dụng/);
+    assert.match(banner.textContent, /Warninglist · DNS công cộng nổi tiếng/);
+    assert.match(banner.textContent, /Tóm tắt heuristic · 2\/2 nguồn có dữ liệu/, 'info không được tính là nguồn');
+});
+
+test('không có ngữ cảnh info thì không có hàng chip, và chip không có text thì không có tooltip', () => {
+    const { V: v, document } = load();
+    const { wrapper } = makeWrapper(document);
+    v.record(wrapper, ip({ virustotal: vt(3) }));
+    v.update(wrapper, 0);
+    assert.deepStrictEqual(wrapper.children[1].children.map((c) => c.className), ['verdict-main', 'verdict-details']);
+    v.setContext(wrapper, { type: 'ip', info: [{ id: 'warninglist:vpn-ipv4', label: 'VPN' }] });
+    v.update(wrapper, 0);
+    const chip = wrapper.children[1].children[1].children[1];
+    assert.strictEqual(chip.textContent, 'VPN');
+    assert.strictEqual(chip.attrs.title, undefined);
+});
+
+test('có thể dựng banner chỉ từ ngữ cảnh (type lấy từ setContext) và nguồn trả lời sau đó vẫn cập nhật cùng banner', () => {
+    const { V: v, document } = load();
+    const { wrapper, stix } = makeWrapper(document);
+    v.setContext(wrapper, { type: 'ip', info: infoItems });
+    assert.strictEqual(v.update(wrapper, 2).level, 'insufficient');
+    const banner = wrapper.children[1];
+    assert.strictEqual(banner.id, 'verdict-banner-2');
+    assert.match(banner.textContent, /0\/0 nguồn có dữ liệu/);
+    assert.strictEqual(stix.dataset.verdict, 'unknown');
+    banner.children[2].open = true;
+    v.record(wrapper, ip({ feodotracker: feodo }));
+    assert.strictEqual(v.update(wrapper, 2).level, 'malicious');
+    assert.strictEqual(wrapper.children[1], banner, 'vẫn là một banner');
+    assert.strictEqual(banner.children[2].open, true, 'trạng thái mở của chi tiết được giữ');
+    assert.strictEqual(stix.dataset.verdict, 'malicious');
+    assert.strictEqual(banner.children.filter((c) => c.className === 'verdict-context').length, 1, 'ngữ cảnh vẫn còn');
+});
+
+test('ngữ cảnh đến sau làm banner dựng lại (chữ ký đổi) và ngữ cảnh rỗng làm hàng chip biến mất', () => {
+    const { V: v, document } = load();
+    const { wrapper } = makeWrapper(document);
+    v.record(wrapper, ip({ virustotal: vt(3) }));
+    v.update(wrapper, 0);
+    const banner = wrapper.children[1];
+    const before = banner.children[0];
+    v.setContext(wrapper, { type: 'ip', info: infoItems });
+    v.update(wrapper, 0);
+    assert.notStrictEqual(banner.children[0], before);
+    assert.ok(banner.children.some((c) => c.className === 'verdict-context'));
+    const withChips = banner.children[0];
+    v.update(wrapper, 0);
+    assert.strictEqual(banner.children[0], withChips, 'cùng ngữ cảnh thì không dựng lại');
+    v.setContext(wrapper, { type: 'ip', info: [] });
+    v.update(wrapper, 0);
+    assert.ok(!banner.children.some((c) => c.className === 'verdict-context'));
+});
+
+test('chỉ phần "đã bỏ qua" đổi cũng làm banner dựng lại', () => {
+    const { V: v, document } = load();
+    const { wrapper } = makeWrapper(document);
+    v.record(wrapper, { type: 'domain', virustotal: vt(0) });
+    v.setContext(wrapper, { type: 'domain', info: [{ id: 'warninglist:lots-project', label: 'Nền tảng hay bị lạm dụng' }] });
+    v.update(wrapper, 0);
+    assert.doesNotMatch(wrapper.children[1].textContent, /Đã bỏ qua/);
+    v.setContext(wrapper, { type: 'domain', info: [{ id: 'warninglist:lots-project', label: 'Nền tảng hay bị lạm dụng' }], suppressed: [{ id: 'warninglist:tranco10k', label: 'Tranco top 10k' }] });
+    v.update(wrapper, 0);
+    assert.match(wrapper.children[1].textContent, /Đã bỏ qua Tranco top 10k/);
+});
+
+test('setContext và setBenignContext: thay thế toàn bộ, hoặc chỉ thay phần benign', () => {
+    const { V: v, document } = load();
+    const { wrapper } = makeWrapper(document);
+    v.record(wrapper, { type: 'domain', virustotal: vt(0) });
+    v.setContext(wrapper, { type: 'domain', info: infoItems, benign: [{ label: 'A' }] });
+    v.setBenignContext(wrapper, [{ label: 'B' }]);
+    const merged = v.update(wrapper, 0);
+    assert.deepStrictEqual(Array.from(merged.signals, (s) => s.label).sort(), ['B', 'VirusTotal']);
+    assert.strictEqual(merged.info.length, 2, 'setBenignContext giữ phần info');
+    v.setContext(wrapper, { type: 'domain' });
+    const cleared = v.update(wrapper, 0);
+    assert.deepStrictEqual(Array.from(cleared.signals, (s) => s.label), ['VirusTotal']);
+    assert.strictEqual(cleared.info.length, 0);
+    v.setContext(null, { info: infoItems });
+    v.setContext(wrapper, null);
+    v.setContext(wrapper, { type: 7, benign: 'x', info: [null, 3, 'a', []], suppressed: {} });
+    assert.strictEqual(v.update(wrapper, 0).signals.length, 1, 'dữ liệu sai kiểu bị bỏ qua');
+});
+
+test('type: kết quả đã ghi nhận được ưu tiên hơn type của ngữ cảnh, và loại IOC lạ vẫn không có banner', () => {
+    const { V: v, document } = load();
+    const { wrapper } = makeWrapper(document);
+    v.record(wrapper, { type: 'hash', virustotal: vt(9) });
+    v.setContext(wrapper, { type: 'ip', info: infoItems });
+    assert.strictEqual(v.update(wrapper, 0).type, 'hash');
+    const other = makeWrapper(document);
+    v.setContext(other.wrapper, { type: 'keyword', info: infoItems });
+    assert.strictEqual(v.update(other.wrapper, 0), null);
+    assert.ok(!other.wrapper.children.some((c) => String(c.className).includes('verdict-banner')));
+    assert.strictEqual(v.update(wrapper, 0, { type: 'domain' }).type, 'domain', 'options.type ưu tiên nhất');
+});
+
+test('nhãn và chú thích ngữ cảnh chỉ hiện bằng textContent', () => {
+    const { V: v, document } = load();
+    const { wrapper } = makeWrapper(document);
+    const evil = '<img src=x onerror=alert(1)><script>alert(2)</script>';
+    v.setContext(wrapper, { type: 'ip', info: [{ id: 'x', label: evil, text: evil }], suppressed: [{ id: 'y', label: evil }] });
+    v.update(wrapper, 0);
+    const banner = wrapper.children[1];
+    assert.match(banner.textContent, /<img src=x onerror=alert\(1\)>/);
+    const tags = [];
+    const walk = (n) => { tags.push(n.tagName); n.children.forEach(walk); };
+    walk(banner);
+    assert.ok(!tags.includes('SCRIPT') && !tags.includes('IMG'));
+});
+
 // ── Khớp với backend và nối vào giao diện ─────────────────────────────────────
 
 test('tên trường đọc ở verdict.js có thật trong backend (chống lệch khi backend đổi)', () => {

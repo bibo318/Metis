@@ -225,11 +225,25 @@
 
     // ── Kết hợp ──
 
+    const MAX_CONTEXT_ITEMS = 8;
+
+    // Mục ngữ cảnh hợp lệ phải có nhãn; mọi giá trị đều bị cắt ngắn vì chỉ hiển thị bằng textContent.
+    function contextItems(list) {
+        return (Array.isArray(list) ? list : [])
+            .filter((item) => isObject(item) && item.label)
+            .slice(0, MAX_CONTEXT_ITEMS)
+            .map((item) => ({ id: short(item.id || 'context', 60), label: short(item.label, 60), text: short(item.text, 200) }));
+    }
+
     /**
      * @param {object} results  Kết quả theo nhà cung cấp, ví dụ { type: 'ip', virustotal: {...}, feodotracker: {...} }
-     * @param {{type?: string, benignContext?: Array<{id?: string, label: string, text?: string}>}} [options]
+     * @param {{type?: string, benignContext?: Array<{id?: string, label: string, text?: string}>,
+     *          infoContext?: Array<{id?: string, label: string, text?: string}>,
+     *          suppressedContext?: Array<{id?: string, label: string}>}} [options]
      *        benignContext: ngữ cảnh lành tính từ nguồn ngoài (warninglist) cộng thêm vào các tín hiệu "lành tính" của nhà cung cấp.
-     * @returns {null|object} null khi loại IOC không hỗ trợ hoặc chưa nguồn nào có mặt.
+     *        infoContext: ngữ cảnh trung tính (Tor, VPN, cloud, máy quét...): chỉ để hiển thị, KHÔNG tính vào điểm, nhãn hay số nguồn.
+     *        suppressedContext: danh sách lành tính đã khớp nhưng bị loại (ví dụ tên miền phổ biến nhưng thuộc nền tảng hay bị lạm dụng).
+     * @returns {null|object} null khi loại IOC không hỗ trợ hoặc chưa có tín hiệu lẫn ngữ cảnh nào.
      */
     function compute(results, options) {
         const opts = options || {};
@@ -251,7 +265,9 @@
                 state: 'benign', p: 0, hard: false, text: short(item.text) || 'Khớp danh sách lành tính',
             });
         });
-        if (!signals.length) return null;
+        const info = contextItems(opts.infoContext);
+        const suppressed = contextItems(opts.suppressedContext);
+        if (!signals.length && !info.length) return null;
 
         signals.sort((a, b) => (STATE_ORDER[a.state] - STATE_ORDER[b.state]) || (b.p - a.p) || (a.order - b.order));
 
@@ -290,6 +306,8 @@
             hard,
             conflict,
             signals,
+            info,
+            suppressed,
             summary: summarize(level, hits, benign, observed, conflict),
             stixVerdict: level === 'malicious' ? 'malicious' : (level === 'suspicious' ? 'suspicious' : 'unknown'),
         };
@@ -310,15 +328,32 @@
     // ── DOM ──
 
     const resultStore = new WeakMap(); // wrapper → kết quả đã gộp theo nhà cung cấp
-    const contextStore = new WeakMap(); // wrapper → ngữ cảnh lành tính bổ sung
+    const contextStore = new WeakMap(); // wrapper → { type, benign, info, suppressed } từ warninglist
 
     function record(wrapper, data) {
         if (!wrapper || !isObject(data)) return;
         resultStore.set(wrapper, Object.assign(resultStore.get(wrapper) || {}, data));
     }
 
+    const objectsOnly = (list) => (Array.isArray(list) ? list.filter(isObject) : []);
+
+    // Ngữ cảnh warninglist của một IOC: benign vào tín hiệu, info chỉ hiện chip, suppressed giải thích vì sao
+    // một danh sách lành tính đã khớp nhưng không được dùng. `type` cho phép dựng banner khi chưa nguồn nào trả lời.
+    function setContext(wrapper, context) {
+        if (!wrapper) return;
+        const c = isObject(context) ? context : {};
+        contextStore.set(wrapper, {
+            type: typeof c.type === 'string' ? c.type : '',
+            benign: objectsOnly(c.benign),
+            info: objectsOnly(c.info),
+            suppressed: objectsOnly(c.suppressed),
+        });
+    }
+
     function setBenignContext(wrapper, items) {
-        if (wrapper) contextStore.set(wrapper, Array.isArray(items) ? items : []);
+        if (!wrapper) return;
+        const current = contextStore.get(wrapper) || { type: '', benign: [], info: [], suppressed: [] };
+        contextStore.set(wrapper, Object.assign({}, current, { benign: objectsOnly(items) }));
     }
 
     function el(tag, className, text) {
@@ -334,7 +369,8 @@
 
     function signature(verdict) {
         return JSON.stringify([verdict.level, verdict.score, verdict.summary, verdict.observed, verdict.total,
-            verdict.signals.map((s) => [s.id, s.state, s.p, s.text])]);
+            verdict.signals.map((s) => [s.id, s.state, s.p, s.text]),
+            verdict.info.map((i) => [i.id, i.label, i.text]), verdict.suppressed.map((i) => [i.id, i.label])]);
     }
 
     function buildBanner(verdict, wasOpen) {
@@ -344,6 +380,18 @@
             el('span', 'verdict-summary', verdict.summary),
             el('span', 'verdict-meta', `Tóm tắt heuristic · ${verdict.observed}/${verdict.total} nguồn có dữ liệu`)
         );
+
+        const parts = [main];
+        if (verdict.info.length) {
+            const row = el('div', 'verdict-context');
+            row.append(el('span', 'verdict-context-title', 'Ngữ cảnh:'));
+            for (const item of verdict.info) {
+                const chip = el('span', 'verdict-chip', item.label);
+                if (item.text) chip.setAttribute('title', item.text);
+                row.append(chip);
+            }
+            parts.push(row);
+        }
 
         const details = el('details', 'verdict-details');
         if (wasOpen) details.open = true;
@@ -360,11 +408,17 @@
             list.append(row);
         }
         details.append(list);
+        if (verdict.suppressed.length) {
+            details.append(el('p', 'verdict-note',
+                `Đã bỏ qua ${verdict.suppressed.map((i) => i.label).join(', ')}: giá trị này thuộc nhóm nền tảng hay bị lạm dụng, ` +
+                'nên việc nằm trong danh sách phổ biến không còn là bằng chứng lành tính.'));
+        }
         details.append(el('p', 'verdict-note',
             `Điểm kết hợp ${verdict.score.toFixed(2)} (độc hại từ ${MALICIOUS_AT.toFixed(2)}, đáng ngờ từ ${SUSPICIOUS_AT.toFixed(2)}). ` +
             'Đây là tóm tắt heuristic của Metis, không phải kết luận của nhà cung cấp. Nhiều nguồn độc lập cùng báo thì điểm tăng; ' +
             'nguồn không báo gì không kéo điểm xuống. "Chưa thấy dấu hiệu" không có nghĩa là lành tính, và nguồn lỗi hoặc chưa trả lời không được tính.'));
-        return [main, details];
+        parts.push(details);
+        return parts;
     }
 
     // Banner nằm ngay dưới tiêu đề kết quả, trước thanh tab nguồn. Không dựng lại khi nội dung không đổi
@@ -400,10 +454,14 @@
 
     function update(wrapper, index, options) {
         if (!wrapper) return null;
-        const results = resultStore.get(wrapper) || null;
-        const verdict = results
-            ? compute(results, { type: (options && options.type) || '', benignContext: contextStore.get(wrapper) || [] })
-            : null;
+        const results = resultStore.get(wrapper) || {};
+        const context = contextStore.get(wrapper) || {};
+        const verdict = compute(results, {
+            type: (options && options.type) || results.type || context.type || '',
+            benignContext: context.benign || [],
+            infoContext: context.info || [],
+            suppressedContext: context.suppressed || [],
+        });
         renderBanner(wrapper, index, verdict);
         syncExportVerdict(wrapper, verdict);
         return verdict;
@@ -412,6 +470,7 @@
     window.MetisVerdict = {
         compute,
         record,
+        setContext,
         setBenignContext,
         update,
         LEVELS,
