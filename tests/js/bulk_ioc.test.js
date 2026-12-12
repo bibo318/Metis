@@ -571,6 +571,9 @@ test('index.html: nút "Nhiều IOC" nằm trong nhóm nút tìm kiếm; bulk-io
     assert.ok(button, 'thiếu nút btn-bulk');
     assert.match(button[0], /data-action="open-bulk"/);
     assert.match(button[0], /type="button"/);
+    const whole = actions[0].match(/<button id="btn-bulk"[^>]*>[\s\S]*?<\/button>/);
+    assert.strictEqual(whole[0].replace(/<[^>]*>/g, '').trim(), 'Nhiều IOC', 'nút phải có chữ, không chỉ có biểu tượng');
+    assert.match(button[0], /title="Tra cứu nhiều IOC cùng lúc"/);
     assert.ok(actions[0].indexOf('id="btn-search"') < actions[0].indexOf('id="btn-bulk"'));
 
     const at = (name) => INDEX_HTML.indexOf(`<script src="${name}"></script>`);

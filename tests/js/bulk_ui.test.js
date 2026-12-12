@@ -1559,6 +1559,35 @@ test('bulk-ioc.js trên Chromium thật', { timeout: 540000 }, async (t) => {
             assert.deepStrictEqual(button, { title: 'Mở trong màn tìm kiếm để xem đầy đủ từng nguồn', label: `Mở ${CLEAR_IP} trong màn tìm kiếm`, text: 'Chi tiết' });
         });
 
+        await t.test('màn rất hẹp (320 px): tên mã độc dài không có chỗ ngắt được bẻ xuống dòng trong ô tóm tắt, không tràn ngang ra ngoài thẻ', async () => {
+            const LONG = 'Z'.repeat(150);
+            await boot({
+                viewport: { width: 320, height: 700 },
+                mutate: (a) => {
+                    scenario(a);
+                    a.plans[MAL_IP] = { ...a.plans[MAL_IP], threatfox: tfHit(LONG, 90), feodotracker: { ...FEODO_HIT, malware: LONG } };
+                },
+            });
+            await open();
+            await fill([MAL_IP].join('\n'));
+            await start();
+            await finished();
+            const layout = await page.evaluate(() => {
+                const row = document.querySelector('[data-role="row"]');
+                const summary = row.querySelector('.bulk-summary');
+                const dialog = document.querySelector('dialog.bulk-dialog');
+                return {
+                    text: summary.textContent, summaryScroll: summary.scrollWidth, summaryClient: summary.clientWidth,
+                    rowRight: Math.round(row.getBoundingClientRect().right), dialogRight: Math.round(dialog.getBoundingClientRect().right),
+                    pageScroll: document.documentElement.scrollWidth, pageWidth: window.innerWidth,
+                };
+            });
+            assert.ok(layout.text.includes('ZZZZZZZZZZ'), `tóm tắt không chứa tên dài: ${layout.text}`);
+            assert.ok(layout.summaryScroll <= layout.summaryClient + 1, `ô tóm tắt tràn ngang: ${layout.summaryScroll} > ${layout.summaryClient}`);
+            assert.ok(layout.rowRight <= layout.dialogRight, `thẻ vượt khỏi hộp thoại: ${layout.rowRight} > ${layout.dialogRight}`);
+            assert.ok(layout.pageScroll <= layout.pageWidth, `trang bị cuộn ngang: ${layout.pageScroll} > ${layout.pageWidth}`);
+        });
+
         assert.deepStrictEqual(pageErrors, [], 'không có lỗi JavaScript nào trong toàn bộ phiên');
     } finally {
         await browser.close();
