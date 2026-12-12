@@ -2546,11 +2546,18 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
 
         # 33. Reputation Feeds
         elif lower_id == "reputation_feeds":
-            matches = raw_provider_data.get("matches", []) if isinstance(raw_provider_data, dict) else []
-            if matches:
+            # Có khớp thì backend trả dict theo tên nguồn ({"Feodo Tracker (botnet_cc)": {...}}); không khớp thì {"matches": [], "note": ...};
+            # danh sách "matches" gồm {"feed": ...} là dạng cũ. "note"/"error" không bao giờ là một nguồn.
+            feeds = []
+            if isinstance(raw_provider_data, dict):
+                legacy = raw_provider_data.get("matches")
+                if isinstance(legacy, list):
+                    feeds += [str(item.get("feed") or "Feed") for item in legacy if isinstance(item, dict)]
+                feeds += [str(name) for name, entry in raw_provider_data.items()
+                          if name not in {"matches", "note", "error"} and isinstance(entry, dict)]
+            if feeds:
                 is_active = True
-                feeds = [m.get("feed", "Feed") for m in matches if isinstance(m, dict)]
-                summary = f"Flagged on <strong>{len(matches)}</strong> reputation feed(s): <em>{', '.join(html_lib.escape(f) for f in feeds[:2])}</em>."
+                summary = f"Flagged on <strong>{len(feeds)}</strong> reputation feed(s): <em>{', '.join(html_lib.escape(f) for f in feeds[:2])}</em>."
             else:
                 summary = "Queried across curated malicious domain/IP reputation blocklists with 0 listings."
 
