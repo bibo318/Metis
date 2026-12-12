@@ -1520,6 +1520,45 @@ test('bulk-ioc.js trên Chromium thật', { timeout: 540000 }, async (t) => {
             assert.deepStrictEqual(await exportLocked(), { csv: false, stix: false }, 'xong rồi thì xuất được');
         });
 
+        await t.test('Ctrl+Enter và Cmd+Enter chặn hành vi mặc định của phím (không chèn dòng mới), Enter thường vẫn để ô nhập tự xuống dòng', async () => {
+            await boot({ mutate: scenario });
+            await open();
+            // Chromium không tự chèn dòng mới khi nhấn Ctrl+Enter, nên chỉ có sự kiện cho phép hủy mới thấy được lỗi quên preventDefault.
+            const keydown = (init) => page.$eval(role('text'), (node, opts) => {
+                const ev = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...opts });
+                node.dispatchEvent(ev);
+                return ev.defaultPrevented;
+            }, init);
+            assert.strictEqual(await keydown({}), false, 'Enter thường không bị chặn: người dùng còn gõ được nhiều dòng');
+            assert.strictEqual(await keydown({ shiftKey: true }), false);
+            assert.strictEqual(await keydown({ altKey: true }), false);
+            assert.strictEqual(await keydown({ ctrlKey: true, key: 'a' }), false, 'phím khác khi giữ Ctrl không bị chặn');
+            assert.strictEqual(await keydown({ ctrlKey: true }), true);
+            assert.strictEqual(await keydown({ metaKey: true }), true);
+            assert.strictEqual(await text('notice'), 'Chưa có IOC hợp lệ nào để tra cứu.', 'phím tắt đã đi tới bước bắt đầu');
+            assert.deepStrictEqual(pageErrors, []);
+        });
+
+        await t.test('IP kèm cổng được chuẩn hóa đúng như ô tìm kiếm thường trước khi hỏi máy chủ và trước khi hiện trong bảng', async () => {
+            await boot({ mutate: scenario });
+            await open();
+            await fill(['203.0.113.77:8080', '198.51.100.8:443'].join('\n'));
+            await start();
+            await finished();
+            assert.deepStrictEqual((await rows()).map((r) => [r.type, r.ioc]), [['IP', '203.0.113.77'], ['IP', '198.51.100.8']]);
+            assert.ok(api.queries.length > 0 && api.queries.every((q) => q.value === '203.0.113.77' || q.value === '198.51.100.8'),
+                `máy chủ nhận: ${JSON.stringify([...new Set(api.queries.map((q) => q.value))])}`);
+            assert.deepStrictEqual(api.warnCalls.flat().sort(), ['198.51.100.8', '203.0.113.77']);
+            assert.deepStrictEqual(api.sightCalls.flat().sort(), ['198.51.100.8', '203.0.113.77']);
+            assert.deepStrictEqual(pageErrors, []);
+        });
+
+        await t.test('nút "Chi tiết" có chú thích giải thích nó mở IOC ở màn tìm kiếm thường', async () => {
+            await run([CLEAR_IP].join('\n'), scenario);
+            const button = await page.$eval(`${role('row')}[data-index="0"] ${role('open-row')}`, (b) => ({ title: b.title, label: b.getAttribute('aria-label'), text: b.textContent }));
+            assert.deepStrictEqual(button, { title: 'Mở trong màn tìm kiếm để xem đầy đủ từng nguồn', label: `Mở ${CLEAR_IP} trong màn tìm kiếm`, text: 'Chi tiết' });
+        });
+
         assert.deepStrictEqual(pageErrors, [], 'không có lỗi JavaScript nào trong toàn bộ phiên');
     } finally {
         await browser.close();
