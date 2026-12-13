@@ -412,6 +412,143 @@ test('Team Cymru MHR: mức p tăng theo % CSDL chống virus báo, không bao g
     }
 });
 
+// verdict.js tính tuổi tên miền từ Date.now(): nạp bản riêng với đồng hồ cố định để bài không phụ thuộc ngày chạy.
+function loadAt(nowIso) {
+    const FixedDate = class extends Date { static now() { return Date.parse(nowIso); } };
+    const sandbox = { window: {}, document: { createElement: (tag) => new FakeNode(tag) }, Object, Array, Number, String, JSON, Math, WeakMap, Promise, Date: FixedDate };
+    vm.createContext(sandbox);
+    vm.runInContext(VERDICT_JS, sandbox);
+    return sandbox.window.MetisVerdict;
+}
+
+test('RDAP: tên miền mới đăng ký chỉ là tín hiệu yếu, không bao giờ cứng; tên miền cũ hay chưa có dữ liệu không là bằng chứng lành tính', () => {
+    const NOW = '2026-12-12T18:00:00Z';
+    const W = loadAt(NOW);
+    const ago = (days, hours = 0) => new Date(Date.parse(NOW) - days * 86400000 - hours * 3600000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+    const rdap = (created, extra = {}) => Object.assign({ source: 'RDAP', domain: 'example.test', registered_domain: 'example.test', found: true, created, status: ['client transfer prohibited'] }, extra);
+    const verdictOf = (raw, more = {}) => W.compute(Object.assign({ type: 'domain', indicator: 'example.test', rdap: raw }, more));
+    const read = (raw) => signalOf(verdictOf(raw), 'rdap');
+
+    // bậc theo tuổi: dưới 7 ngày 0,30; dưới 30 ngày 0,20; dưới 90 ngày 0,10; từ 90 ngày trở đi không còn là tín hiệu
+    const tiers = [[0, 0.3], [1, 0.3], [3, 0.3], [6, 0.3], [7, 0.2], [20, 0.2], [29, 0.2], [30, 0.1], [60, 0.1], [89, 0.1]];
+    for (const [days, p] of tiers) {
+        const signal = read(rdap(ago(days, 1)));
+        assert.strictEqual(signal.state, 'hit', `${days} ngày`);
+        near(signal.p, p, `${days} ngày`);
+        assert.strictEqual(signal.hard, false, `${days} ngày: không bao giờ là tín hiệu cứng`);
+    }
+    assert.strictEqual(read(rdap(ago(90, 1))).state, 'unknown');
+    // ranh giới theo ngày tròn, không theo giờ: 6 ngày 23 giờ vẫn là 6 ngày
+    assert.strictEqual(read(rdap(ago(6, 23))).p, 0.3);
+    assert.strictEqual(read(rdap(ago(7, 0))).p, 0.2);
+    assert.strictEqual(read(rdap(ago(89, 23))).p, 0.1);
+    assert.strictEqual(read(rdap(ago(90, 0))).state, 'unknown');
+
+    // câu chữ
+    assert.strictEqual(read(rdap(ago(3))).text, 'Tên miền mới đăng ký 2026-12-09 (3 ngày trước)');
+    assert.strictEqual(read(rdap('2026-12-12T17:00:00Z')).text, 'Tên miền mới đăng ký 2026-12-12 (hôm nay)');
+    assert.strictEqual(read(rdap(ago(45))).text, 'Tên miền mới đăng ký 2026-10-28 (45 ngày trước)');
+    assert.strictEqual(read(rdap(ago(1))).text, 'Tên miền mới đăng ký 2026-12-11 (1 ngày trước)');
+    assert.strictEqual(read(rdap(ago(2))).text, 'Tên miền mới đăng ký 2026-12-10 (2 ngày trước)');
+    assert.strictEqual(read(rdap(ago(0, 5))).text, 'Tên miền mới đăng ký 2026-12-12 (hôm nay)');
+    // đến từng mili giây: đúng 7 ngày thì sang bậc 0,2; thiếu 1 mili giây vẫn là 6 ngày (bậc 0,3)
+    const atEdge = (nowIso) => signalOf(loadAt(nowIso).compute({ type: 'domain', rdap: rdap('2026-12-05T18:00:00Z') }), 'rdap');
+    assert.strictEqual(atEdge('2026-12-12T18:00:00.000Z').p, 0.2);
+    assert.strictEqual(atEdge('2026-12-12T17:59:59.999Z').p, 0.3);
+
+    // một mình thì chỉ là "tín hiệu yếu"; cần nguồn khác đồng tình mới thành "đáng ngờ"
+    const alone = verdictOf(rdap(ago(2)));
+    assert.strictEqual(alone.level, 'weak');
+    assert.strictEqual(alone.hard, false);
+    assert.strictEqual(alone.observed, 1);
+    const both = verdictOf(rdap(ago(2)), { virustotal: vt(3) });
+    assert.strictEqual(both.level, 'suspicious');
+    assert.strictEqual(both.score, 0.63, 'điểm hiển thị làm tròn 2 chữ số: 1 - 0,7 × 0,525 = 0,6325');
+    assert.strictEqual(verdictOf(rdap(ago(2)), { virustotal: vt(0) }).level, 'weak', 'VirusTotal im lặng không xóa tín hiệu tuổi');
+    assert.strictEqual(verdictOf(rdap(ago(50))).level, 'weak', '0,10 < 0,35 nên vẫn chỉ là tín hiệu yếu');
+
+    // tên miền cũ: hiện trong chi tiết nhưng không tính là nguồn đã quan sát, nên không bao giờ góp vào "Chưa thấy dấu hiệu"
+    const old = verdictOf(rdap(ago(800)));
+    assert.strictEqual(signalOf(old, 'rdap').state, 'unknown');
+    assert.strictEqual(signalOf(old, 'rdap').text, 'Đăng ký 2024-10-03 (2 năm tuổi); tuổi tên miền không phải bằng chứng lành tính');
+    assert.strictEqual(old.observed, 0);
+    assert.strictEqual(old.level, 'insufficient');
+    assert.strictEqual(read(rdap(ago(400))).text, 'Đăng ký 2025-11-07 (400 ngày tuổi); tuổi tên miền không phải bằng chứng lành tính');
+    for (const [days, age] of [[729, '729 ngày tuổi'], [730, '2 năm tuổi'], [1094, '2 năm tuổi'], [1095, '3 năm tuổi']]) {
+        assert.strictEqual(read(rdap(ago(days))).text, `Đăng ký ${ago(days).slice(0, 10)} (${age}); tuổi tên miền không phải bằng chứng lành tính`, `${days} ngày`);
+    }
+    assert.strictEqual(verdictOf(rdap(ago(4000)), { virustotal: vt(0) }).level, 'insufficient', 'một nguồn sạch + RDAP cũ vẫn chưa đủ hai nguồn đã quan sát');
+    const twoClean = verdictOf(rdap(ago(4000)), { virustotal: vt(0), threatfox: tfNone });
+    assert.strictEqual(twoClean.level, 'clear');
+    assert.strictEqual(twoClean.observed, 2, 'RDAP không được đếm vào số nguồn đã quan sát');
+
+    // bị tạm ngưng (hold) chỉ là ghi chú trong lời, không đổi điểm
+    for (const hold of ['client hold', 'server hold']) {
+        assert.strictEqual(read(rdap(ago(2), { status: ['ok', hold] })).text, 'Tên miền mới đăng ký 2026-12-10 (2 ngày trước); đang bị tạm ngưng (hold)');
+        near(read(rdap(ago(2), { status: [hold] })).p, 0.3);
+        assert.match(read(rdap(ago(900), { status: [hold] })).text, /; đang bị tạm ngưng \(hold\)$/);
+    }
+    for (const status of [['ok'], ['pending delete'], 'client hold', null, [5, {}], []]) assert.ok(!/tạm ngưng/.test(read(rdap(ago(2), { status })).text), JSON.stringify(status));
+
+    // không có ngày đăng ký hợp lệ thì không có tuổi, kể cả khi có age_days
+    for (const created of ['', null, undefined, 'abc', '2026-12-09', '2026-12-09T00:00:00', '2026-12-09T00:00:00+01:00', 20261209, {}, [], ['2026-12-09T00:00:00Z']]) {
+        const signal = read(rdap(created, { age_days: 3 }));
+        assert.strictEqual(signal.state, 'unknown', JSON.stringify(created));
+        assert.strictEqual(signal.text, 'Registry không công bố ngày đăng ký', JSON.stringify(created));
+    }
+    assert.strictEqual(read({ source: 'RDAP', found: true }).state, 'unknown');
+
+    // đồng hồ máy khách lệch (đang trước ngày đăng ký): tin age_days mà backend tính lúc trả lời
+    const skewed = loadAt('2020-01-01T00:00:00Z');
+    const skewRead = (raw) => signalOf(skewed.compute({ type: 'domain', rdap: raw }), 'rdap');
+    assert.strictEqual(skewRead(rdap('2026-12-09T12:00:00Z', { age_days: 3 })).p, 0.3);
+    assert.strictEqual(skewRead(rdap('2026-12-09T12:00:00Z', { age_days: 3 })).text, 'Tên miền mới đăng ký 2026-12-09 (3 ngày trước)');
+    assert.strictEqual(skewRead(rdap('2026-12-09T12:00:00Z', { age_days: '45' })).p, 0.1, 'số dạng chuỗi vẫn đọc được');
+    assert.strictEqual(skewRead(rdap('2026-12-09T12:00:00Z', { age_days: 0 })).p, 0.3, 'age_days 0 là hợp lệ');
+    assert.strictEqual(skewRead(rdap('2026-12-09T12:00:00Z', { age_days: 0 })).text, 'Tên miền mới đăng ký 2026-12-09 (hôm nay)');
+    for (const bad of [undefined, null, -1, 2.5, 'x', {}, [], NaN, Infinity]) {
+        const signal = skewRead(rdap('2026-12-09T12:00:00Z', { age_days: bad }));
+        assert.strictEqual(signal.state, 'unknown', `age_days ${String(bad)}`);
+        assert.strictEqual(signal.text, 'Registry không công bố ngày đăng ký', `age_days ${String(bad)}`);
+    }
+
+    // không có dữ liệu: đều là 'unknown', không phải "sạch" và không phải lỗi
+    const reasons = {
+        not_registered: 'Registry không có bản ghi: tên chưa đăng ký hoặc đã bị xóa',
+        no_rdap_service: 'Đuôi tên miền này chưa có dịch vụ RDAP công khai',
+        not_a_domain: 'Giá trị này không phải tên miền',
+    };
+    for (const [reason, text] of Object.entries(reasons)) {
+        const miss = verdictOf({ source: 'RDAP', found: false, reason, message: 'x' });
+        assert.strictEqual(signalOf(miss, 'rdap').state, 'unknown', reason);
+        assert.strictEqual(signalOf(miss, 'rdap').text, text, reason);
+        assert.strictEqual(miss.observed, 0, reason);
+    }
+    for (const reason of [undefined, null, 'other', 5, 'constructor', '__proto__', 'toString', {}]) {
+        assert.strictEqual(read({ found: false, reason }).text, 'Không có thông tin đăng ký', String(reason));
+    }
+    for (const found of [undefined, null, 'true', 1, 'yes', {}, []]) assert.strictEqual(read({ found, created: ago(2) }).text, 'Phản hồi không rõ', JSON.stringify(found));
+
+    // lỗi hạ tầng không phải tín hiệu
+    assert.strictEqual(read({ error: 'RDAP: provider error (500)' }).state, 'error');
+    assert.strictEqual(read({ error: 'RDAP: rate limited (429)', rate_limited: true }).state, 'error');
+    assert.strictEqual(verdictOf({ error: 'RDAP: the IANA RDAP list is unavailable (HTTP 503)' }).observed, 0);
+
+    // dữ liệu sai hình dạng không làm compute ném lỗi
+    for (const raw of [[], 'x', 7, true, null, { found: true, created: ago(2), status: 'client hold' }, { found: true, created: ago(2), status: { a: 1 } },
+        { found: true, created: { a: 1 } }, { found: true, created: ago(2), age_days: {} }, { found: false, reason: { a: 1 } }]) {
+        assert.doesNotThrow(() => verdictOf(raw), JSON.stringify(raw));
+    }
+    // văn bản bị cắt ngắn
+    assert.ok(read(rdap(ago(2), { status: ['client hold'] })).text.length <= 140);
+
+    // chỉ dành cho tên miền
+    for (const type of ['ip', 'url', 'hash']) {
+        assert.deepStrictEqual(ids(W.compute({ type, virustotal: vt(0), rdap: rdap(ago(1)) })), ['virustotal'], `${type}: RDAP chỉ cho tên miền`);
+    }
+    assert.deepStrictEqual(ids(W.compute({ type: 'domain', virustotal: vt(0), rdap: rdap(ago(1)) })).sort(), ['rdap', 'virustotal']);
+});
+
 // ── Kết hợp tín hiệu ──────────────────────────────────────────────────────────
 
 test('noisy-OR: nhiều nguồn cùng báo thì tăng, nguồn im lặng hay bị lỗi không kéo điểm xuống', () => {
@@ -866,6 +1003,11 @@ test('tên trường đọc ở verdict.js có thật trong backend (chống l�
     for (const field of ['"found": True', '"found": False', '"trust"', '"known_malicious"', '"file_name"', '"product"']) assert.ok(circlSrc.includes(field), `CIRCL hashlookup thiếu ${field}`);
     const mhrSrc = fn('query_cymru_mhr');
     for (const field of ['"found": True', '"found": False', '"detection_percent"', '"last_seen"']) assert.ok(mhrSrc.includes(field), `Team Cymru MHR thiếu ${field}`);
+    const rdapParse = fn('_rdap_parse');
+    for (const field of ['"created"', '"expires"', '"updated"', '"status"', '"registrar"', '"abuse_email"', '"nameservers"', '"dnssec"']) assert.ok(rdapParse.includes(field), `RDAP thiếu ${field}`);
+    const rdapLookup = fn('query_rdap_domain');
+    for (const field of ['"found": True', '"found": False', '"reason": "not_registered"', '"reason": "no_rdap_service"', '"reason": "not_a_domain"']) assert.ok(rdapLookup.includes(field), `RDAP thiếu ${field}`);
+    assert.ok(fn('_rdap_present').includes('"age_days"'), 'RDAP: tuổi tính lúc trả lời');
     const gnSrc = fn('query_greynoise');
     for (const field of ['"noise"', '"riot"', '"classification"', '"name"', '"note"']) assert.ok(gnSrc.includes(field), `GreyNoise thiếu ${field}`);
     const abuseSrc = fn('normalize_abuseipdb_check');
@@ -891,7 +1033,7 @@ test('khóa nhà cung cấp trong verdict.js trùng với khóa mà do_*_intel �
     const py = read('backend', 'intel_query.py');
     const expected = {
         ip: ['feodotracker', 'threatfox', 'virustotal', 'abuseipdb', 'greynoise', 'criminalip'],
-        domain: ['threatfox', 'virustotal', 'criminalip'],
+        domain: ['threatfox', 'virustotal', 'criminalip', 'rdap'],
         url: ['urlhaus', 'threatfox', 'virustotal'],
         hash: ['malwarebazaar', 'threatfox', 'virustotal', 'circl_hashlookup', 'cymru_mhr'],
     };
@@ -908,7 +1050,7 @@ test('providers: bảng nhà cung cấp công khai khớp với những gì comp
     assert.ok(Array.isArray(V.providers) || Object.isFrozen(V.providers));
     const expected = {
         ip: ['feodotracker', 'threatfox', 'virustotal', 'abuseipdb', 'greynoise', 'criminalip'],
-        domain: ['threatfox', 'virustotal', 'criminalip'],
+        domain: ['threatfox', 'virustotal', 'criminalip', 'rdap'],
         url: ['urlhaus', 'threatfox', 'virustotal'],
         hash: ['malwarebazaar', 'threatfox', 'virustotal', 'circl_hashlookup', 'cymru_mhr'],
     };
@@ -928,7 +1070,7 @@ test('providers: bảng nhà cung cấp công khai khớp với những gì comp
     assert.deepStrictEqual(Object.fromEntries(table.map((p) => [p.id, p.label])), {
         feodotracker: 'Feodo Tracker', malwarebazaar: 'MalwareBazaar', urlhaus: 'URLhaus', threatfox: 'ThreatFox',
         virustotal: 'VirusTotal', abuseipdb: 'AbuseIPDB', greynoise: 'GreyNoise', criminalip: 'Criminal IP',
-        circl_hashlookup: 'CIRCL hashlookup', cymru_mhr: 'Team Cymru MHR',
+        circl_hashlookup: 'CIRCL hashlookup', cymru_mhr: 'Team Cymru MHR', rdap: 'RDAP',
     }, 'nhãn hiển thị là tên nguồn, không phải mã nội bộ');
 });
 

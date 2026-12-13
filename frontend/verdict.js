@@ -39,6 +39,7 @@
     const CIRCL_NEUTRAL_TRUST = 50; // hashlookup:trust = 50 nghĩa là CIRCL "chưa có ý kiến" (ví dụ chỉ có trong NSRL)
     const MHR_MAX_P = 0.9;
     const MHR_FULL_AT = 20; // 20% của hơn 30 CSDL chống virus (khoảng 6 engine) coi như bị phát hiện đầy đủ, ngang ngưỡng VirusTotal ở trên
+    const RDAP_NEW_DOMAIN = [[7, 0.3], [30, 0.2], [90, 0.1]]; // [số ngày tối đa, p]: tên miền càng mới càng đáng chú ý, nhưng đều chỉ là tín hiệu yếu
 
     const SUPPORTED_TYPES = ['ip', 'domain', 'url', 'hash'];
 
@@ -225,6 +226,43 @@
         return { state: 'hit', p: MHR_MAX_P * Math.min(1, percent / MHR_FULL_AT), text: detail };
     }
 
+    // RDAP (tên miền, backend đã chuẩn hóa): { found, created ISO UTC|'', age_days?, status[] }. Tên miền MỚI đăng ký là dấu hiệu quen thuộc của phishing và hạ tầng C2, nhưng
+    // nhiều tên miền hợp lệ cũng mới, nên p thấp (tối đa 0,3) và không bao giờ "hard": một mình nó chỉ ra "Tín hiệu yếu", cần nguồn khác đồng tình mới lên "đáng ngờ".
+    // Tên miền CŨ không phải bằng chứng lành tính (kẻ tấn công cố ý mua tên miền đã cũ hoặc chiếm quyền một trang hợp pháp để vượt các bộ lọc tên miền mới; nhiều đuôi quốc gia không công bố ngày),
+    // và tên chưa đăng ký có thể chỉ là tên DGA chưa dùng, nên các trường hợp đó trả 'unknown': vẫn hiện trong chi tiết nhưng không tính vào số nguồn đã quan sát,
+    // tức là RDAP không bao giờ góp phần đưa nhãn lên "Chưa thấy dấu hiệu".
+    function rdapAgeDays(raw) {
+        const created = typeof raw.created === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(raw.created) ? Date.parse(raw.created) : NaN;
+        if (!Number.isFinite(created)) return null;
+        const days = Math.floor((Date.now() - created) / 86400000);
+        if (days >= 0) return days;
+        // Đồng hồ máy khách lệch (đang trước ngày đăng ký): tin con số backend đã tính lúc trả lời.
+        const given = toNumber(raw.age_days);
+        return given !== null && Number.isInteger(given) && given >= 0 ? given : null;
+    }
+
+    function readRdap(raw) {
+        if (raw.found === false) {
+            const why = {
+                not_registered: 'Registry không có bản ghi: tên chưa đăng ký hoặc đã bị xóa',
+                no_rdap_service: 'Đuôi tên miền này chưa có dịch vụ RDAP công khai',
+                not_a_domain: 'Giá trị này không phải tên miền',
+            };
+            return { state: 'unknown', text: Object.prototype.hasOwnProperty.call(why, raw.reason) ? why[raw.reason] : 'Không có thông tin đăng ký' };
+        }
+        if (raw.found !== true) return { state: 'unknown', text: 'Phản hồi không rõ' };
+        const held = Array.isArray(raw.status) && raw.status.some((s) => s === 'client hold' || s === 'server hold');
+        const tail = held ? '; đang bị tạm ngưng (hold)' : '';
+        const days = rdapAgeDays(raw);
+        if (days === null) return { state: 'unknown', text: `Registry không công bố ngày đăng ký${tail}` };
+        const day = typeof raw.created === 'string' && /^\d{4}-\d{2}-\d{2}/.test(raw.created) ? raw.created.slice(0, 10) : '';
+        for (const [limit, p] of RDAP_NEW_DOMAIN) {
+            if (days < limit) return { state: 'hit', p, text: `Tên miền mới đăng ký${day ? ` ${day}` : ''} (${days < 1 ? 'hôm nay' : `${days} ngày trước`})${tail}` };
+        }
+        const age = days >= 730 ? `${Math.floor(days / 365)} năm tuổi` : `${days} ngày tuổi`;
+        return { state: 'unknown', text: `Đăng ký${day ? ` ${day}` : ''} (${age}); tuổi tên miền không phải bằng chứng lành tính${tail}` };
+    }
+
     // Thứ tự ở đây là thứ tự tie-break khi hiển thị.
     const PROVIDERS = [
         { id: 'feodotracker', label: 'Feodo Tracker', types: ['ip'], read: readFeodo },
@@ -237,6 +275,7 @@
         { id: 'abuseipdb', label: 'AbuseIPDB', types: ['ip'], read: readAbuseIpdb },
         { id: 'greynoise', label: 'GreyNoise', types: ['ip'], read: readGreyNoise },
         { id: 'criminalip', label: 'Criminal IP', types: ['ip', 'domain'], read: readCriminalIp },
+        { id: 'rdap', label: 'RDAP', types: ['domain'], read: readRdap },
     ];
 
     function readProvider(provider, raw) {

@@ -11,13 +11,14 @@ import time
 import html
 import hashlib
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from collections import Counter
 from typing import Dict, Any, List, Optional, Tuple
 from concurrent.futures import ThreadPoolExecutor
 from misp_query import query_misp_galaxy, query_misp_ioc
 from secret_scrub import scrub as scrub_secrets
+import net_safety
 import tweetfeed_service
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -224,6 +225,7 @@ SOURCE_CAPABILITIES = {
     "feodotracker": {"label": "Feodo Tracker", "key": None, "icon": "fa-solid fa-spider", "category": "botnet_c2", "requires_api_key": False, "optional_api_key": False, "hash": False, "domain": False, "ip": True, "url": False, "keyword": False, "threat_actor": False, "infra": False, "passive_only": True, "submission": False},
     "circl_hashlookup": {"label": "CIRCL hashlookup", "key": None, "icon": "fa-solid fa-file-circle-check", "category": "known_files", "requires_api_key": False, "optional_api_key": False, "hash": True, "domain": False, "ip": False, "url": False, "keyword": False, "threat_actor": False, "infra": False, "passive_only": True, "submission": False},
     "cymru_mhr": {"label": "Team Cymru MHR", "key": None, "icon": "fa-solid fa-biohazard", "category": "malware", "requires_api_key": False, "optional_api_key": False, "hash": True, "domain": False, "ip": False, "url": False, "keyword": False, "threat_actor": False, "infra": False, "passive_only": True, "submission": False},
+    "rdap": {"label": "RDAP (domain registration)", "key": None, "icon": "fa-solid fa-id-card", "category": "dns_infrastructure", "requires_api_key": False, "optional_api_key": False, "hash": False, "domain": True, "ip": False, "url": False, "keyword": False, "threat_actor": False, "infra": False, "passive_only": True, "submission": False},
     "internetdb": {"label": "Shodan InternetDB", "key": None, "icon": "fa-solid fa-door-open", "category": "internet_infrastructure", "requires_api_key": False, "optional_api_key": False, "hash": False, "domain": False, "ip": True, "url": False, "keyword": False, "threat_actor": False, "infra": False, "passive_only": True, "submission": False},
     "yara_forge": {"label": "Local Yara Rules", "key": None, "icon": "fa-solid fa-code", "category": "local_rules", "hash": True, "domain": False, "ip": False, "url": False, "keyword": True, "infra": False},
     "ransomlook": {"label": "RansomLook.io", "key": None, "icon": "fa-solid fa-magnifying-glass-dollar", "category": "ransomware", "hash": False, "domain": False, "ip": False, "url": False, "keyword": True, "threat_actor": True, "ransomware_group": True, "ransomware_victim": True, "infra": False},
@@ -10920,6 +10922,7 @@ def do_domain_intel(domain: str, vt_key: str = "", abusech_key: str = "", otx_ke
         if inc("hybrid-analysis") or inc("hybrid_analysis"): futures["hybrid-analysis"] = executor.submit(query_ha_domain, domain, ha_key)
         if inc("rwlive"): futures["rwlive"] = executor.submit(query_ransomware_live_victims, domain, rwlive_key)
         if inc("triage"): futures["triage"] = executor.submit(query_triage_ioc, domain, "domain", triage_key)
+        if inc("rdap"): futures["rdap"] = executor.submit(query_rdap_domain, domain)
         res.update(_collect_futures(futures))
 
     res["sources_queried"] = [key for key in res.keys() if key not in {"indicator", "type", "sources_queried", "duration_ms"}]
@@ -14810,6 +14813,358 @@ def query_cymru_mhr(file_hash: str) -> Dict[str, Any]:
            "last_seen": _cymru_mhr_seen(int(parsed.group(1))), "resolver": answer["resolver"]}
     _b3_set(cache_key, out, B3_TTL["hit"])  # tỷ lệ phát hiện tăng dần khi các hãng thêm chữ ký, nên không giữ lâu như dữ liệu tĩnh
     return out
+
+
+# ---------------------------------------------------------------------------
+# RDAP (Registration Data Access Protocol, RFC 7480-7484 và 9083): dữ liệu đăng ký tên miền lấy thẳng từ registry: ngày đăng ký (tuổi tên miền), ngày hết hạn,
+# nhà đăng ký và đầu mối báo lạm dụng, trạng thái EPP (hold, pending delete...), máy chủ tên, DNSSEC. Không cần khóa; thay WHOIS bằng JSON có cấu trúc qua HTTPS.
+# Máy chủ RDAP của từng TLD lấy từ tệp bootstrap của IANA (https://data.iana.org/rdap/dns.json, khoảng 70 KB, giữ trong bộ nhớ 24 giờ). Đó là dữ liệu từ bên
+# ngoài nên chỉ nhận địa chỉ https, mỗi lần gọi đều đi qua net_safety (không kết nối vào địa chỉ nội bộ, kể cả khi DNS đổi đáp án giữa chừng) và không theo
+# chuyển hướng. Đã quan sát trên dữ liệu thật (Verisign, PIR, Nominet, SIDN, DENIC):
+#   - tên chưa đăng ký trả HTTP 404 với thân rỗng; tên bậc con (www.example.com) cũng 404 vì chỉ tên đã đăng ký mới có bản ghi;
+#   - hậu tố như co.uk CÓ bản ghi nhưng KHÔNG có sự kiện "registration": không có ngày đăng ký thì không tính tuổi;
+#   - ngày ở nhiều dạng ("...Z", phần giây lẻ 3 hoặc 6 chữ số, "+01:00"); .de chỉ có "last changed", không có ngày đăng ký;
+#   - nhiều TLD hay gặp trong mã độc (.ru, .cn, .io, .tk) không có dịch vụ RDAP trong danh sách IANA.
+# ---------------------------------------------------------------------------
+RDAP_BOOTSTRAP_URL = "https://data.iana.org/rdap/dns.json"
+RDAP_BOOTSTRAP_MAX_BYTES = 2 * 1024 * 1024  # tệp thật khoảng 71 KB
+RDAP_MAX_BYTES = 512 * 1024  # bản ghi thật 2-12 KB
+RDAP_LOOKUP_PAGE = "https://lookup.icann.org/en/lookup"
+# Cố ý không ghi tên sản phẩm: máy chủ RDAP của SIDN (.nl) trả HTTP 400 cho mọi User-Agent có chữ "metis" nhưng nhận "rdap-client/1.0" (đã thử trên dữ liệu thật).
+RDAP_USER_AGENT = "rdap-client/1.0"
+_RDAP_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_RDAP_TLD = re.compile(r"^(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$")
+# Chỉ chữ số ASCII (\d của Python nhận cả chữ số Ả Rập-Ấn Độ); múi giờ tùy chọn, thiếu thì coi là UTC.
+_RDAP_DATE = re.compile(r"^([0-9]{4})-([0-9]{2})-([0-9]{2})(?:[Tt ]([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.[0-9]{1,9})?(?:[Zz]|([+-])([0-9]{2}):([0-9]{2}))?)?$")
+_RDAP_STATUS = re.compile(r"^[a-z][a-z0-9 -]{0,63}$")
+_RDAP_EMAIL = re.compile(r"^[A-Za-z0-9._%+'-]{1,64}@[A-Za-z0-9.-]{1,190}$")
+_RDAP_PHONE = re.compile(r"^\+?[0-9][0-9 .()-]{3,30}$")
+_RDAP_BASE_PATH = re.compile(r"^[A-Za-z0-9._~%/-]*$")
+_RDAP_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+# Nhãn cấp hai dưới ccTLD mà tên miền đăng ký nằm ở cấp ba (foo.co.uk, foo.com.au): để chọn đúng tên cần hỏi mà không cần Public Suffix List. Chỉ gồm nhãn
+# hầu như không bao giờ là tên đăng ký thường ở TLD phẳng (web, info, biz... cố ý bỏ ra vì web.de hay info.pl là tên miền thật). Đoán sai chỉ cho kết quả
+# "chưa đăng ký", không làm hiện dữ liệu của tên khác, và thẻ luôn ghi rõ tên đã tra.
+_RDAP_SECOND_LEVELS = frozenset(
+    "co com net org gov edu ac sch mil int or ne go gob govt nom ltd plc me id asn gen firm ind res nic idv per adm adv arq eco eng jus med psi srv vet asso gouv".split())
+
+
+def _rdap_text(value: Any, limit: int) -> str:
+    """Văn bản của bên thứ ba: chỉ nhận chuỗi, bỏ ký tự điều khiển, gộp khoảng trắng, cắt ngắn."""
+    if not isinstance(value, str):
+        return ""
+    return " ".join(_RDAP_CONTROL.sub(" ", value).split())[:limit]
+
+
+def _rdap_clean_domain(value: Any) -> str:
+    """Tên miền ASCII hợp lệ (đã ở dạng chữ thường, IDN đã là punycode) để hỏi RDAP, hoặc chuỗi rỗng."""
+    if not isinstance(value, str):
+        return ""
+    name = value.strip().lower().rstrip(".")
+    if not name or len(name) > 253 or not name.isascii():
+        return ""
+    labels = name.split(".")
+    if len(labels) < 2 or not all(_RDAP_LABEL.fullmatch(label) for label in labels) or not _RDAP_TLD.fullmatch(labels[-1]):
+        return ""
+    return name
+
+
+def _rdap_registered_name(name: str) -> str:
+    """Tên miền đăng ký suy ra từ một tên (đã qua _rdap_clean_domain): hai nhãn cuối, hoặc ba nhãn khi cấp hai là nhãn cấu trúc của ccTLD (co.uk, com.au)."""
+    labels = name.split(".")
+    keep = 3 if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in _RDAP_SECOND_LEVELS else 2
+    return ".".join(labels[-keep:])
+
+
+def _rdap_date(value: Any, future_days: int = 1) -> Optional[datetime]:
+    """Thời điểm UTC từ chuỗi RFC 3339 của registry. None khi không đọc được hoặc vô lý: trước 1985 (DNS chưa ra đời) hoặc quá `future_days` ngày ở tương lai."""
+    match = _RDAP_DATE.match(value.strip()) if isinstance(value, str) else None
+    if not match:
+        return None
+    try:
+        when = datetime(int(match.group(1)), int(match.group(2)), int(match.group(3)),
+                        int(match.group(4) or 0), int(match.group(5) or 0), int(match.group(6) or 0), tzinfo=timezone.utc)
+        if match.group(7):
+            hours, minutes = int(match.group(8)), int(match.group(9))
+            if hours > 23 or minutes > 59:
+                return None
+            offset = timedelta(hours=hours, minutes=minutes)
+            when = when - offset if match.group(7) == "+" else when + offset  # về UTC
+        if when < datetime(1985, 1, 1, tzinfo=timezone.utc) or when.timestamp() > time.time() + future_days * 86400:
+            return None
+    except (ValueError, OverflowError):
+        return None
+    return when
+
+
+def _rdap_iso(when: Optional[datetime]) -> str:
+    return when.strftime("%Y-%m-%dT%H:%M:%SZ") if when else ""
+
+
+def _rdap_base_url(value: Any) -> str:
+    """Địa chỉ gốc RDAP hợp lệ từ tệp bootstrap (https, có máy chủ, không tài khoản/query/fragment), kết thúc bằng '/'; chuỗi rỗng nếu không dùng được."""
+    if not isinstance(value, str) or not value.startswith("https://") or len(value) > 300 or not value.isascii():
+        return ""
+    try:
+        parts = urllib.parse.urlsplit(value)
+        _ = parts.port
+    except ValueError:
+        return ""
+    if not parts.hostname or parts.username is not None or parts.password is not None or parts.query or parts.fragment or not _RDAP_BASE_PATH.match(parts.path):
+        return ""
+    return value if value.endswith("/") else value + "/"
+
+
+def _rdap_parse_bootstrap(doc: Any) -> Dict[str, str]:
+    """TLD -> địa chỉ gốc RDAP từ tệp bootstrap của IANA (RFC 9224). Mục sai dạng hoặc chỉ có địa chỉ http bị bỏ qua; TLD xuất hiện trước thắng."""
+    entries = doc.get("services") if isinstance(doc, dict) else None
+    services: Dict[str, str] = {}
+    for entry in entries[:5000] if isinstance(entries, list) else []:
+        if not (isinstance(entry, list) and len(entry) == 2 and isinstance(entry[0], list) and isinstance(entry[1], list)):
+            continue
+        base = next((b for b in (_rdap_base_url(u) for u in entry[1][:10]) if b), "")
+        if not base:
+            continue
+        for tld in entry[0][:5000]:
+            if not isinstance(tld, str):
+                continue
+            key = tld.strip().lower()
+            if not key.isascii():
+                try:
+                    key = key.encode("idna").decode("ascii")
+                except UnicodeError:
+                    continue
+            if _RDAP_TLD.fullmatch(key) and key not in services:
+                services[key] = base
+    return services
+
+
+def _rdap_read_limited(resp: Any, limit: int) -> Optional[bytes]:
+    """Nội dung phản hồi nếu không vượt `limit` byte, ngược lại None: không đọc cả một phản hồi khổng lồ vào bộ nhớ."""
+    chunks: List[bytes] = []
+    size = 0
+    for chunk in resp.iter_content(chunk_size=65536):
+        size += len(chunk)
+        if size > limit:
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _rdap_services() -> Tuple[Dict[str, str], str]:
+    """(TLD -> địa chỉ gốc RDAP, lỗi) từ tệp bootstrap của IANA. Giữ 24 giờ; lỗi chỉ giữ 60 giây để IANA hỏng không bị gọi dồn mà vẫn hồi phục nhanh."""
+    cache_key = "rdap:bootstrap"
+    cached = _b3_get(cache_key)
+    if cached is not None:
+        return cached
+    services: Dict[str, str] = {}
+    problem = ""
+    try:
+        resp = requests.get(RDAP_BOOTSTRAP_URL, headers={"Accept": "application/json", "User-Agent": RDAP_USER_AGENT}, timeout=(5, 15), stream=True, allow_redirects=False)
+        try:
+            if resp.status_code != 200:
+                problem = f"HTTP {resp.status_code}"
+            else:
+                body = _rdap_read_limited(resp, RDAP_BOOTSTRAP_MAX_BYTES)
+                if body is None:
+                    problem = "the file is too large"
+                else:
+                    services = _rdap_parse_bootstrap(json.loads(body.decode("utf-8")))
+                    problem = "" if services else "no usable service in the file"
+        finally:
+            resp.close()
+    except requests.exceptions.Timeout:
+        problem = "timed out"
+    except ValueError:  # JSON hỏng hoặc không phải UTF-8
+        problem = "malformed file"
+    except Exception as e:
+        problem = f"request failed ({type(e).__name__})"
+    out = (services, problem)
+    _b3_set(cache_key, out, B3_TTL["transient"] if problem else B3_TTL["long"])
+    return out
+
+
+def _rdap_fetch(base: str, name: str) -> Tuple[str, Any]:
+    """Hỏi máy chủ RDAP của registry về một tên miền đã đăng ký: ("ok", JSON) | ("notfound", None) | ("error", {"error": ...}). Không theo chuyển hướng."""
+    label = "RDAP"
+    url = f"{base}domain/{urllib.parse.quote(name, safe='')}"
+    problem = net_safety.check_public_http_url(url, proxy_aware=True)
+    if problem:
+        return "error", {"error": f"{label}: the registry's RDAP server was refused ({problem})"}
+    try:
+        with net_safety.connection_guard(url):
+            resp = requests.get(url, headers={"Accept": "application/rdap+json", "User-Agent": RDAP_USER_AGENT}, timeout=(5, 10), allow_redirects=False, stream=True)
+            try:
+                status = resp.status_code
+                if status == 404:
+                    return "notfound", None
+                if 300 <= status < 400:
+                    return "error", {"error": f"{label}: the server answered with a redirect (HTTP {status}), which Metis does not follow"}
+                if status != 200:
+                    return "error", _b3_http_error(label, status)
+                body = _rdap_read_limited(resp, RDAP_MAX_BYTES)
+            finally:
+                resp.close()
+    except net_safety.UnsafeURL as e:
+        return "error", {"error": f"{label}: the connection was refused ({e})"}
+    except requests.exceptions.Timeout:
+        return "error", {"error": f"{label}: the registry's server timed out"}
+    except Exception as e:
+        return "error", {"error": f"{label}: request failed ({type(e).__name__})"}
+    if body is None:
+        return "error", {"error": f"{label}: the answer is larger than {RDAP_MAX_BYTES // 1024} KB"}
+    try:
+        return "ok", json.loads(body.decode("utf-8"))
+    except ValueError:
+        return "error", {"error": f"{label}: malformed response"}
+
+
+def _rdap_vcard(vcard: Any, field: str) -> str:
+    """Giá trị đầu tiên của một trường jCard (RFC 7095): ["vcard", [["fn", {}, "text", "Tên"], ...]]."""
+    items = vcard[1] if isinstance(vcard, list) and len(vcard) == 2 and isinstance(vcard[1], list) else []
+    for item in items[:40]:
+        if isinstance(item, list) and len(item) >= 4 and item[0] == field and isinstance(item[3], str) and item[3].strip():
+            return item[3].strip()
+    return ""
+
+
+def _rdap_roles(entity: Any) -> List[str]:
+    roles = entity.get("roles") if isinstance(entity, dict) else None
+    return [r.strip().lower() for r in roles[:10] if isinstance(r, str)] if isinstance(roles, list) else []
+
+
+def _rdap_abuse(entities: Any) -> Tuple[str, str]:
+    """(email, điện thoại) của đầu mối báo lạm dụng trong danh sách thực thể; bỏ giá trị sai dạng. Chỉ là thông tin kinh doanh của nhà đăng ký."""
+    for entity in entities[:10] if isinstance(entities, list) else []:
+        if "abuse" not in _rdap_roles(entity):
+            continue
+        email = _rdap_text(_rdap_vcard(entity.get("vcardArray"), "email"), 300)  # cắt rộng để regex quyết định: dài hơn 255 ký tự thì bị loại chứ không bị cắt cụt thành địa chỉ khác
+        phone = _rdap_text(_rdap_vcard(entity.get("vcardArray"), "tel"), 40)
+        phone = phone[4:] if phone.lower().startswith("tel:") else phone
+        email = email if _RDAP_EMAIL.fullmatch(email) else ""
+        phone = phone if _RDAP_PHONE.fullmatch(phone) else ""
+        if email or phone:
+            return email, phone
+    return "", ""
+
+
+def _rdap_parse(raw: Any, name: str) -> Optional[Dict[str, Any]]:
+    """Chuẩn hóa một đối tượng "domain" của RDAP (RFC 9083). None khi không phải bản ghi của đúng tên đã hỏi. Mọi trường là dữ liệu của bên thứ ba: kiểm kiểu và cắt độ dài.
+    Chủ sở hữu (registrant) và các liên hệ cá nhân cố ý không được đọc."""
+    if not isinstance(raw, dict):
+        return None
+    kind = raw.get("objectClassName")
+    ldh = raw.get("ldhName")
+    ldh_name = ldh.strip().lower().rstrip(".") if isinstance(ldh, str) else ""
+    if kind not in (None, "domain") or (kind is None and not ldh_name) or (ldh_name and ldh_name != name):
+        return None
+
+    created = expires = updated = None
+    for event in raw.get("events")[:40] if isinstance(raw.get("events"), list) else []:
+        if not isinstance(event, dict) or not isinstance(event.get("eventAction"), str):
+            continue
+        action = event["eventAction"].strip().lower()
+        if action in ("registration", "reregistration"):
+            when = _rdap_date(event.get("eventDate"))
+            created = max(created, when) if created and when else (when or created)
+        elif action == "expiration":
+            when = _rdap_date(event.get("eventDate"), future_days=366 * 12)
+            expires = max(expires, when) if expires and when else (when or expires)
+        elif action == "last changed":
+            when = _rdap_date(event.get("eventDate"))
+            updated = max(updated, when) if updated and when else (when or updated)
+
+    statuses: List[str] = []
+    for item in raw.get("status")[:30] if isinstance(raw.get("status"), list) else []:
+        text = item.strip().lower() if isinstance(item, str) else ""
+        if _RDAP_STATUS.fullmatch(text) and text not in statuses:
+            statuses.append(text)
+
+    registrar = iana_id = abuse_email = abuse_phone = ""
+    entities = raw.get("entities") if isinstance(raw.get("entities"), list) else []
+    for entity in entities[:20]:
+        if "registrar" not in _rdap_roles(entity):
+            continue
+        registrar = _rdap_text(_rdap_vcard(entity.get("vcardArray"), "fn"), 200)
+        for public_id in entity.get("publicIds")[:5] if isinstance(entity.get("publicIds"), list) else []:
+            if isinstance(public_id, dict) and "iana registrar id" in _rdap_text(public_id.get("type"), 60).lower():
+                candidate = _rdap_text(public_id.get("identifier"), 12)
+                iana_id = candidate if re.fullmatch(r"[0-9]{1,8}", candidate) else ""
+                break
+        abuse_email, abuse_phone = _rdap_abuse(entity.get("entities"))
+        break
+    if not (abuse_email or abuse_phone):
+        abuse_email, abuse_phone = _rdap_abuse(entities)  # một số registry đặt đầu mối lạm dụng ở cấp trên cùng
+
+    nameservers: List[str] = []
+    for server in raw.get("nameservers")[:30] if isinstance(raw.get("nameservers"), list) else []:
+        host = server.get("ldhName") if isinstance(server, dict) else None
+        host = host.strip().lower().rstrip(".") if isinstance(host, str) else ""
+        if host and len(host) <= 253 and host.isascii() and all(_RDAP_LABEL.fullmatch(part) for part in host.split(".")) and host not in nameservers:
+            nameservers.append(host)
+        if len(nameservers) >= 13:
+            break
+
+    secure = raw.get("secureDNS")
+    dnssec: Optional[bool] = None
+    if isinstance(secure, dict):
+        if isinstance(secure.get("delegationSigned"), bool):
+            dnssec = secure["delegationSigned"]
+        elif secure.get("dsData") or secure.get("keyData"):
+            dnssec = True
+
+    return {"created": _rdap_iso(created), "expires": _rdap_iso(expires), "updated": _rdap_iso(updated), "status": statuses,
+            "registrar": registrar, "registrar_iana_id": iana_id, "abuse_email": abuse_email, "abuse_phone": abuse_phone,
+            "nameservers": nameservers, "dnssec": dnssec}
+
+
+def _rdap_present(record: Dict[str, Any]) -> Dict[str, Any]:
+    """Bản ghi (có thể lấy từ cache) kèm tuổi tên miền tính tại thời điểm trả lời, để một bản ghi giữ vài giờ không báo tuổi cũ."""
+    out = dict(record)
+    when = _rdap_date(out.get("created")) if out.get("created") else None
+    if when is not None:
+        out["age_days"] = max(0, int((time.time() - when.timestamp()) // 86400))
+    return out
+
+
+def query_rdap_domain(domain: str) -> Dict[str, Any]:
+    """Tra thông tin đăng ký của một tên miền bằng RDAP của registry. Tên bậc con được quy về tên miền đăng ký (`registered_domain`). Dịch vụ không có cho TLD
+    hoặc tên chưa đăng ký là found=False (kèm `reason`), không phải lỗi; lỗi mạng hay phản hồi sai dạng mới là {"error"} và không được cache."""
+    label = "RDAP"
+    raw_name = domain.strip() if isinstance(domain, str) else ""
+    if raw_name.startswith("*."):
+        raw_name = raw_name[2:]  # IOC dạng *.example.com là cả miền example.com
+    name = _rdap_clean_domain(raw_name)
+    if not name:
+        return {"source": label, "domain": _rdap_text(raw_name, 253), "found": False, "reason": "not_a_domain",
+                "message": "RDAP only covers registered domain names; this value is not one (an IP address, a single label or an invalid name)."}
+    registered = _rdap_registered_name(name)
+    tld = registered.rsplit(".", 1)[-1]
+    base_out = {"source": label, "domain": name, "registered_domain": registered, "service_url": f"{RDAP_LOOKUP_PAGE}?name={urllib.parse.quote(registered, safe='')}"}
+    services, problem = _rdap_services()
+    if problem:
+        return {"error": f"{label}: the IANA RDAP list is unavailable ({problem})"}
+    base = services.get(tld)
+    if not base:
+        return {**base_out, "found": False, "reason": "no_rdap_service", "tld": tld,
+                "message": f"IANA's list has no public RDAP service for .{tld}, so Metis cannot read the registration data of this domain."}
+    cache_key = f"rdap:{registered}"
+    cached = _b3_get(cache_key)
+    if cached is None:
+        kind, payload = _rdap_fetch(base, registered)
+        if kind == "error":
+            return payload
+        server = urllib.parse.urlsplit(base).hostname or ""
+        if kind == "notfound":
+            cached = {"found": False, "reason": "not_registered", "rdap_server": server,
+                      "message": f"The registry has no record for {registered}: the name is not registered (or was deleted)."}
+            _b3_set(cache_key, cached, B3_TTL["miss"])
+        else:
+            record = _rdap_parse(payload, registered)
+            if record is None:
+                return {"error": f"{label}: unexpected response"}
+            cached = {"found": True, "rdap_server": server, **record}
+            _b3_set(cache_key, cached, B3_TTL["hit"])  # trạng thái (hold, pending delete) đổi theo giờ nên không giữ lâu như dữ liệu tĩnh
+    return _rdap_present({**base_out, **cached})
 
 
 def _cc_collection() -> tuple:

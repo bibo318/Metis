@@ -3677,6 +3677,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
             { id: 'crtsh', label: 'crt.sh', icon: 'fa-solid fa-certificate', key: null },
+            { id: 'rdap', label: 'RDAP (domain registration)', icon: 'fa-solid fa-id-card', key: null },
 
 
 
@@ -4501,6 +4502,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
         dnsdumpster: 'infrastructure',
+        rdap: 'infrastructure',
 
 
 
@@ -36762,7 +36764,7 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-        'DNSDumpster', 'URLScan.io', 'GreyNoise', 'LeakIX',
+        'DNSDumpster', 'RDAP', 'URLScan.io', 'GreyNoise', 'LeakIX',
 
 
 
@@ -36929,6 +36931,7 @@ const renderVtExtendedInfo = (data) => {
 
 
         'RIPEstat': 'RIPEstat',
+        'RDAP': 'RDAP',
 
 
 
@@ -37153,6 +37156,7 @@ const renderVtExtendedInfo = (data) => {
 
         if (titleText.startsWith('CIRCL hashlookup') || lower.includes('circl hashlookup')) return 'CIRCL hashlookup';
         if (titleText.startsWith('Team Cymru MHR') || lower.includes('cymru')) return 'Team Cymru MHR';
+        if (titleText.startsWith('RDAP')) return 'RDAP';
 
 
 
@@ -38287,6 +38291,7 @@ const renderVtExtendedInfo = (data) => {
 
 
         'DNSDumpster': ['dnsdumpster'],
+        'RDAP': ['rdap'],
 
 
 
@@ -45308,6 +45313,143 @@ const renderVtExtendedInfo = (data) => {
                 ${seen ? `<div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:6px;padding:8px 10px;"><div style="font-size:0.7rem;color:var(--text-muted);text-transform:uppercase;">Thấy lần cuối</div><div style="${mono}font-size:0.85rem;">${esc(seen)}</div></div>` : ''}
             </div>
             ${notes.map((t) => `<div style="font-size:0.78rem;color:var(--text-muted);">${t}</div>`).join('')}
+            ${credit}
+        </div>`;
+    };
+
+    // RDAP (kế nhiệm WHOIS, hỏi thẳng máy chủ của registry, không cần khóa): cho biết tên miền đăng ký từ bao giờ, qua nhà đăng ký nào, đang ở trạng thái EPP nào và
+    // dùng máy chủ tên nào. Tên miền MỚI đăng ký là dấu hiệu quen thuộc của phishing và hạ tầng C2, nhưng tên miền CŨ không chứng minh được gì (tên miền cũ bị chiếm
+    // quyền vẫn giữ ngày đăng ký cũ), nên huy hiệu tuổi chỉ báo mức mới và thẻ không bao giờ nói "an toàn". Thông tin chủ sở hữu bị registry che nên backend không đọc.
+    // Màu huy hiệu khớp mức mà banner verdict đọc từ cùng ngày đăng ký (verdict.js: dưới 7 ngày, dưới 30 ngày, dưới 90 ngày).
+    // Trạng thái EPP (RFC 5731/8056): [mức, giải thích]. Mức bad/warn được ghi thành dòng riêng dưới các chip vì ai cũng cần đọc, không chỉ người đưa chuột lên chip.
+    const RDAP_STATUS_INFO = {
+        'client hold': ['bad', 'nhà đăng ký đã tạm ngưng tên miền, nó không còn được phân giải trong DNS'],
+        'server hold': ['bad', 'registry đã tạm ngưng tên miền, nó không còn được phân giải trong DNS'],
+        'pending delete': ['warn', 'tên miền đang chờ bị xóa khỏi registry'],
+        'redemption period': ['warn', 'chủ tên miền đã xóa nó, còn trong thời gian có thể khôi phục'],
+        'pending restore': ['warn', 'đang chờ khôi phục từ giai đoạn chuộc lại'],
+        'inactive': ['warn', 'chưa có máy chủ tên nên chưa phân giải được'],
+        'add period': ['warn', 'giai đoạn ân hạn ngay sau khi đăng ký mới: tên miền vừa được đăng ký'],
+        'pending create': ['warn', 'đang chờ hoàn tất đăng ký'],
+        'pending transfer': ['warn', 'đang chuyển sang nhà đăng ký khác'],
+        'pending update': ['warn', 'đang chờ cập nhật'],
+        'pending renew': ['info', 'đang chờ gia hạn'],
+        'auto renew period': ['info', 'giai đoạn ân hạn sau khi tự động gia hạn'],
+        'renew period': ['info', 'giai đoạn ân hạn sau khi gia hạn'],
+        'transfer period': ['info', 'giai đoạn ân hạn sau khi chuyển nhà đăng ký'],
+        'client delete prohibited': ['lock', 'khóa chống xóa do nhà đăng ký đặt'],
+        'client transfer prohibited': ['lock', 'khóa chống chuyển nhà đăng ký do nhà đăng ký đặt'],
+        'client update prohibited': ['lock', 'khóa chống sửa do nhà đăng ký đặt'],
+        'client renew prohibited': ['lock', 'khóa chống gia hạn do nhà đăng ký đặt'],
+        'server delete prohibited': ['lock', 'khóa chống xóa do registry đặt'],
+        'server transfer prohibited': ['lock', 'khóa chống chuyển nhà đăng ký do registry đặt'],
+        'server update prohibited': ['lock', 'khóa chống sửa do registry đặt'],
+        'server renew prohibited': ['lock', 'khóa chống gia hạn do registry đặt'],
+        'ok': ['ok', 'trạng thái bình thường, không có hạn chế nào'],
+        'active': ['ok', 'tên miền đang hoạt động'],
+    };
+    const RDAP_STATUS_TONE = { bad: '#ef4444', warn: '#eab308', info: '#94a3b8', lock: '#64748b', ok: '#34d399' };
+    const renderRdap = (data) => {
+        if (!data) return renderNoData('Không có dữ liệu RDAP');
+        if (data.error) return renderError(data.error);
+        const attr = (v) => esc(v).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        const text = (value, max) => (typeof value === 'string' ? value.slice(0, max) : '');
+        const mono = 'font-family:var(--font-mono);';
+        const cellStyle = 'background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:6px;padding:8px 10px;';
+        const labelStyle = 'font-size:0.7rem;color:var(--text-muted);text-transform:uppercase;';
+        const registered = text(data.registered_domain, 253);
+        const asked = text(data.domain, 253);
+        const server = typeof data.rdap_server === 'string' && /^[A-Za-z0-9.-]{1,253}$/.test(data.rdap_server) ? data.rdap_server : '';
+        // Chỉ nhận đúng dạng địa chỉ backend tự dựng: href đi vào thuộc tính nên không để lọt dấu nháy hay giao thức khác.
+        const lookupUrl = typeof data.service_url === 'string' && /^https:\/\/lookup\.icann\.org\/en\/lookup\?name=[A-Za-z0-9.%-]{1,300}$/.test(data.service_url) ? data.service_url : '';
+        const credit = `<div style="font-size:0.72rem;color:var(--text-muted);margin-top:2px;">Nguồn: RDAP của registry${server ? ` (${esc(server)})` : ''}, địa chỉ máy chủ lấy từ danh sách của IANA.${lookupUrl ? ` Tra cứu đầy đủ trên <a href="${attr(lookupUrl)}" target="_blank" rel="noopener" style="color:var(--accent);">ICANN Lookup</a>.` : ''}</div>`;
+        const info = (message) => `<div style="display:flex;flex-direction:column;gap:8px;">
+                <div class="hash-intel-empty" style="display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-circle-info" style="color:#94a3b8;"></i><span>${message}</span></div>
+                ${credit}
+            </div>`;
+        if (data.found === false) {
+            if (data.reason === 'not_a_domain') return info('RDAP chỉ áp dụng cho tên miền đã đăng ký; giá trị này không phải tên miền (địa chỉ IP, tên chỉ có một nhãn hoặc tên không hợp lệ).');
+            if (data.reason === 'no_rdap_service') {
+                const tld = typeof data.tld === 'string' && /^[a-z0-9-]{2,63}$/.test(data.tld) ? `.${data.tld}` : 'đuôi tên miền này';
+                return info(`Danh sách của IANA chưa có dịch vụ RDAP công khai cho ${esc(tld)} (nhiều đuôi quốc gia như .ru, .cn hay .io chưa có), nên Metis không đọc được thông tin đăng ký của tên miền này. Muốn biết thêm, hãy dùng WHOIS của registry đó.`);
+            }
+            if (data.reason === 'not_registered') {
+                return info(`Registry không có bản ghi cho <b>${esc(registered)}</b>: tên chưa được đăng ký hoặc đã bị xóa. Tên do thuật toán sinh tự động (DGA) thường rơi vào trường hợp này.`);
+            }
+            return renderNoData('Không có dữ liệu RDAP');
+        }
+        if (data.found !== true) return renderNoData('Không có dữ liệu RDAP');
+
+        const isoRe = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+        const day = (value) => (typeof value === 'string' && isoRe.test(value) ? value.slice(0, 10) : '');
+        const createdMs = typeof data.created === 'string' && isoRe.test(data.created) ? Date.parse(data.created) : NaN;
+        let ageDays = Number.isFinite(createdMs) ? Math.floor((Date.now() - createdMs) / 86400000) : NaN;
+        // Đồng hồ máy khách lệch (đang trước ngày đăng ký) thì tin con số mà backend tính lúc trả lời. Không có ngày đăng ký hợp lệ thì không có tuổi.
+        if (ageDays < 0) ageDays = Number.isInteger(data.age_days) && data.age_days >= 0 ? data.age_days : NaN;
+        const hasAge = Number.isFinite(ageDays);
+        const ageText = (days) => {
+            if (days < 1) return 'đăng ký hôm nay';
+            if (days < 60) return `${days} ngày tuổi`;
+            if (days < 730) return `${Math.round(days / 30)} tháng tuổi`;
+            return `${Math.floor(days / 365)} năm tuổi`;
+        };
+        const ageTone = !hasAge ? '' : (ageDays < 7 ? '#ef4444' : (ageDays < 30 ? '#f97316' : (ageDays < 90 ? '#eab308' : '#94a3b8')));
+        const ageLevel = !hasAge ? '' : (ageDays < 7 ? 'rất mới' : (ageDays < 30 ? 'mới' : (ageDays < 90 ? 'khá mới' : '')));
+        const ageBadge = hasAge
+            ? `<span style="background:${ageTone}22;border:1px solid ${ageTone}66;color:${ageTone};padding:3px 12px;border-radius:20px;font-size:0.78rem;font-weight:700;"><i class="fa-solid fa-calendar-day" style="margin-right:4px;"></i>${ageText(ageDays)}${ageLevel ? ` · ${ageLevel}` : ''}</span>`
+            : '';
+        const expiresMs = typeof data.expires === 'string' && isoRe.test(data.expires) ? Date.parse(data.expires) : NaN;
+        const pastDue = Number.isFinite(expiresMs) && expiresMs < Date.now();
+
+        const registrar = text(data.registrar, 200);
+        const ianaId = typeof data.registrar_iana_id === 'string' && /^\d{1,8}$/.test(data.registrar_iana_id) ? data.registrar_iana_id : '';
+        const abuseEmail = text(data.abuse_email, 254);
+        const abusePhone = text(data.abuse_phone, 40);
+        const nameservers = Array.isArray(data.nameservers) ? data.nameservers.filter((n) => typeof n === 'string' && n).slice(0, 13) : [];
+        const statuses = Array.isArray(data.status) ? data.status.filter((s) => typeof s === 'string' && s).slice(0, 30) : [];
+        const statusInfo = (s) => (Object.prototype.hasOwnProperty.call(RDAP_STATUS_INFO, s) ? RDAP_STATUS_INFO[s] : null);
+
+        const cell = (label, value) => `<div style="${cellStyle}"><div style="${labelStyle}">${label}</div><div style="${mono}font-size:0.85rem;word-break:break-word;">${value}</div></div>`;
+        const cells = [
+            cell('Ngày đăng ký', day(data.created) ? esc(day(data.created)) : '<span style="color:var(--text-muted);">Registry không công bố</span>'),
+            day(data.expires) ? cell('Hết hạn', `${esc(day(data.expires))}${pastDue ? ' <span style="color:#ef4444;">(đã quá hạn)</span>' : ''}`) : '',
+            day(data.updated) ? cell('Cập nhật gần nhất', esc(day(data.updated))) : '',
+            registrar ? cell('Nhà đăng ký', `${esc(registrar)}${ianaId ? ` <span style="color:var(--text-muted);">IANA ${esc(ianaId)}</span>` : ''}`) : '',
+            (abuseEmail || abusePhone) ? cell('Đầu mối báo lạm dụng', [abuseEmail, abusePhone].filter(Boolean).map(esc).join('<br>')) : '',
+            data.dnssec === true ? cell('DNSSEC', 'Đã ký') : (data.dnssec === false ? cell('DNSSEC', 'Chưa ký') : ''),
+        ].filter(Boolean);
+
+        const askedNote = asked && registered && asked.toLowerCase() !== registered.toLowerCase()
+            ? `<div style="font-size:0.78rem;color:var(--text-muted);">Đã tra <span style="${mono}">${esc(asked)}</span>: RDAP chỉ có dữ liệu ở mức tên miền đăng ký nên Metis hỏi <span style="${mono}">${esc(registered)}</span>.</div>`
+            : '';
+        const chip = (value, extra = '') => `<span ${extra} style="${mono}font-size:0.74rem;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);border-radius:10px;padding:1px 8px;">${esc(value)}</span>`;
+        const nsBlock = nameservers.length
+            ? `<div><div style="${labelStyle}margin-bottom:4px;">Máy chủ tên</div><div style="display:flex;gap:6px;flex-wrap:wrap;">${nameservers.map((n) => chip(n)).join('')}</div></div>`
+            : '';
+        const statusChips = statuses.map((s) => {
+            const known = statusInfo(s);
+            const color = RDAP_STATUS_TONE[known ? known[0] : 'info'];
+            return `<span ${known ? `title="${attr(known[1])}" ` : ''}style="${mono}font-size:0.74rem;color:${color};background:${color}1a;border:1px solid ${color}55;border-radius:10px;padding:1px 8px;">${esc(s)}</span>`;
+        });
+        const statusBlock = statusChips.length
+            ? `<div><div style="${labelStyle}margin-bottom:4px;">Trạng thái đăng ký (EPP)</div><div style="display:flex;gap:6px;flex-wrap:wrap;">${statusChips.join('')}</div></div>`
+            : '';
+        const notes = statuses.map((s) => ({ s, known: statusInfo(s) }))
+            .filter((x) => x.known && (x.known[0] === 'bad' || x.known[0] === 'warn'))
+            .map((x) => `<div style="font-size:0.78rem;color:${RDAP_STATUS_TONE[x.known[0]]};"><b>${esc(x.s)}</b>: ${esc(x.known[1])}.</div>`);
+        if (hasAge) notes.push('<div style="font-size:0.78rem;color:var(--text-muted);">Tuổi tên miền chỉ là ngữ cảnh: tên miền mới đáng chú ý hơn, nhưng tên miền cũ vẫn có thể đã bị chiếm quyền hoặc dùng vào việc xấu.</div>');
+        else notes.push('<div style="font-size:0.78rem;color:var(--text-muted);">Registry không công bố ngày đăng ký của tên này (thường gặp ở một số đuôi quốc gia và với hậu tố như co.uk) nên không tính được tuổi.</div>');
+
+        return `<div style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <span style="${mono}font-size:1rem;font-weight:700;color:var(--text-main);word-break:break-all;">${esc(registered || asked)}</span>
+                ${ageBadge}
+            </div>
+            ${askedNote}
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;">${cells.join('')}</div>
+            ${nsBlock}
+            ${statusBlock}
+            ${notes.join('')}
             ${credit}
         </div>`;
     };
@@ -54363,6 +54505,11 @@ const renderVtExtendedInfo = (data) => {
 
 
 
+
+        if (data.rdap) {
+            hasData = true;
+            wrapper.appendChild(createIntelCard('RDAP · Đăng ký tên miền', 'fa-solid fa-id-card', renderRdap(data.rdap)));
+        }
 
         if (data.crtsh) {
 

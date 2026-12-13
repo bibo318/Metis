@@ -12,6 +12,7 @@ Where a feature has an API route, the route is named so that you can call it wit
 - [Known files (CIRCL hashlookup)](#known-files-circl-hashlookup)
 - [Known-bad hashes (Team Cymru MHR)](#known-bad-hashes-team-cymru-mhr)
 - [Internet exposure (Shodan InternetDB)](#internet-exposure-shodan-internetdb)
+- [Domain registration (RDAP)](#domain-registration-rdap)
 - [Sightings (seen in your network)](#sightings-seen-in-your-network)
 - [Bulk lookup](#bulk-lookup)
 - [AI triage of one indicator](#ai-triage-of-one-indicator)
@@ -25,7 +26,7 @@ Before running a lookup, analysts can choose which intelligence providers to que
 
 ![IOC Search: indicator type tabs, source selector and the lookup box](screenshots/ioc-search.png)
 
-For IPs, domains, URLs and hashes, a **verdict banner** above the cards summarises what the answering sources reported (Feodo Tracker, ThreatFox, VirusTotal, AbuseIPDB, GreyNoise, Criminal IP, MalwareBazaar, URLhaus, CIRCL hashlookup and Team Cymru MHR, each only for the indicator types it supports). It is a transparent heuristic, not a provider conclusion: every signal is listed under *Chi tiết tín hiệu* with its own weight, independent sources combine as `1 - Π(1 - p)` so a silent or failed source never dilutes a strong hit, and a listing on a hard source (a Feodo C2, a ThreatFox match at 75% confidence or more, MalwareBazaar, an online URLhaus entry) is enough for *Độc hại*. *Chưa thấy dấu hiệu* needs at least two answering sources and is never presented as benign. The score is capped at 0.99, failed sources are shown but not counted, and the banner pre-selects the verdict in the STIX export box (you can still change it).
+For IPs, domains, URLs and hashes, a **verdict banner** above the cards summarises what the answering sources reported (Feodo Tracker, ThreatFox, VirusTotal, AbuseIPDB, GreyNoise, Criminal IP, MalwareBazaar, URLhaus, CIRCL hashlookup, Team Cymru MHR and RDAP, each only for the indicator types it supports). It is a transparent heuristic, not a provider conclusion: every signal is listed under *Chi tiết tín hiệu* with its own weight, independent sources combine as `1 - Π(1 - p)` so a silent or failed source never dilutes a strong hit, and a listing on a hard source (a Feodo C2, a ThreatFox match at 75% confidence or more, MalwareBazaar, an online URLhaus entry) is enough for *Độc hại*. *Chưa thấy dấu hiệu* needs at least two answering sources and is never presented as benign. The score is capped at 0.99, failed sources are shown but not counted, and the banner pre-selects the verdict in the STIX export box (you can still change it).
 
 ![Verdict banner, seen-in-your-network bar and AI analysis bar for a documentation IP address](screenshots/ioc-verdict.png)
 
@@ -140,6 +141,27 @@ What to keep in mind when reading the card:
 - **The CVE list is a guess from banners.** Shodan matches the software version it saw against known CVEs; a distribution that back-ports fixes (most Linux distributions do) can still be listed, so a CVE here is a lead to verify, not proof that the host is exploitable. Metis sorts the list with data it already has locally and makes no extra request: CVEs in the CISA Known Exploited Vulnerabilities catalogue first (with a *ransomware* label when CISA records ransomware use), then by EPSS score, then newest first. Until that local data has loaded, the card says it has not cross-checked instead of claiming that no CVE is exploited.
 - **Host names can belong to someone else.** They come from DNS records that point at the address, and a domain can point at an address it does not own (or an address can move between customers and keep old names), so the card lists the names with a reminder instead of presenting them as the owner of the address.
 - **Licence.** InternetDB is free for non-commercial use; Shodan asks for an enterprise licence from anyone who uses it to make money. The card says so, and the data is attributed to Shodan. If your organisation falls on the commercial side, leave the source unticked or get the licence.
+
+## Domain registration (RDAP)
+
+For domains, the *RDAP (domain registration)* source asks the registry of the domain's top-level domain when the name was registered, through which registrar, and in what state it is now. It needs no API key and is listed with the other domain sources, so you pick it on the search page like any of them (untick *RDAP (domain registration)* to leave it out). RDAP is the successor of WHOIS: every registry runs its own public server, and Metis finds the right one in the [IANA RDAP bootstrap file](https://data.iana.org/rdap/dns.json), fetched over HTTPS and kept for 24 hours. The domain name is sent to that registry server (for example `rdap.verisign.com` for `.com`) and nowhere else. A subdomain is looked up as the domain that was registered: `www.example.com` asks for `example.com`, and `www.bbc.co.uk` for `bbc.co.uk`.
+
+```bash
+curl -X POST http://127.0.0.1:9999/api/query/domain \
+  -H "Content-Type: application/json" \
+  -d '{"indicator": "example.com", "sources": ["rdap"]}'
+```
+
+The answer is under the `rdap` key: `found`, `registered_domain`, `rdap_server`, `created`, `expires` and `updated` (UTC, ISO 8601; empty when the registry publishes none), `age_days` (counted when the answer is given, not when it was cached), `status` (EPP status codes such as `client transfer prohibited`), `registrar` with its `registrar_iana_id`, the registrar's `abuse_email` and `abuse_phone`, `nameservers`, `dnssec`, and a `service_url` that opens the name on ICANN Lookup. A name the registry has no record for returns `found: false` with `reason: "not_registered"`; a top-level domain without a public RDAP service returns `reason: "no_rdap_service"`; a value that is not a domain name returns `reason: "not_a_domain"`. None of these is an error: `error` is kept for a registry that fails or answers something that is not a registration record.
+
+What to keep in mind when reading the card:
+
+- **A young domain is a hint, not a verdict.** Newly registered domains are common in phishing and command-and-control infrastructure, but plenty of legitimate domains are young too. In the verdict banner a domain under 7 days old is a signal of weight 0.30, under 30 days 0.20 and under 90 days 0.10. It is never a *hard* signal, so on its own it reads *Tín hiệu yếu*; another source has to agree before the banner reaches *Đáng ngờ*. The card's age badge uses the same three limits.
+- **An old domain proves nothing.** Attackers buy aged domains, or take over a legitimate site, precisely to get past new-domain filters, so a source that shows an old date is listed in the details but never counted as one that found nothing: RDAP cannot move the banner towards *Chưa thấy dấu hiệu*. A name that expired and was registered again shows the date of the new registration. A name the registry does not know can be an unused, algorithmically generated name, so it counts for nothing either way.
+- **Not every top-level domain has RDAP.** At the time of writing the IANA list has no entry for many country-code domains (`.ru`, `.cn`, `.io`, `.de` and `.vn`, among others); the card says so instead of showing an empty result. Some registries publish no registration date for a name (the suffix `co.uk` itself, `.de`), in which case there is no age.
+- **The owner is not shown.** Registries redact the registrant under data-protection rules, and Metis does not read that part of the record. The only contact on the card is the registrar's abuse contact, as plain text.
+- **Status codes worth reading.** `client hold` and `server hold` mean the name was suspended and no longer resolves (registrars do this after abuse reports, but also for non-payment); `pending delete` and `redemption period` mean it is about to be released; `add period` appears in the first days after registration. Locks against transfer, update and deletion are normal on healthy domains and are shown dimmed. The banner mentions a hold in the text of the signal but does not score it.
+- **Limits.** Some registries limit or refuse automated requests; the card then shows the HTTP status as an error, and an error is never cached. A found record is kept for 6 hours and a *no record* answer for 30 minutes. Metis does not follow redirects, only talks to `https` servers listed by IANA, and refuses a registry address that points to a private network.
 
 ## Sightings (seen in your network)
 
