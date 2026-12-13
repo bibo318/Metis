@@ -27,14 +27,52 @@ const oneLine = (prefix) => {
 
 const KPI_SOURCE = extract('    function homeKpiValues(intel, sw) {', '    }');
 const TOP_SOURCE = extract('    function homeTopCvesHtml(priorityCves) {', '    }');
+const LABEL_SOURCE = extract('    function homeUpdatedLabel(intel, now) {', '    }');
 const SOURCE = [
     extract('function escapeHtml(str) {', '}'),
     oneLine('    const homeCount = '),
     KPI_SOURCE,
     extract('    function homeKpiHtml(k) {', '    }'),
     TOP_SOURCE,
+    LABEL_SOURCE,
 ].join('\n');
-const api = new Function(`${SOURCE}\nreturn { homeCount, homeKpiValues, homeKpiHtml, homeTopCvesHtml };`)();
+const api = new Function(`${SOURCE}\nreturn { homeCount, homeKpiValues, homeKpiHtml, homeTopCvesHtml, homeUpdatedLabel };`)();
+
+// Gộp lời gọi tải: hàm thật renderHomeDashboard chạy với loadHomeDashboard và bindHomeDashboardRefresh giả. Mỗi bài dựng một bản mới để trạng thái homeDashLoad không dính sang bài khác.
+const LOAD_SOURCE = [
+    oneLine('    let homeDashLoad = null;'),
+    extract('    function renderHomeDashboard(fresh = false) {', '    }'),
+].join('\n');
+const BIND_SOURCE = extract('    function bindHomeDashboardRefresh() {', '    }');
+const constant = (name) => new Function(`${oneLine(`    const ${name} = `)}\nreturn ${name};`)();
+const SNAPSHOT_MAX_AGE = constant('HOME_SNAPSHOT_MAX_AGE');
+const REFRESH_MS = constant('HOME_REFRESH_MS');
+function makeLoader() {
+    const loads = []; // mỗi lần tải thật: { fresh, resolve, reject }
+    let binds = 0;
+    const fakeLoad = (fresh) => new Promise((resolve, reject) => { loads.push({ fresh, resolve, reject }); });
+    const { renderHomeDashboard } = new Function('loadHomeDashboard', 'bindHomeDashboardRefresh', `${LOAD_SOURCE}\nreturn { renderHomeDashboard };`)(fakeLoad, () => { binds += 1; });
+    return { render: renderHomeDashboard, loads, binds: () => binds };
+}
+// Cho mọi vi tác vụ đang chờ chạy hết (lời gọi loadHomeDashboard nằm sau một .then nên không chạy đồng bộ).
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+// Hẹn giờ và nút làm mới: bindHomeDashboardRefresh thật chạy với window, document, setInterval giả. pane = số hình chữ nhật mà getClientRects() của khung Trang chủ trả về (0 = đang ẩn, null = không có phần tử).
+function makeBinder() {
+    const timers = [];
+    const listeners = [];
+    const calls = [];
+    const win = {};
+    const doc = {
+        visibilityState: 'visible',
+        pane: 1,
+        getElementById: (id) => (id === 'mantis-home-pane' && doc.pane !== null ? { getClientRects: () => ({ length: doc.pane }) } : null),
+        addEventListener: (type, fn) => listeners.push({ type, fn }),
+    };
+    const fakeInterval = (fn, ms) => { timers.push({ fn, ms }); return timers.length; };
+    const { bindHomeDashboardRefresh } = new Function('window', 'document', 'setInterval', 'renderHomeDashboard', 'HOME_REFRESH_MS', `${BIND_SOURCE}\nreturn { bindHomeDashboardRefresh };`)(
+        win, doc, fakeInterval, (...args) => calls.push(args), REFRESH_MS);
+    return { bind: bindHomeDashboardRefresh, timers, listeners, calls, doc };
+}
 
 const has = (html, needle) => assert.ok(html.includes(needle), `thiếu: ${needle}\n${html}`);
 const lacks = (html, needle) => assert.ok(!html.includes(needle), `thừa: ${needle}\n${html}`);
@@ -67,6 +105,8 @@ test('giao diện chỉ đọc các trường mà backend thật sự gửi', ()
     for (const key of readKeys(KPI_SOURCE, 'stats')) assert.ok(statsBlock.includes(`"${key}":`), `stats.${key} không có trong khối stats của backend`);
     const dashboardKeys = BACKEND.slice(BACKEND.indexOf('def build_dashboard'));
     for (const key of readKeys(KPI_SOURCE, 'intel')) assert.ok(dashboardKeys.includes(`"${key}":`), `intel.${key} không có trong kết quả build_dashboard`);
+    assert.deepStrictEqual(readKeys(LABEL_SOURCE, 'intel'), ['generated_at'], 'nhãn giờ chỉ đọc generated_at');
+    assert.ok(dashboardKeys.includes('"generated_at": _now().isoformat()'), 'generated_at của build_dashboard là giờ dựng (ISO, UTC)');
     const rowBlock = BACKEND.slice(BACKEND.indexOf('def priority_cves'), BACKEND.indexOf('def correlations'));
     for (const key of [...readKeys(KPI_SOURCE, 'c'), ...readKeys(TOP_SOURCE, 'c')]) assert.ok(rowBlock.includes(`"${key}"`), `c.${key} không có trong dòng CVE ưu tiên của backend`);
     const healthBlock = BACKEND.slice(BACKEND.indexOf('def _health_item'), BACKEND.indexOf('def source_health'));
@@ -78,11 +118,25 @@ test('giao diện chỉ đọc các trường mà backend thật sự gửi', ()
 test('yêu cầu gửi đúng tên trường của TodaysIntelRequest: `range`, không phải `range_mode` (tên lạ bị backend bỏ qua)', () => {
     const MAIN = fs.readFileSync(path.join(ROOT, 'backend', 'main.py'), 'utf8');
     const model = MAIN.slice(MAIN.indexOf('class TodaysIntelRequest(BaseModel):'));
-    assert.ok(/\n    range: str = "today"\n/.test(model.slice(0, model.indexOf('\nclass ', 10))), 'backend phải có trường range mặc định "today"');
+    const fields = model.slice(0, model.indexOf('\nclass ', 10));
+    assert.ok(/\n    range: str = "today"\n/.test(fields), 'backend phải có trường range mặc định "today"');
     const calls = lines.filter((l) => l.includes("getJson('/api/todays-intelligence'"));
     assert.strictEqual(calls.length, 1);
-    assert.ok(calls[0].includes("JSON.stringify({ range: 'today' })"), calls[0]);
+    assert.ok(calls[0].includes("JSON.stringify({ range: 'today', max_age: fresh ? 0 : HOME_SNAPSHOT_MAX_AGE })"), calls[0]);
     assert.ok(!calls[0].includes('range_mode'), calls[0]);
+    // Mọi khóa giao diện gửi đều phải là trường có thật của mô hình: Pydantic lặng lẽ bỏ qua khóa lạ nên sai tên chỉ lộ ra khi số liệu sai.
+    const sent = [...calls[0].match(/JSON\.stringify\(\{([^}]*)\}\)/)[1].matchAll(/(?:^|,)\s*([A-Za-z_]+):/g)].map((m) => m[1]);
+    assert.deepStrictEqual(sent, ['range', 'max_age']);
+    for (const key of sent) assert.ok(new RegExp(`\\n    ${key}: `).test(fields), `TodaysIntelRequest không có trường ${key}`);
+    assert.ok(/\n    max_age: Optional\[int\] = Field\(default=None, ge=0\)/.test(fields), 'max_age phải không âm và mặc định None (None = hành vi cũ: luôn dựng mới)');
+});
+
+test('thời hạn dùng lại bản dựng: ngắn hơn chu kỳ hẹn giờ (hẹn giờ luôn dựng mới) và không vượt trần của máy chủ', () => {
+    const cap = Number(BACKEND.match(/\nDASH_CACHE_MAX_AGE = (\d+)\n/)[1]);
+    assert.ok(SNAPSHOT_MAX_AGE > 0, 'bằng 0 thì Trang chủ không bao giờ dùng lại bản của người khác');
+    assert.ok(SNAPSHOT_MAX_AGE * 1000 < REFRESH_MS, `bản dựng ${SNAPSHOT_MAX_AGE}s phải cũ hơn chu kỳ ${REFRESH_MS / 1000}s, nếu không lần hẹn giờ kế tiếp lại nhận đúng bản cũ`);
+    assert.ok(SNAPSHOT_MAX_AGE <= cap, `máy chủ cắt max_age ở ${cap}s nên giao diện không nên xin nhiều hơn`);
+    assert.strictEqual(REFRESH_MS, 5 * 60 * 1000, 'tài liệu (docs/features.md) hứa làm mới mỗi năm phút; đổi chu kỳ thì sửa cả tài liệu');
 });
 
 test('dữ liệu thật của backend ra đúng số trên từng ô', () => {
@@ -323,4 +377,165 @@ test('dòng hỏng nằm ở đầu danh sách không làm bảng mất dòng: v
     has(html, 'CVE-2026-0001');
     has(html, 'CVE-2026-0005');
     lacks(html, 'CVE-2026-0006');
+});
+
+// ── Giờ cập nhật và gộp lời gọi tải (renderHomeDashboard) ──────────────────────────────────────────────────────────────────────────────────────────
+
+test('nhãn giờ cập nhật lấy giờ dựng của dữ liệu (generated_at), không phải giờ của trình duyệt', () => {
+    const at = (h, m) => new Date(2026, 11, 13, h, m);
+    const now = at(14, 7);
+    assert.strictEqual(api.homeUpdatedLabel({ generated_at: at(7, 30).toISOString() }, now), 'Cập nhật: 7:30');
+    assert.strictEqual(api.homeUpdatedLabel({ generated_at: at(7, 5).toISOString() }, now), 'Cập nhật: 7:05', 'phút luôn đủ hai chữ số, giờ không đệm số 0');
+    assert.strictEqual(api.homeUpdatedLabel({ generated_at: at(0, 0).toISOString() }, now), 'Cập nhật: 0:00');
+    assert.strictEqual(api.homeUpdatedLabel({ generated_at: at(23, 59).toISOString() }, now), 'Cập nhật: 23:59');
+});
+
+test('thiếu hoặc hỏng generated_at thì dùng giờ hiện tại, không bao giờ in "NaN"', () => {
+    const now = new Date(2026, 11, 13, 9, 5);
+    for (const bad of [undefined, null, '', 'not a date', '2026-13-45T99:99:99Z', 1765616400000, 0, true, {}, [], ['2026-12-13T07:30:00Z']]) {
+        assert.strictEqual(api.homeUpdatedLabel({ generated_at: bad }, now), 'Cập nhật: 9:05', JSON.stringify(bad));
+    }
+    assert.strictEqual(api.homeUpdatedLabel({}, now), 'Cập nhật: 9:05');
+    assert.strictEqual(api.homeUpdatedLabel({ stats: {} }, now), 'Cập nhật: 9:05');
+});
+
+test('không có dữ liệu hợp lệ thì báo không tải được, kể cả khi gói trong mảng', () => {
+    const now = new Date(2026, 11, 13, 9, 5);
+    for (const bad of [null, undefined, [], 'text', 5, true, [{ generated_at: '2026-12-13T07:30:00Z' }]]) {
+        assert.strictEqual(api.homeUpdatedLabel(bad, now), 'Không tải được dữ liệu tình báo', JSON.stringify(bad));
+    }
+});
+
+test('gộp lời gọi tải: lời gọi thường trong lúc đang tải dùng chung một lần tải, xong rồi thì lần sau tải lại', async () => {
+    const h = makeLoader();
+    const first = h.render();
+    const second = h.render();
+    assert.strictEqual(second, first, 'cùng một promise');
+    await settle();
+    assert.deepStrictEqual(h.loads.map((l) => l.fresh), [false], 'mặc định không đòi bản mới, và chỉ tải một lần');
+    h.loads[0].resolve();
+    await first;
+    const third = h.render();
+    assert.notStrictEqual(third, first);
+    await settle();
+    assert.deepStrictEqual(h.loads.map((l) => l.fresh), [false, false]);
+    h.loads[1].resolve();
+    await third;
+});
+
+test('gộp lời gọi tải: đòi bản mới khi đang tải bản thường thì chờ nó xong rồi tải đúng một lần nữa, dù bấm nhiều lần', async () => {
+    const h = makeLoader();
+    const normal = h.render();
+    await settle();
+    const clicks = [h.render(true), h.render(true), h.render(true)];
+    assert.strictEqual(clicks[1], clicks[0]);
+    assert.strictEqual(clicks[2], clicks[0]);
+    assert.notStrictEqual(clicks[0], normal);
+    await settle();
+    assert.strictEqual(h.loads.length, 1, 'lần tải đòi mới chưa bắt đầu khi lần tải trước chưa xong');
+    h.loads[0].resolve();
+    await normal;
+    await settle();
+    assert.deepStrictEqual(h.loads.map((l) => l.fresh), [false, true]);
+    h.loads[1].resolve();
+    await clicks[0];
+    assert.strictEqual(h.loads.length, 2, 'ba lần bấm chỉ tốn một lần tải');
+});
+
+test('gộp lời gọi tải: lời gọi thường khi đã có lần tải đòi mới (đang chờ hay đang chạy) thì dùng chung lần tải mới đó', async () => {
+    const h = makeLoader();
+    const normal = h.render();
+    await settle();
+    const fresh = h.render(true);
+    assert.strictEqual(h.render(), fresh, 'hẹn giờ bắn đúng lúc đang chờ nối tiếp: không mở thêm lần tải thứ ba');
+    h.loads[0].resolve();
+    await normal;
+    await settle();
+    assert.strictEqual(h.render(), fresh, 'lần tải mới đang chạy thì lời gọi thường vẫn dùng chung');
+    h.loads[1].resolve();
+    await fresh;
+    assert.deepStrictEqual(h.loads.map((l) => l.fresh), [false, true]);
+});
+
+test('gộp lời gọi tải: lần tải lỗi không làm kẹt, lần nối tiếp và các lần sau vẫn chạy', async () => {
+    const h = makeLoader();
+    const failing = h.render();
+    await settle();
+    const chained = h.render(true);
+    h.loads[0].reject(new Error('mạng đứt'));
+    await assert.rejects(failing, /mạng đứt/);
+    await settle();
+    assert.strictEqual(h.loads.length, 2, 'lần tải nối tiếp vẫn bắt đầu dù lần trước lỗi');
+    h.loads[1].resolve();
+    await chained;
+    const again = h.render();
+    await settle();
+    assert.strictEqual(h.loads.length, 3);
+    h.loads[2].reject(new Error('lại lỗi'));
+    await assert.rejects(again, /lại lỗi/);
+    const afterFail = h.render();
+    assert.notStrictEqual(afterFail, again, 'lần tải lỗi phải nhả chỗ');
+    await settle();
+    assert.strictEqual(h.loads.length, 4);
+    h.loads[3].resolve();
+    await afterFail;
+});
+
+test('hẹn giờ và nút làm mới được gắn ngay ở lời gọi đầu tiên, không đợi lần tải đầu xong', async () => {
+    const h = makeLoader();
+    const first = h.render();
+    assert.strictEqual(h.binds(), 1, 'gắn đồng bộ: bấm làm mới lúc đang tải lần đầu phải có tác dụng');
+    assert.strictEqual(h.loads.length, 0, 'lúc này lần tải thật chưa bắt đầu');
+    await settle();
+    h.loads[0].resolve();
+    await first;
+});
+
+test('gắn hẹn giờ và trình nghe bấm đúng một lần dù renderHomeDashboard được gọi nhiều lần', () => {
+    const b = makeBinder();
+    b.bind(); b.bind(); b.bind();
+    assert.strictEqual(b.timers.length, 1, 'mỗi lời gọi thêm một hẹn giờ thì tải lặp theo cấp số nhân');
+    assert.strictEqual(b.timers[0].ms, REFRESH_MS);
+    assert.deepStrictEqual(b.listeners.map((l) => l.type), ['click'], 'chỉ một trình nghe bấm, ủy quyền ở document');
+});
+
+test('hẹn giờ chỉ tải khi tab đang được xem và khung Trang chủ có hiện trên màn hình', () => {
+    const b = makeBinder();
+    b.bind();
+    const fire = () => b.timers[0].fn();
+    fire();
+    assert.deepStrictEqual(b.calls, [[]], 'lần tải thường: không đòi bản mới (đối số rỗng)');
+    b.doc.visibilityState = 'hidden'; fire();
+    assert.strictEqual(b.calls.length, 1, 'tab trình duyệt bị ẩn');
+    b.doc.visibilityState = 'visible'; b.doc.pane = 0; fire();
+    assert.strictEqual(b.calls.length, 1, 'khung Trang chủ đang ẩn (không có hình chữ nhật nào)');
+    b.doc.pane = null; fire();
+    assert.strictEqual(b.calls.length, 1, 'không có khung Trang chủ');
+    b.doc.visibilityState = 'prerender'; b.doc.pane = 2; fire();
+    assert.strictEqual(b.calls.length, 2, 'chỉ trạng thái "hidden" mới chặn');
+});
+
+test('nút làm mới (bắt sự kiện ở document) đòi bản mới, bấm chỗ khác thì không làm gì', () => {
+    const b = makeBinder();
+    b.bind();
+    const click = (matches) => b.listeners[0].fn({ target: { closest: (selector) => (matches.includes(selector) ? {} : null) } });
+    click(['#home-dash-refresh-btn']);
+    assert.deepStrictEqual(b.calls, [[true]]);
+    click(['#something-else']);
+    click([]);
+    assert.strictEqual(b.calls.length, 1);
+});
+
+test('giờ cập nhật hiển thị theo múi giờ của người xem (backend gửi UTC)', () => {
+    const before = process.env.TZ;
+    try {
+        process.env.TZ = 'Asia/Ho_Chi_Minh';
+        const now = new Date('2026-12-13T02:00:00Z');
+        assert.strictEqual(new Date('2026-12-13T07:30:00Z').getHours(), 14, 'môi trường test không đổi được múi giờ');
+        assert.strictEqual(api.homeUpdatedLabel({ generated_at: '2026-12-13T07:30:00Z' }, now), 'Cập nhật: 14:30');
+        assert.strictEqual(api.homeUpdatedLabel({ generated_at: '2026-12-13T17:05:00Z' }, now), 'Cập nhật: 0:05', 'qua nửa đêm theo giờ địa phương');
+        assert.strictEqual(api.homeUpdatedLabel({}, now), 'Cập nhật: 9:00', 'không có generated_at thì giờ hiện tại, cũng theo giờ địa phương');
+    } finally {
+        if (before === undefined) delete process.env.TZ; else process.env.TZ = before;
+    }
 });

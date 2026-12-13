@@ -6,17 +6,19 @@ actor/malware mentions inferred from today's CTI text.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+import threading
 import time
 import csv
 import io
 import xml.etree.ElementTree as ET
-from collections import Counter
+from collections import Counter, OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
 import feedparser
 import requests
@@ -1714,6 +1716,65 @@ def build_dashboard(rwlive_key: str = "", limit: int = 12, filters: Dict[str, An
         "health": health,
         "seeds": seeds,
     }
+
+
+# ── Bộ nhớ đệm tùy chọn cho build_dashboard ────────────────────────────────────
+# build_dashboard hỏi khoảng 15 nguồn ngoài mỗi lần (mỗi nguồn tối đa 25 giây) và không tự nhớ gì; Trang chủ làm mới nhiều lần nên gọi qua hàm dưới đây.
+# max_age: None = không đụng bộ nhớ đệm (hành vi cũ, mọi nơi gọi khác giữ nguyên); 0 = luôn dựng mới rồi lưu (nút "Làm mới"); > 0 = dùng bản đã lưu nếu
+# không cũ hơn max_age giây (tối đa DASH_CACHE_MAX_AGE). Khóa của mục gồm giới hạn, bộ lọc và dấu vân tay của các khóa API gửi kèm: hai người dùng khóa
+# khác nhau không bao giờ nhận kết quả của nhau (yêu cầu không có khóa, như Trang chủ, dùng chung một mục vì chỉ chứa dữ liệu toàn cục).
+DASH_CACHE_MAX_AGE = 1800
+DASH_CACHE_ENTRIES = 16
+_DASH_CACHE: "OrderedDict[str, Tuple[float, Dict[str, Any]]]" = OrderedDict()
+_DASH_BUILDING: Dict[str, threading.Lock] = {}
+_DASH_GUARD = threading.Lock()
+
+
+def _dash_cache_key(rwlive_key: str, limit: int, filters: Dict[str, Any], keys: Dict[str, str]) -> str:
+    secrets = sorted((str(name), str(value).strip()) for name, value in {**(keys or {}), "rwlive_key": rwlive_key}.items() if str(value or "").strip())
+    fingerprint = hashlib.sha256(json.dumps(secrets, ensure_ascii=True).encode("utf-8")).hexdigest()[:24]
+    shape = json.dumps({"limit": limit, "filters": {str(name): str(value or "") for name, value in sorted((filters or {}).items())}}, sort_keys=True, ensure_ascii=True)
+    return f"{shape}|{fingerprint}"
+
+
+def build_dashboard_cached(max_age: Optional[int], rwlive_key: str = "", limit: int = 12, filters: Dict[str, Any] | None = None,
+                           keys: Dict[str, str] | None = None) -> Dict[str, Any]:
+    """build_dashboard có bộ nhớ đệm tùy chọn (xem ghi chú phía trên). Nhiều yêu cầu cùng khóa đến khi một bản đang được dựng thì chờ bản đó thay vì dựng thêm.
+    Lỗi không bao giờ được lưu: yêu cầu kế tiếp dựng lại."""
+    if max_age is None:
+        return build_dashboard(rwlive_key=rwlive_key, limit=limit, filters=filters, keys=keys)
+    wanted = max(0, min(int(max_age), DASH_CACHE_MAX_AGE))
+    key = _dash_cache_key(rwlive_key, limit, filters or {}, keys or {})
+    arrived = time.monotonic()
+
+    def usable(entry: Optional[Tuple[float, Dict[str, Any]]]) -> bool:
+        # Bản dựng xong sau lúc yêu cầu này đến (ta đã chờ nó) luôn dùng được, kể cả khi max_age = 0.
+        return bool(entry) and (entry[0] >= arrived or (wanted > 0 and time.monotonic() - entry[0] <= wanted))
+
+    with _DASH_GUARD:
+        entry = _DASH_CACHE.get(key)
+        if entry and usable(entry):
+            _DASH_CACHE.move_to_end(key)
+            return entry[1]
+        lock = _DASH_BUILDING.setdefault(key, threading.Lock())
+    try:
+        with lock:
+            with _DASH_GUARD:
+                entry = _DASH_CACHE.get(key)
+                if entry and usable(entry):
+                    _DASH_CACHE.move_to_end(key)
+                    return entry[1]
+            data = build_dashboard(rwlive_key=rwlive_key, limit=limit, filters=filters, keys=keys)
+            with _DASH_GUARD:
+                _DASH_CACHE[key] = (time.monotonic(), data)
+                _DASH_CACHE.move_to_end(key)
+                while len(_DASH_CACHE) > DASH_CACHE_ENTRIES:
+                    _DASH_CACHE.popitem(last=False)
+            return data
+    finally:
+        with _DASH_GUARD:
+            if _DASH_BUILDING.get(key) is lock:
+                del _DASH_BUILDING[key]  # khóa chỉ cần trong lúc dựng: số khóa luôn bị chặn bởi số yêu cầu đang chạy, dù dựng thành công hay lỗi
 
 
 _LANE_BASE_KEYS = {"name", "configured", "total", "items", "error", "note"}

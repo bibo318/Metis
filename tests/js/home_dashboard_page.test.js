@@ -32,7 +32,7 @@ const INTEL = {
 };
 const SW_TOTALS = { CRITICAL: 7, HIGH: 21 };
 
-// opts.intel(attempt) → { status, body } ; opts.sw(severity, attempt) → { status, body }.
+// opts.intel(attempt) → { status, body } ; opts.sw(severity, attempt) → { status, body } ; opts.clock: đồng hồ giả tua được ; opts.early: trả về khi yêu cầu đầu đã đi, không đợi vẽ xong.
 // Kết quả còn có thể là { abort: true } (ngắt kết nối, fetch bị từ chối), { raw: '...' } (thân trả về nguyên văn, dùng cho JSON hỏng) hoặc { delay: ms } (trả chậm).
 async function openHome(t, opts = {}) {
     const pw = loadPlaywright();
@@ -47,7 +47,9 @@ async function openHome(t, opts = {}) {
     try {
         const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, timezoneId: 'UTC' });
         const page = await context.newPage();
-        await page.clock.setFixedTime(new Date('2026-12-13T09:05:00Z')); // giờ 1 chữ số, phút có số 0 đứng đầu: ép kiểm cả hai cách định dạng
+        // Giờ 1 chữ số, phút có số 0 đứng đầu: ép kiểm cả hai cách định dạng. Mặc định đóng băng giờ; opts.clock đặt đồng hồ giả có thể tua (page.clock.fastForward) cho bài hẹn giờ.
+        if (opts.clock) await page.clock.install({ time: new Date('2026-12-13T09:05:00Z') });
+        else await page.clock.setFixedTime(new Date('2026-12-13T09:05:00Z'));
         const errors = [];
         const calls = [];
         page.on('pageerror', (e) => errors.push(String(e).split('\n')[0]));
@@ -82,7 +84,14 @@ async function openHome(t, opts = {}) {
             return route.fulfill({ status: 200, contentType: TYPES[path.extname(file)] || 'application/octet-stream', body: fs.readFileSync(file) });
         });
         await page.goto(`${ORIGIN}/`);
-        await page.waitForFunction(() => document.querySelectorAll('#home-kpi-grid .home-kpi-tile').length > 0, null, { timeout: 20000 });
+        if (opts.early) {
+            // Không đợi lần tải đầu xong (bài bấm làm mới lúc nó còn chậm): chỉ đợi tới khi yêu cầu tình báo đầu tiên đã đi.
+            for (let i = 0; i < 800 && !calls.some((c) => c.kind === 'intel'); i += 1) await sleep(25);
+            assert.ok(calls.some((c) => c.kind === 'intel'), 'Trang chủ phải gọi /api/todays-intelligence ngay khi mở');
+        } else {
+            // Ô giữ chỗ "Đang tải..." trong index.html cũng là .home-kpi-tile, nên phải đợi ô có số (.home-kpi-num) thì mới là dữ liệu đã vẽ.
+            await page.waitForFunction(() => document.querySelectorAll('#home-kpi-grid .home-kpi-num').length > 0, null, { timeout: 20000 });
+        }
         const read = () => page.evaluate(() => ({
             tiles: [...document.querySelectorAll('#home-kpi-grid .home-kpi-tile')].map((el) => ({
                 cls: el.className.replace('home-kpi-tile', '').trim(), num: el.querySelector('.home-kpi-num').textContent, label: el.querySelector('.home-kpi-label').textContent, title: el.title,
@@ -127,7 +136,7 @@ test('dải KPI và bảng CVE ưu tiên hiện đúng số liệu backend gửi
         const intelCalls = env.calls.filter((c) => c.kind === 'intel');
         assert.strictEqual(intelCalls.length, 1);
         assert.strictEqual(intelCalls[0].method, 'POST');
-        assert.deepStrictEqual(JSON.parse(intelCalls[0].body), { range: 'today' });
+        assert.deepStrictEqual(JSON.parse(intelCalls[0].body), { range: 'today', max_age: 240 }, 'lần tải thường cho máy chủ dùng lại bản dựng không quá 4 phút');
         assert.strictEqual(intelCalls[0].headers['content-type'], 'application/json', 'backend chỉ đọc thân JSON khi có Content-Type này');
         assert.strictEqual(state.visible, true, 'bảng điều khiển phải hiện ra (không còn display:none)');
         assert.ok(state.tileBoxes.length === 9 && state.tileBoxes.every(([w, h]) => w > 50 && h > 30), `ô KPI có kích thước thật: ${JSON.stringify(state.tileBoxes)}`);
@@ -256,7 +265,9 @@ test('nút làm mới gọi lại backend và cập nhật số liệu', { timeo
         const state = await env.read();
         assert.deepStrictEqual(nums(state).slice(0, 4), ['CVE P1=0', 'CVE P2=1', 'Nghi zero-day=0', 'KEV 7 ngày=9']);
         assert.strictEqual(state.rows.length, 3);
-        assert.strictEqual(env.calls.filter((c) => c.kind === 'intel').length, 2);
+        const intelCalls = env.calls.filter((c) => c.kind === 'intel');
+        assert.strictEqual(intelCalls.length, 2);
+        assert.deepStrictEqual(intelCalls.map((c) => JSON.parse(c.body)), [{ range: 'today', max_age: 240 }, { range: 'today', max_age: 0 }], 'nút làm mới đòi bản mới (max_age 0), không dùng lại bản cũ của máy chủ');
         assert.deepStrictEqual(env.errors, []);
     } finally {
         await env.browser.close();
@@ -276,6 +287,99 @@ test('chuỗi độc hại từ backend chỉ hiện dưới dạng văn bản',
         assert.strictEqual(state.rows.length, 1);
         assert.ok(state.rows[0][0].includes('<img'), 'chuỗi nguy hiểm hiện nguyên văn như chữ');
         assert.ok(!/[<>"]/.test(state.links[0].href), state.links[0].href);
+        assert.deepStrictEqual(env.errors, []);
+    } finally {
+        await env.browser.close();
+    }
+});
+
+// ── Làm mới: giờ của dữ liệu, bấm liên tiếp và hẹn giờ 5 phút ──────────────────────────────────────────────────────────────────────────────────
+
+const intelCallsOf = (env) => env.calls.filter((c) => c.kind === 'intel');
+const swCallsOf = (env) => env.calls.filter((c) => c.kind === 'sw');
+// Đợi tới khi số lời gọi tình báo đạt n (tối đa ~5 giây), rồi khẳng định đúng n.
+async function expectIntelCalls(env, n, message) {
+    for (let i = 0; i < 100 && intelCallsOf(env).length < n; i += 1) await sleep(50);
+    assert.strictEqual(intelCallsOf(env).length, n, message);
+}
+// Chờ một lúc để lời gọi thừa (nếu có) kịp tới, rồi khẳng định số lời gọi vẫn là n.
+async function expectNoMoreIntelCalls(env, n, message) {
+    await sleep(700);
+    assert.strictEqual(intelCallsOf(env).length, n, message);
+}
+
+test('dòng trạng thái ghi giờ dựng của dữ liệu (generated_at); thiếu hoặc hỏng thì dùng giờ hiện tại', { timeout: 90000 }, async (t) => {
+    const cases = [
+        ['2026-12-13T07:30:00Z', 'Cập nhật: 7:30'],
+        ['2026-12-13T07:05:00Z', 'Cập nhật: 7:05'],
+        [undefined, 'Cập nhật: 9:05'],
+        ['khong phai ngay', 'Cập nhật: 9:05'],
+    ];
+    for (const [generated_at, expected] of cases) {
+        const env = await openHome(t, { intel: () => ({ body: { ...INTEL, generated_at } }) });
+        if (!env) return;
+        try {
+            assert.strictEqual((await env.read()).status, expected, String(generated_at));
+            assert.deepStrictEqual(env.errors, [], String(generated_at));
+        } finally {
+            await env.browser.close();
+        }
+    }
+});
+
+test('bấm làm mới liên tiếp lúc lần tải đầu còn chậm chỉ tạo đúng một lần tải mới (đòi bản mới)', { timeout: 90000 }, async (t) => {
+    const env = await openHome(t, { early: true, intel: (attempt) => ({ body: INTEL, delay: attempt === 1 ? 1500 : 0 }) });
+    if (!env) return;
+    try {
+        assert.strictEqual(intelCallsOf(env).length, 1, 'mới mở trang: một lần tải đầu, đang chậm');
+        await env.page.evaluate(() => { const btn = document.getElementById('home-dash-refresh-btn'); btn.click(); btn.click(); btn.click(); });
+        await env.page.waitForFunction(() => document.getElementById('home-dash-refresh-status').textContent === 'Cập nhật: 9:05', null, { timeout: 15000 });
+        await expectIntelCalls(env, 2, 'ba lần bấm lúc lần đầu còn đang tải gộp thành một lần tải mới sau nó');
+        await env.page.waitForFunction(() => document.getElementById('home-dash-refresh-status').textContent === 'Cập nhật: 9:05' && document.querySelectorAll('#home-kpi-grid .home-kpi-num').length === 9, null, { timeout: 15000 });
+        await expectNoMoreIntelCalls(env, 2, 'không có lần tải thứ ba');
+        assert.deepStrictEqual(intelCallsOf(env).map((c) => JSON.parse(c.body)), [{ range: 'today', max_age: 240 }, { range: 'today', max_age: 0 }]);
+        assert.strictEqual(swCallsOf(env).length, 4, 'mỗi lần tải gọi Software Watch hai mức (CRITICAL, HIGH)');
+        assert.deepStrictEqual(nums(await env.read()).slice(0, 3), ['CVE P1=2', 'CVE P2=1', 'Nghi zero-day=1']);
+        assert.deepStrictEqual(env.errors, []);
+    } finally {
+        await env.browser.close();
+    }
+});
+
+test('hẹn giờ 5 phút chỉ tải lại khi khung Trang chủ đang hiện và tab trình duyệt đang được xem', { timeout: 120000 }, async (t) => {
+    const env = await openHome(t, { clock: true });
+    if (!env) return;
+    try {
+        const tick = () => env.page.clock.fastForward('05:01');
+        const homeVisible = () => env.page.evaluate(() => document.getElementById('mantis-home-pane').getClientRects().length > 0);
+        assert.strictEqual(await homeVisible(), true);
+        assert.strictEqual(intelCallsOf(env).length, 1);
+
+        // 1) Đang xem Trang chủ: đến hạn thì tải lại, bằng lần tải thường (không đòi bản mới).
+        await tick();
+        await expectIntelCalls(env, 2, 'Trang chủ đang hiện: hẹn giờ phải tải lại');
+        assert.deepStrictEqual(JSON.parse(intelCallsOf(env)[1].body), { range: 'today', max_age: 240 });
+
+        // 2) Sang trang khác bằng thanh điều hướng thật (ẩn khung Trang chủ): đến hạn cũng không được gọi chục nguồn ngoài vô ích.
+        await env.page.evaluate(() => document.querySelector('.nav-item[data-tab="ioc-search"]').click());
+        await env.page.waitForFunction(() => document.getElementById('mantis-home-pane').getClientRects().length === 0, null, { timeout: 10000 });
+        await tick();
+        await expectNoMoreIntelCalls(env, 2, 'đang ở trang khác: hẹn giờ không được tải');
+
+        // 3) Về Trang chủ: tự tải một lần khi mở (lời gọi thường), rồi hẹn giờ lại hoạt động.
+        await env.page.evaluate(() => document.getElementById('nav-item-home').click());
+        await expectIntelCalls(env, 3, 'mở lại Trang chủ thì tải');
+        await tick();
+        await expectIntelCalls(env, 4, 'hiện lại rồi thì hẹn giờ lại tải');
+
+        // 4) Tab trình duyệt bị ẩn (người dùng đang ở cửa sổ khác): không tải; hiện lại thì tải.
+        await env.page.evaluate(() => Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }));
+        await tick();
+        await expectNoMoreIntelCalls(env, 4, 'tab bị ẩn: hẹn giờ không được tải');
+        await env.page.evaluate(() => { delete document.visibilityState; });
+        await tick();
+        await expectIntelCalls(env, 5, 'tab hiện lại thì hẹn giờ lại tải');
+        assert.ok(intelCallsOf(env).every((c) => JSON.parse(c.body).max_age === 240), 'mọi lần tải tự động đều là lần tải thường');
         assert.deepStrictEqual(env.errors, []);
     } finally {
         await env.browser.close();

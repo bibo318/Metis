@@ -46,7 +46,7 @@ Returning Home also closes the active workspace and brings the interface back to
 
 ### Intelligence dashboard
 
-Under the start prompt, Home shows a strip of nine tiles and a table of the five CVEs that matter most today (*Bảng Điều Khiển Tình Báo* in the Vietnamese interface). The numbers come from [Today's Intelligence](#todays-intelligence) and from Software Watch. They are refreshed every five minutes while the page is open, and the button next to the status line refreshes them at once. Each tile has a tooltip that says what it counts.
+Under the start prompt, Home shows a strip of nine tiles and a table of the five CVEs that matter most today (*Bảng Điều Khiển Tình Báo* in the Vietnamese interface). The numbers come from [Today's Intelligence](#todays-intelligence) and from Software Watch. They are refreshed every five minutes while Home is on screen: the timer does nothing while another page or another browser tab is in front, so an idle Metis does not keep asking a dozen outside sources. The button next to the status line refreshes them at once and asks the server for a freshly built answer, and pressing it again while a refresh is running does not start another one. The status line shows when the data was built, not when the browser asked. Each tile has a tooltip that says what it counts.
 
 | Tile | What it counts |
 |---|---|
@@ -57,6 +57,8 @@ Under the start prompt, Home shows a strip of nine tiles and a table of the five
 | **SW Critical**, **SW High** | New Software Watch alerts of that severity. The Critical tile turns red as soon as there is one. |
 | **Nạn nhân RW** (ransomware victims) | Victims reported by the ransomware feeds in the Today's Intelligence window. |
 | **Nguồn OK** (sources OK) | Sources that answered, out of the sources Today's Intelligence checks. The tile turns amber below 70 %. |
+
+Building Today's Intelligence queries a dozen outside sources, so the server may answer Home with a copy built less than four minutes ago (the `max_age` field of the request; see the [API reference](api.md)). People who share one server therefore share one build, while the five-minute timer and the refresh button always get a new one. Home sends none of your API keys, so refreshing it never spends provider quota; sources that need a key, such as ransomware.live, show as not OK in **Nguồn OK**. Open Today's Intelligence for a run with your own keys.
 
 A tile shows **—** when its data could not be loaded, never 0: 0 means "asked, and there is none". Today's Intelligence and Software Watch are requested separately, so when one of them is down the tiles of the other stay filled, and the status line reads *Không tải được dữ liệu tình báo* while Today's Intelligence is unavailable. In the table, a **KEV**, **Nghi zero-day** or **PoC** chip explains the label, and the EPSS column is **—** when the local index has no score for the CVE.
 

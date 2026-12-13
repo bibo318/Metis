@@ -54,7 +54,7 @@ Roles are `viewer` (read data, run lookups), `analyst` (also change data, import
 | `/api/x-monitor/*` | X/Twitter monitor dashboard, accounts, refresh. |
 | `/api/breach-watcher/*` | Breach feed, Have I Been Pwned, Leak-Lookup, statistics. |
 | `/api/tweetfeed/*` | TweetFeed IOC feed: feed, counts, trends, contributors, campaigns. |
-| `/api/todays-intelligence/*` | The daily rollup and its AI brief and report. |
+| `/api/todays-intelligence/*` | The daily rollup and its AI brief and report. `POST /api/todays-intelligence` builds the rollup from a dozen outside sources and accepts an optional `max_age` (seconds): left out or `null` builds a new answer every time, `0` builds a new one and stores it, and a positive value returns a stored answer that is no older than that (at most 1800). Stored answers are kept per `limit`, filter set and set of API keys (only a fingerprint of the keys is kept), at most 16 at a time, and a failed build is never stored. The reply's `generated_at` is the time of the build. |
 | `/api/orkl/*` | ORKL CTI library lookups. |
 | `/api/feeds/*` | Threat feed catalogue and source toggles. |
 | `/api/auth/*`, `/api/admin/*`, `/api/user/*` | Login, logout, password change; user administration and the audit log (`/api/admin/audit`, administrators only, read only); per-user encrypted provider keys. |

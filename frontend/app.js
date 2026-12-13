@@ -81111,7 +81111,50 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
                 </table>`;
     }
 
-    async function renderHomeDashboard() {
+    // Giờ của DỮ LIỆU: máy chủ có thể trả một bản dựng cách đây vài phút, nên ghi giờ của bản dựng (generated_at), không phải giờ vừa bấm; thiếu hoặc hỏng thì dùng giờ hiện tại.
+    function homeUpdatedLabel(intel, now) {
+        if (!intel || typeof intel !== 'object' || Array.isArray(intel)) return 'Không tải được dữ liệu tình báo';
+        const built = typeof intel.generated_at === 'string' ? new Date(intel.generated_at) : null;
+        const at = built && Number.isFinite(built.getTime()) ? built : now;
+        return `Cập nhật: ${at.getHours()}:${String(at.getMinutes()).padStart(2, '0')}`;
+    }
+
+    // Bảng tình báo hỏi cả chục nguồn ngoài mỗi lần dựng nên máy chủ được phép đưa lại bản dựng không cũ quá HOME_SNAPSHOT_MAX_AGE giây (nút làm mới thì đòi bản mới).
+    // Hẹn giờ 5 phút luôn thấy bản của chính mình cũ hơn mức đó nên vẫn dựng mới; nhiều người dùng chung máy chủ thì chung nhau một bản.
+    const HOME_SNAPSHOT_MAX_AGE = 240;
+    const HOME_REFRESH_MS = 5 * 60 * 1000;
+    // Lần tải đang chạy: bấm làm mới liên tiếp, hoặc đăng nhập rồi mở Trang chủ gần như cùng lúc, dùng chung một bộ ba yêu cầu thay vì mỗi nơi tự gọi.
+    let homeDashLoad = null;
+
+    // Hẹn giờ và nút làm mới, gắn một lần ngay khi Trang chủ được vẽ lần đầu (không đợi lần tải đầu xong, để bấm làm mới lúc đang tải vẫn có tác dụng).
+    function bindHomeDashboardRefresh() {
+        if (!window._homeDashRefreshTimer) {
+            // Chỉ làm mới khi người dùng đang nhìn thấy Trang chủ: ở tab khác của ứng dụng khung này bị ẩn và không có lý do gì gọi cả chục nguồn ngoài.
+            window._homeDashRefreshTimer = setInterval(() => {
+                const pane = document.getElementById('mantis-home-pane');
+                if (document.visibilityState !== 'hidden' && pane && pane.getClientRects().length > 0) renderHomeDashboard();
+            }, HOME_REFRESH_MS);
+        }
+        if (!window._homeDashRefreshBound) {
+            window._homeDashRefreshBound = true;
+            document.addEventListener('click', e => {
+                if (e.target.closest('#home-dash-refresh-btn')) renderHomeDashboard(true);
+            });
+        }
+    }
+
+    function renderHomeDashboard(fresh = false) {
+        bindHomeDashboardRefresh();
+        // Đang có lần tải cùng mức "mới" (hoặc mới hơn) thì dùng chung. Đang tải bản cho phép dùng lại mà người dùng đòi bản mới thì chờ nó xong rồi tải mới.
+        if (homeDashLoad && (homeDashLoad.fresh || !fresh)) return homeDashLoad.promise;
+        const after = homeDashLoad ? homeDashLoad.promise.catch(() => {}) : Promise.resolve();
+        const load = { fresh, promise: null };
+        load.promise = after.then(() => loadHomeDashboard(fresh)).finally(() => { if (homeDashLoad === load) homeDashLoad = null; });
+        homeDashLoad = load;
+        return load.promise;
+    }
+
+    async function loadHomeDashboard(fresh) {
         const dash = document.getElementById('home-dashboard');
         if (!dash) return;
         dash.style.display = 'block';
@@ -81130,24 +81173,14 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
         };
         const swAlerts = (severity) => getJson(`/api/software-watch/alerts?status=new&severity=${severity}&per_page=10`);
         const [intel, swCritical, swHigh] = await Promise.all([
-            getJson('/api/todays-intelligence', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ range: 'today' }) }),
+            getJson('/api/todays-intelligence', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ range: 'today', max_age: fresh ? 0 : HOME_SNAPSHOT_MAX_AGE }) }),
             swAlerts('CRITICAL'),
             swAlerts('HIGH'),
         ]);
         const intelOk = !!intel && typeof intel === 'object' && !Array.isArray(intel);
         if (kpiGrid) kpiGrid.innerHTML = homeKpiHtml(homeKpiValues(intel, { critical: swCritical?.total, high: swHigh?.total }));
         if (topCves) topCves.innerHTML = homeTopCvesHtml(intelOk ? intel.priority_cves : null);
-        const now = new Date();
-        if (statusEl) statusEl.textContent = intelOk ? `Cập nhật: ${now.getHours()}:${String(now.getMinutes()).padStart(2, '0')}` : 'Không tải được dữ liệu tình báo';
-        if (!window._homeDashRefreshTimer) {
-            window._homeDashRefreshTimer = setInterval(() => { if (document.visibilityState !== 'hidden') renderHomeDashboard(); }, 5 * 60 * 1000);
-        }
-        if (!window._homeDashRefreshBound) {
-            window._homeDashRefreshBound = true;
-            document.addEventListener('click', e => {
-                if (e.target.closest('#home-dash-refresh-btn')) renderHomeDashboard();
-            });
-        }
+        if (statusEl) statusEl.textContent = homeUpdatedLabel(intel, new Date());
     }
 
     function showHomePage() {

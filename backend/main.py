@@ -1461,6 +1461,8 @@ class TodaysIntelRequest(BaseModel):
     region: str = ""
     sector: str = ""
     snapshot: dict = Field(default_factory=dict)
+    # Bộ nhớ đệm tùy chọn của /api/todays-intelligence (giây): bỏ trống = luôn dựng mới như trước; 0 = dựng mới rồi lưu; > 0 = dùng bản đã lưu nếu không cũ hơn, tối đa 1800.
+    max_age: Optional[int] = Field(default=None, ge=0)
 
 
 class XMonitorRequest(BaseModel):
@@ -1560,7 +1562,8 @@ def ioc_triage(req: IocTriageRequest, _user: dict = Depends(require_role("analys
 @app.post("/api/todays-intelligence")
 def todays_intelligence(req: TodaysIntelRequest, _user: dict = Depends(require_role("viewer"))):
     try:
-        return todays_intel_mod.build_dashboard(
+        return todays_intel_mod.build_dashboard_cached(
+            req.max_age,
             rwlive_key=(req.rwlive_key or "").strip(),
             limit=max(5, min(int(req.limit or 12), 40)),
             filters={
