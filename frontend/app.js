@@ -3705,6 +3705,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             { id: 'crtsh', label: 'crt.sh', icon: 'fa-solid fa-certificate', key: null },
             { id: 'rdap', label: 'RDAP (domain registration)', icon: 'fa-solid fa-id-card', key: null },
+            { id: 'mnemonic_pdns', label: 'Mnemonic Passive DNS', icon: 'fa-solid fa-clock-rotate-left', key: null },
 
 
 
@@ -3839,6 +3840,7 @@ document.addEventListener('DOMContentLoaded', () => {
             { id: 'sans', label: 'SANS ISC', icon: 'fa-solid fa-shield-halved', key: null },
             { id: 'feodotracker', label: 'Feodo Tracker', icon: 'fa-solid fa-spider', key: null },
             { id: 'internetdb', label: 'Shodan InternetDB', icon: 'fa-solid fa-door-open', key: null },
+            { id: 'mnemonic_pdns', label: 'Mnemonic Passive DNS', icon: 'fa-solid fa-clock-rotate-left', key: null },
             { id: 'criminalip', label: 'Criminal IP', icon: 'fa-solid fa-fingerprint', key: 'criminalip' },
 
 
@@ -4531,6 +4533,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         dnsdumpster: 'infrastructure',
         rdap: 'infrastructure',
+        mnemonic_pdns: 'infrastructure',
 
 
 
@@ -4589,6 +4592,7 @@ document.addEventListener('DOMContentLoaded', () => {
         greynoise: 'infrastructure',
         feodotracker: 'ip_reputation',
         internetdb: 'infrastructure',
+        mnemonic_pdns: 'infrastructure',
         criminalip: 'ip_reputation',
 
 
@@ -36808,7 +36812,7 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-        'DNSDumpster', 'RDAP', 'URLScan.io', 'GreyNoise', 'LeakIX',
+        'DNSDumpster', 'RDAP', 'Mnemonic Passive DNS', 'URLScan.io', 'GreyNoise', 'LeakIX',
 
 
 
@@ -36949,6 +36953,7 @@ const renderVtExtendedInfo = (data) => {
 
 
         'MalwareBazaar': 'MalwareBazaar',
+        'Mnemonic Passive DNS': 'Mnemonic Passive DNS',
         'Netlas': 'Netlas',
 
 
@@ -37208,6 +37213,7 @@ const renderVtExtendedInfo = (data) => {
         if (titleText.startsWith('CIRCL hashlookup') || lower.includes('circl hashlookup')) return 'CIRCL hashlookup';
         if (titleText.startsWith('Team Cymru MHR') || lower.includes('cymru')) return 'Team Cymru MHR';
         if (titleText.startsWith('RDAP')) return 'RDAP';
+        if (titleText.startsWith('Mnemonic Passive DNS')) return 'Mnemonic Passive DNS';
 
 
 
@@ -37404,6 +37410,7 @@ const renderVtExtendedInfo = (data) => {
         'malwarebazaar': 'MalwareBazaar',
         'misp': 'MISP Intelligence',
         'misp_galaxy': 'MISP Galaxy',
+        'mnemonic_pdns': 'Mnemonic Passive DNS',
         'netlas': 'Netlas',
         'openphish': 'OpenPhish',
         'orkl': 'ORKL CTI',
@@ -38425,6 +38432,7 @@ const renderVtExtendedInfo = (data) => {
 
         'DNSDumpster': ['dnsdumpster'],
         'RDAP': ['rdap'],
+        'Mnemonic Passive DNS': ['mnemonic_pdns'],
 
 
 
@@ -48614,6 +48622,94 @@ const renderVtExtendedInfo = (data) => {
         </div>`;
     };
 
+    // ── Mnemonic Passive DNS ──
+    // Lịch sử phân giải DNS (tên ↔ IP) do cảm biến của mnemonic.no thu thập. Backend trả {found, indicator, kind: 'domain' | 'ip', total, total_capped, truncated, types: {A: n, ...},
+    // first_seen, last_seen, records: [{query, type, answer, count, first_seen, last_seen}], service_url}, hoặc {found: false, reason | skipped, message}, hoặc {error}.
+    // Đây là dữ liệu DNS của bên thứ ba (tên có thể chứa ký tự bất kỳ) nên mọi chuỗi đi qua scanText trước khi vào HTML; liên kết pivot chỉ dựng cho giá trị đúng dạng địa chỉ IP hoặc
+    // tên máy chủ chặt, và chỉ NẠP chỉ báo vào ô tìm kiếm (không tự tra). Lịch sử phân giải không nói tên đó độc hại, và một IP dùng chung kéo theo nhiều tên không liên quan,
+    // nên thẻ không chấm điểm: chỉ liệt kê để người dùng pivot.
+    const MNEMONIC_MAX_ROWS = 100;
+    const MNEMONIC_TYPE_HINTS = {
+        A: 'Địa chỉ IPv4', AAAA: 'Địa chỉ IPv6', CNAME: 'Tên bí danh: truy vấn trỏ sang tên ở cột Trả lời', PTR: 'DNS ngược: IP ở cột Truy vấn có tên ở cột Trả lời',
+        NS: 'Máy chủ tên', MX: 'Máy chủ thư', TXT: 'Văn bản tự do', SOA: 'Khởi đầu thẩm quyền của vùng',
+        '?': 'Mnemonic gắn nhãn A nhưng câu trả lời là một tên: Metis không xác định chắc đây là CNAME, NS hay loại khác',
+    };
+    const renderMnemonicPdns = (data) => {
+        if (!data) return renderNoData('Không có dữ liệu Mnemonic Passive DNS');
+        if (data.error) return renderSourceFailure(data, 'Không có dữ liệu Mnemonic Passive DNS');
+        const attr = (v) => esc(v).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        const mono = 'font-family:var(--font-mono);';
+        // Chỉ nhận đúng dạng địa chỉ backend tự dựng: href đi vào thuộc tính nên không để lọt dấu nháy hay giao thức khác.
+        const rawUrl = typeof data.service_url === 'string' && /^https:\/\/api\.mnemonic\.no\/pdns\/v3\/[A-Za-z0-9.:-]{1,260}\?aggregateResult=true&rrClass=in&limit=\d{1,4}$/.test(data.service_url) ? data.service_url : '';
+        const credit = `<div style="font-size:0.72rem;color:var(--text-muted);margin-top:2px;">Nguồn: <a href="https://www.mnemonic.no/" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">mnemonic</a> Passive DNS, API công khai không cần khóa (dữ liệu TLP:WHITE).${rawUrl ? ` <a href="${attr(rawUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">Xem dữ liệu thô (JSON)</a>.` : ''}</div>`;
+        const info = (message) => `<div style="display:flex;flex-direction:column;gap:8px;">
+                <div class="hash-intel-empty" style="display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-circle-info" style="color:#94a3b8;"></i><span>${message}</span></div>
+                ${credit}
+            </div>`;
+        if (data.skipped === true) {
+            return info(data.reason === 'internal_name'
+                ? 'Không tra tên nội bộ hay dành riêng (.local, .corp, .internal, .lan, .onion...): những tên này không có trong DNS công cộng nên Metis không gửi chúng tới Mnemonic.'
+                : 'Không tra IP nội bộ hay dành riêng: Metis không gửi những địa chỉ này tới Mnemonic.');
+        }
+        if (data.found === false) {
+            if (data.reason === 'not_a_domain') return info('Passive DNS chỉ áp dụng cho tên miền; giá trị này không phải tên miền (địa chỉ IP, tên chỉ có một nhãn hoặc tên không hợp lệ).');
+            return info(`Mnemonic chưa có bản ghi DNS lịch sử nào cho ${data.kind === 'ip' ? 'IP' : 'tên miền'} này. Cảm biến của họ chỉ phủ một phần Internet nên điều đó không có nghĩa là mới xuất hiện hay an toàn.`);
+        }
+        if (data.found !== true) return renderNoData('Không có dữ liệu Mnemonic Passive DNS');
+        const isoRe = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+        const when = (value) => (typeof value === 'string' && isoRe.test(value) ? value : '');
+        const dayCell = (value) => (when(value) ? `<span title="${attr(value)}">${esc(value.slice(0, 10))}</span>` : '');
+        const isIp4 = (v) => /^\d{1,3}(?:\.\d{1,3}){3}$/.test(v) && v.split('.').every((n) => Number(n) <= 255);
+        const isIp6 = (v) => v.length <= 45 && /^[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}$/i.test(v);
+        const isHost = (v) => v.length <= 253 && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$/i.test(v);
+        const smallChip = 'background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);border-radius:10px;padding:1px 8px;font-size:0.72rem;';
+        const indicator = scanText(data.indicator, 253).toLowerCase();
+        // Giá trị trùng với chỉ báo đang tra thì in đậm, giá trị khác đúng dạng IP hoặc tên máy chủ thì thành liên kết pivot, còn lại là chữ thường.
+        const nameCell = (raw) => {
+            const value = scanText(raw, 253);
+            if (!value) return '';
+            if (value.toLowerCase() === indicator) return `<b style="${mono}word-break:break-all;">${esc(value)}</b>`;
+            const type = (isIp4(value) || isIp6(value)) ? 'ip' : (isHost(value) ? 'domain' : '');
+            if (!type) return `<span style="${mono}word-break:break-all;">${esc(value)}</span>`;
+            return `<a href="#" class="pivot-link" data-type="${type}" data-indicator="${attr(value)}" title="Nạp vào ô tìm kiếm" style="${mono}color:var(--accent);text-decoration:none;border-bottom:1px dashed var(--accent);word-break:break-all;">${esc(value)}</a>`;
+        };
+        const records = (Array.isArray(data.records) ? data.records : []).filter((r) => r && typeof r === 'object' && !Array.isArray(r));
+        const rows = records.slice(0, MNEMONIC_MAX_ROWS).map((r) => {
+            const type = scanText(r.type, 12).toUpperCase();
+            const hint = Object.prototype.hasOwnProperty.call(MNEMONIC_TYPE_HINTS, type) ? MNEMONIC_TYPE_HINTS[type] : '';
+            const typeCell = type ? `<span${hint ? ` title="${attr(hint)}"` : ''} style="${smallChip}${mono}">${esc(type)}</span>` : '';
+            const count = Number.isInteger(r.count) && r.count > 0 ? String(r.count) : '';
+            return [nameCell(r.query), typeCell, nameCell(r.answer), count ? `<span style="${mono}">${count}</span>` : '', dayCell(r.first_seen), dayCell(r.last_seen)];
+        }).filter((cells) => cells[0] && cells[2]);
+        if (!rows.length) return renderNoData('Không có dữ liệu Mnemonic Passive DNS');
+        const total = Number.isInteger(data.total) && data.total >= rows.length ? data.total : rows.length;
+        const capped = data.total_capped === true;
+        const countText = rows.length < total ? `${rows.length} trên ${total}${capped ? '+' : ''} bản ghi` : `${rows.length} bản ghi`;
+        const first = when(data.first_seen);
+        const last = when(data.last_seen);
+        const range = first && last ? `${first.slice(0, 10)} → ${last.slice(0, 10)}` : (last ? `thấy lần cuối ${last.slice(0, 10)}` : '');
+        const typeEntries = data.types && typeof data.types === 'object' && !Array.isArray(data.types)
+            ? Object.entries(data.types).filter(([name, n]) => /^[A-Za-z0-9?]{1,12}$/.test(name) && Number.isInteger(n) && n > 0).slice(0, 12)
+            : [];
+        const sampleNote = rows.length < total
+            ? `<div style="font-size:0.78rem;color:var(--text-muted);">Mnemonic báo ${total}${capped ? '+' : ''} bản ghi nhưng Metis chỉ lấy một trang đầu của kết quả (tối đa 200 dòng) rồi xếp theo lần thấy cuối. API không cho lọc hay sắp xếp theo ngày nên đây là một mẫu, chưa chắc gồm các bản ghi mới nhất${capped ? '; con số tổng dừng ở 1000' : ''}.</div>`
+            : '';
+        const meaning = data.kind === 'ip'
+            ? 'Mỗi dòng là một tên từng phân giải về IP này. IP dùng chung (CDN, hosting đại trà, DNS công cộng) kéo theo cả trăm tên không liên quan, nên đừng coi mọi tên là của cùng một chủ.'
+            : 'Dòng có tên đang tra ở cột Truy vấn cho biết nó phân giải về đâu (A, AAAA); dòng có tên đó ở cột Trả lời (CNAME, PTR) là các tên khác trỏ về nó.';
+        return `<div style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span style="background:rgba(148,163,184,0.14);border:1px solid rgba(148,163,184,0.4);color:var(--text-main);padding:3px 12px;border-radius:20px;font-size:0.78rem;font-weight:700;"><i class="fa-solid fa-clock-rotate-left" style="margin-right:4px;"></i>${esc(countText)}</span>
+                ${range ? `<span title="Lần đầu và lần cuối thấy trong các dòng đã lấy" style="${smallChip}${mono}">${esc(range)}</span>` : ''}
+                ${typeEntries.map(([name, n]) => `<span title="Số dòng loại ${attr(name)} trong mẫu đã lấy" style="${smallChip}"><b>${esc(name)}</b> ${n}</span>`).join('')}
+            </div>
+            <div style="max-height:420px;overflow-y:auto;">${scanTable(['Truy vấn', 'Loại', 'Trả lời', 'Số lần', 'Thấy đầu', 'Thấy cuối'], rows)}</div>
+            ${sampleNote}
+            <div style="font-size:0.74rem;color:var(--text-muted);">${esc(meaning)} Lịch sử phân giải không có nghĩa là độc hại, và không thấy cũng không có nghĩa là sạch. Bấm một tên hoặc IP để nạp vào ô tìm kiếm, rồi nhấn Enter để tra.</div>
+            ${credit}
+        </div>`;
+    };
+
     const renderAbuseipdb = (data) => {
 
 
@@ -55548,6 +55644,10 @@ const renderVtExtendedInfo = (data) => {
         if (data.internetdb) {
             hasData = true;
             wrapper.appendChild(createIntelCard('Shodan InternetDB', 'fa-solid fa-door-open', renderInternetDB(data.internetdb)));
+        }
+        if (data.mnemonic_pdns) {
+            hasData = true;
+            wrapper.appendChild(createIntelCard('Mnemonic Passive DNS', 'fa-solid fa-clock-rotate-left', renderMnemonicPdns(data.mnemonic_pdns)));
         }
 
 

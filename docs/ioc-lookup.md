@@ -13,6 +13,7 @@ Where a feature has an API route, the route is named so that you can call it wit
 - [Known-bad hashes (Team Cymru MHR)](#known-bad-hashes-team-cymru-mhr)
 - [Internet exposure (Shodan InternetDB)](#internet-exposure-shodan-internetdb)
 - [Domain registration (RDAP)](#domain-registration-rdap)
+- [Name and address history (Mnemonic Passive DNS)](#name-and-address-history-mnemonic-passive-dns)
 - [Sightings (seen in your network)](#sightings-seen-in-your-network)
 - [Bulk lookup](#bulk-lookup)
 - [AI triage of one indicator](#ai-triage-of-one-indicator)
@@ -162,6 +163,28 @@ What to keep in mind when reading the card:
 - **The owner is not shown.** Registries redact the registrant under data-protection rules, and Metis does not read that part of the record. The only contact on the card is the registrar's abuse contact, as plain text.
 - **Status codes worth reading.** `client hold` and `server hold` mean the name was suspended and no longer resolves (registrars do this after abuse reports, but also for non-payment); `pending delete` and `redemption period` mean it is about to be released; `add period` appears in the first days after registration. Locks against transfer, update and deletion are normal on healthy domains and are shown dimmed. The banner mentions a hold in the text of the signal but does not score it.
 - **Limits.** Some registries limit or refuse automated requests; the card then shows the HTTP status as an error, and an error is never cached. A found record is kept for 6 hours and a *no record* answer for 30 minutes. Metis does not follow redirects, only talks to `https` servers listed by IANA, and refuses a registry address that points to a private network.
+
+## Name and address history (Mnemonic Passive DNS)
+
+For domains and IP addresses, the *Mnemonic Passive DNS* source asks [mnemonic](https://www.mnemonic.no/), a Norwegian security company, which names have pointed at an address and where a name has pointed. Passive DNS is a record of past DNS answers collected from many resolvers: it shows infrastructure that is no longer in DNS today and the other names that share an address. It needs no API key and is listed with the domain and IP sources, so you pick it on the search page like any of them (untick *Mnemonic Passive DNS* to leave it out). Only the name or the IP address is sent, to `api.mnemonic.no`, and the data is marked TLP:WHITE. Private, loopback and other reserved addresses are never sent, and neither are internal names (`.local`, `.corp`, `.internal`, `.lan`, `.home`, `.onion`, `.test`, `.example` and similar): the card says so and no request is made. `*.example.com` is read as `example.com`.
+
+```bash
+curl -X POST http://127.0.0.1:9999/api/query/ip \
+  -H "Content-Type: application/json" \
+  -d '{"indicator": "93.184.216.34", "sources": ["mnemonic_pdns"]}'
+```
+
+The same source answers `/api/query/domain`. The answer is under the `mnemonic_pdns` key: `found`, `kind` (`domain` or `ip`), `total` (what Mnemonic reports, never below the rows Metis holds), `total_capped` (Mnemonic's count stops at 1000, so a total of 1000 means "1000 or more"), `truncated`, `types` (rows per record type, up to 12), `first_seen` and `last_seen` (UTC, ISO 8601, over the rows Metis holds) and `records`: up to 100 rows, newest sighting first, each with `query`, `type`, `answer`, `count` (how many times Mnemonic saw that answer), `first_seen` and `last_seen`. `service_url` opens the same page as raw JSON. A name or address with no record returns `found: false`, which is not an error; a private address or an internal name returns `skipped: true`, and a value that is not a domain name returns `reason: "not_a_domain"`. `error` is kept for a service that fails, is rate limited or answers something that is not a passive DNS record.
+
+What to keep in mind when reading the card:
+
+- **A sample, not the full history.** Metis fetches one page of up to 200 rows. The API cannot filter or sort by date, so for a busy name or address the page is whatever Mnemonic returned first; Metis sorts it by last sighting and shows the first 100. The card then says *N trên T bản ghi* (*T+* when Mnemonic's count reached its cap) and warns that the newest rows may be missing; the raw JSON link opens the same page.
+- **Which way to read a row.** For a domain, a row with the name in the *Truy vấn* (query) column shows where it resolves (A, AAAA), and a row with the name in the *Trả lời* (answer) column (CNAME, PTR) is another name that points at it. For an IP address every row is a name that resolved to it. A PTR row is shown the way people think of it, with the address instead of the reversed `in-addr.arpa` name.
+- **Record types are re-checked.** For large answers the API's default mode labels every row `A` and reports every date as zero. Metis always asks for the full mode (`rrClass=in`) and still checks each row against its own data: an A row must answer with an IPv4 address and an AAAA row with an IPv6 address. An answer that is a name can be neither, so it is shown as PTR when the question was a reverse name and as `?` otherwise (it may be a CNAME, an NS or another type); the tooltip on the badge says so.
+- **Shared addresses.** A CDN, a large hosting provider or a public DNS service has hundreds of unrelated names behind one address, so a long list for an IP address does not mean one owner or one campaign.
+- **Not a verdict.** A name that once pointed at an address says nothing about whether it is malicious, and no record does not make a name new or safe, because the sensors cover only part of the Internet. The source has no score and takes no part in the verdict banner.
+- **Names and addresses are pivots, not lookups.** A value in the table that is a valid host name or IP address is a link. Clicking it only loads the value into the search box on the matching tab; you press Enter to look it up. The click never searches by itself, because a lookup replaces the results on screen and sends the value to every selected source. The name you searched for is shown in bold and is not a link, and anything that is not a plain host name or address (a name with odd characters, for instance) is shown as text.
+- **Limits.** The service is public and keyless. Metis asks once per lookup, waits 5 seconds to connect and 20 to read, does not follow redirects, never caches an error, and keeps a found answer for 6 hours and a *no record* answer for 30 minutes. When the service rate limits, the card shows a quota warning rather than a failure.
 
 ## Sightings (seen in your network)
 
