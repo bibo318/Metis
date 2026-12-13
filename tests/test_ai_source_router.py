@@ -1,5 +1,5 @@
 """Bộ định tuyến nguồn của AI case: các nguồn mới (CIRCL hashlookup, Team Cymru MHR, RDAP, InternetDB, Mnemonic PDNS, Feodo Tracker, Criminal IP, DNS & Email
-Auth) phải nằm trong danh sách ưu tiên đúng loại chỉ báo.
+Auth, Protective DNS) phải nằm trong danh sách ưu tiên đúng loại chỉ báo.
 
 Lỗi cũ cần chặn tái phát: `SOURCE_PRIORITY` là danh sách viết tay, không nối với `SOURCE_CAPABILITIES`, nên một nguồn thêm vào mục "Intelligence Sources" mà
 không được ghi vào đây thì tác tử AI case không bao giờ chạy nó (bảy nguồn đầu từng rơi vào tình trạng đó). Bài "chống lệch" bắt đúng loại sai sót này.
@@ -18,6 +18,7 @@ NEW_SOURCES = {
     "feodotracker": ["ip"],
     "criminalip": ["domain", "ip"],
     "dns_email": ["domain"],
+    "protective_dns": ["domain"],
 }
 SHA256 = "a" * 64
 MD5 = "b" * 32
@@ -97,7 +98,7 @@ def test_ip_and_domain_cases_reach_the_free_infrastructure_sources():
     ip_ids = [row["source_id"] for row in router.route_sources("ip", [], limit=30)]
     domain_ids = [row["source_id"] for row in router.route_sources("domain", [], limit=30)]
     assert {"internetdb", "mnemonic_pdns", "feodotracker", "criminalip"} <= set(ip_ids)
-    assert {"rdap", "mnemonic_pdns", "dns_email", "criminalip"} <= set(domain_ids)
+    assert {"rdap", "mnemonic_pdns", "dns_email", "protective_dns", "criminalip"} <= set(domain_ids)
     # nguồn cần khóa nằm cuối: không chiếm chỗ của nguồn miễn phí khi người dùng chưa có khóa
     assert ip_ids[-1] == "criminalip"
     assert domain_ids.index("criminalip") > domain_ids.index("rdap")
@@ -113,6 +114,20 @@ def test_dns_email_is_a_domain_only_context_source():
     row = next(r for r in router.route_sources("domain", [], limit=40) if r["source_id"] == "dns_email")
     assert row["safety_class"] == "PASSIVE_INFRA" and row["requires_api_key"] is False
     assert router.SOURCE_ROLE["dns_email"] in row["reason"] and "SPF/DMARC" in row["reason"]
+
+
+def test_protective_dns_is_a_domain_only_source_that_corroborates():
+    """Bị bộ giải DNS lọc mã độc chặn là một tín hiệu (khác DNS & Email Auth, chỉ là bối cảnh) nên được hỏi sớm, ngay sau các danh sách mã độc có tên miền và trước các nguồn bối cảnh."""
+    assert "protective_dns" not in router.CONTEXT_ONLY_SOURCES
+    for lookup_type in ("hash", "ip", "url", "keyword", "infra"):
+        assert "protective_dns" not in router.SOURCE_PRIORITY[lookup_type]
+        assert "protective_dns" not in [row["source_id"] for row in router.route_sources(lookup_type, [], limit=40)]
+    order = router.SOURCE_PRIORITY["domain"]
+    assert order.index("protective_dns") == order.index("urlhaus") + 1
+    assert order.index("protective_dns") < order.index("rdap") and order.index("protective_dns") < order.index("dns_email")
+    row = next(r for r in router.route_sources("domain", [], limit=40) if r["source_id"] == "protective_dns")
+    assert row["safety_class"] == "PASSIVE_REMOTE" and row["requires_api_key"] is False
+    assert router.SOURCE_ROLE["protective_dns"] in row["reason"] and "not proof of safety" in row["reason"]
 
 
 def test_already_queried_and_selected_sources_are_respected():

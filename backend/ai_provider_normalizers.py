@@ -747,6 +747,37 @@ def _dns_row_host(item: Any, key: str) -> str:
     return host
 
 
+def _normalize_protective_dns(source: str, data: Any, root: Dict[str, str], out: Dict[str, List[Dict[str, Any]]]) -> None:
+    """Protective DNS (bộ giải DNS lọc mã độc của Cloudflare): bằng chứng duy nhất là tên miền BỊ CHẶN (nằm trong danh sách mã độc hoặc lừa đảo của nhà cung cấp). Không bị chặn,
+    không kết luận được ("inconclusive": 0.0.0.0 không có dấu hiệu chặn), bỏ qua và lỗi chỉ là "chưa thấy" chứ không phải bằng chứng lành tính, nên không bao giờ thành quan sát."""
+    row = _structured_row(data)
+    if row.get("blocked") is not True:
+        return
+    # Tên đi vào câu chữ của bằng chứng nên chỉ nhận tên miền hợp lệ (xem _normalize_dns_email).
+    name = next((host for host in (normalize_domain(_short(row.get("domain"), 253)), normalize_domain(_clean(root.get("value")))) if host and is_domain(host)), "")
+    subject = name or "the domain"
+    marker = _short(row.get("resolver_note"), 100)
+    via = f" ({marker})" if marker else ""
+    unfiltered = row.get("unfiltered") if isinstance(row.get("unfiltered"), dict) else {}
+    addresses = [ip for ip in (_safe_ip(_short(item, 64)) for item in _as_list(unfiltered.get("addresses"))[:10]) if ip][:4]
+    if unfiltered.get("state") == "resolves" and addresses:
+        tail = f" The unfiltered resolver still returns {', '.join(addresses[:3])}."
+    elif unfiltered.get("state") == "nxdomain":
+        tail = " The unfiltered resolver no longer resolves the name, so it may have been taken down."
+    else:
+        tail = ""
+    _add_observation(out, "protective_dns_block", "blocked", source,
+                     f"Cloudflare's malware-blocking DNS resolver (1.1.1.2) refuses to resolve {subject}{via}: the domain is on its malware or phishing list.{tail}",
+                     "curated_ioc", {"basis": _short(row.get("basis"), 30), "marker": marker})
+    subject_ref = {"type": "domain", "value": name}
+    for ip in addresses:
+        routable, reason = classify_noise("ip", ip)
+        note = "" if routable else f" ({reason.replace('_', ' ')})"
+        _add_observation(out, "ip", ip, source, f"The unfiltered resolver returns {ip} for the blocked domain {subject}{note}.", "dns_record", {"address": ip})
+        if routable and name:
+            _add_relation(out, subject_ref, "resolves_to", {"type": "ip", "value": ip}, source, {"address": ip})
+
+
 def _normalize_dns_email(source: str, data: Any, root: Dict[str, str], out: Dict[str, List[Dict[str, Any]]]) -> None:
     """DNS & Email Auth: bản ghi DNS HIỆN TẠI (A/AAAA, NS, MX, CNAME) và tư thế SPF/DMARC của một tên miền. Đây là ngữ cảnh, không phải kết luận: tên miền lành tính và độc hại
     đều có bản ghi, và "không có SPF/DMARC" cũng là chuyện thường của tên miền không gửi thư. NXDOMAIN và "không có bản ghi" là câu trả lời trực tiếp của DNS nên được ghi lại; mọi
@@ -887,6 +918,8 @@ _STRUCTURED_NORMALIZERS = {
     "dnsemail": _normalize_dns_email,
     "dnsemailauth": _normalize_dns_email,
     "dnsemailauthspfdmarc": _normalize_dns_email,
+    "protectivedns": _normalize_protective_dns,
+    "protectivednsmalwareblockingresolver": _normalize_protective_dns,
 }
 
 

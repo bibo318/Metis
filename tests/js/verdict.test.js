@@ -1095,7 +1095,7 @@ test('khóa nhà cung cấp trong verdict.js trùng với khóa mà do_*_intel �
     const py = read('backend', 'intel_query.py');
     const expected = {
         ip: ['feodotracker', 'threatfox', 'virustotal', 'abuseipdb', 'greynoise', 'criminalip', 'ransomlook'],
-        domain: ['threatfox', 'virustotal', 'criminalip', 'rdap'],
+        domain: ['threatfox', 'virustotal', 'criminalip', 'protective_dns', 'rdap'],
         url: ['urlhaus', 'threatfox', 'virustotal'],
         hash: ['malwarebazaar', 'threatfox', 'virustotal', 'circl_hashlookup', 'cymru_mhr'],
     };
@@ -1112,7 +1112,7 @@ test('providers: bảng nhà cung cấp công khai khớp với những gì comp
     assert.ok(Array.isArray(V.providers) || Object.isFrozen(V.providers));
     const expected = {
         ip: ['feodotracker', 'threatfox', 'virustotal', 'abuseipdb', 'greynoise', 'criminalip', 'ransomlook'],
-        domain: ['threatfox', 'virustotal', 'criminalip', 'rdap'],
+        domain: ['threatfox', 'virustotal', 'criminalip', 'protective_dns', 'rdap'],
         url: ['urlhaus', 'threatfox', 'virustotal'],
         hash: ['malwarebazaar', 'threatfox', 'virustotal', 'circl_hashlookup', 'cymru_mhr'],
     };
@@ -1132,8 +1132,60 @@ test('providers: bảng nhà cung cấp công khai khớp với những gì comp
     assert.deepStrictEqual(Object.fromEntries(table.map((p) => [p.id, p.label])), {
         feodotracker: 'Feodo Tracker', malwarebazaar: 'MalwareBazaar', urlhaus: 'URLhaus', threatfox: 'ThreatFox',
         virustotal: 'VirusTotal', abuseipdb: 'AbuseIPDB', greynoise: 'GreyNoise', criminalip: 'Criminal IP',
-        circl_hashlookup: 'CIRCL hashlookup', cymru_mhr: 'Team Cymru MHR', rdap: 'RDAP', ransomlook: 'RansomLook.io',
+        circl_hashlookup: 'CIRCL hashlookup', cymru_mhr: 'Team Cymru MHR', rdap: 'RDAP', ransomlook: 'RansomLook.io', protective_dns: 'Protective DNS',
     }, 'nhãn hiển thị là tên nguồn, không phải mã nội bộ');
+});
+
+test('Protective DNS: bị chặn là tín hiệu vừa phải (0,6, không cứng); không bị chặn chỉ là "chưa thấy" và không bao giờ thành lành tính', () => {
+    // Đúng hình dạng query_protective_dns trả về (xem backend/intel_query.py).
+    const pdns = (extra = {}) => Object.assign({ source: 'Protective DNS', domain: 'example.test', found: false, blocked: false, verdict: 'not_blocked', resolver: 'Cloudflare Security (1.1.1.2)', basis: '', status: 'NOERROR', answers: ['203.0.113.7'], unfiltered: { resolver: 'Cloudflare', state: 'resolves', addresses: ['203.0.113.7'] } }, extra);
+    const blocked = (extra = {}) => pdns(Object.assign({ found: true, blocked: true, verdict: 'blocked', basis: 'extended_dns_error', resolver_note: 'EDE(16): Censored', answers: ['0.0.0.0'] }, extra));
+    const dom = (extra) => Object.assign({ type: 'domain', indicator: 'example.test' }, extra);
+    const read = (raw) => signalOf(V.compute(dom({ protective_dns: raw })), 'protective_dns');
+
+    // bị chặn: hit, p = 0,6, không cứng
+    const hit = read(blocked());
+    assert.strictEqual(hit.state, 'hit');
+    near(hit.p, 0.6);
+    assert.strictEqual(hit.hard, false, 'danh sách có thể báo nhầm nên không bao giờ là tín hiệu cứng');
+    assert.strictEqual(hit.text, 'Bộ giải DNS lọc mã độc của Cloudflare chặn tên miền này (Extended DNS Error)');
+    assert.strictEqual(read(blocked({ basis: 'null_address' })).text, 'Bộ giải DNS lọc mã độc của Cloudflare chặn tên miền này', 'suy ra từ 0.0.0.0: không nhắc Extended DNS Error');
+    // một mình chỉ "Đáng ngờ"; cần nguồn khác đồng tình mới lên "Độc hại"; nguồn khác im lặng không xóa tín hiệu
+    assert.strictEqual(V.compute(dom({ protective_dns: blocked() })).level, 'suspicious');
+    assert.strictEqual(V.compute(dom({ protective_dns: blocked(), virustotal: vt(8) })).level, 'malicious');
+    assert.strictEqual(V.compute(dom({ protective_dns: blocked(), virustotal: vt(0) })).level, 'suspicious');
+
+    // không bị chặn: 'nohit' (đã hỏi, danh sách không có), KHÔNG phải sạch hay lành tính
+    const miss = read(pdns());
+    assert.strictEqual(miss.state, 'nohit');
+    assert.strictEqual(miss.text, 'Bộ giải DNS lọc mã độc của Cloudflare không chặn tên miền này');
+    assert.strictEqual(V.compute(dom({ protective_dns: pdns() })).level, 'insufficient', 'một nguồn chưa đủ để nói "chưa thấy dấu hiệu"');
+    assert.strictEqual(V.compute(dom({ protective_dns: pdns(), virustotal: vt(0) })).level, 'clear', 'hai nguồn đã trả lời mà không báo gì');
+
+    // các trường hợp không kết luận được là 'unknown': hiện trong chi tiết nhưng không tính vào số nguồn đã quan sát
+    const unknowns = {
+        nxdomain: pdns({ status: 'NXDOMAIN', answers: [], unfiltered: { resolver: 'Cloudflare', state: 'nxdomain', addresses: [] } }),
+        inconclusive: pdns({ verdict: 'inconclusive', answers: ['0.0.0.0'], unfiltered: { resolver: '', state: 'unavailable', addresses: [] } }),
+        internal: { source: 'Protective DNS', domain: 'printer.local', found: false, blocked: false, skipped: true, reason: 'internal_name' },
+        notDomain: { source: 'Protective DNS', domain: '192.0.2.1', found: false, blocked: false, reason: 'not_a_domain' },
+    };
+    for (const [name, raw] of Object.entries(unknowns)) {
+        assert.strictEqual(read(raw).state, 'unknown', name);
+        assert.strictEqual(V.compute(dom({ protective_dns: raw, virustotal: vt(0) })).level, 'insufficient', `${name}: không được góp vào số nguồn đã quan sát`);
+    }
+    assert.match(read(unknowns.nxdomain).text, /NXDOMAIN/);
+
+    // đòi đủ cả hai cờ: chỉ một trong hai (hay giá trị lạ) không đủ để kết tội
+    for (const raw of [{ blocked: true }, { verdict: 'blocked' }, pdns({ blocked: 'true', verdict: 'blocked' }), pdns({ blocked: 1, verdict: 'blocked' }), { verdict: 'blocked', blocked: false }, {}, { verdict: 'khong-biet' }]) {
+        assert.notStrictEqual(read(raw).state, 'hit', JSON.stringify(raw));
+    }
+    // lỗi của nguồn là 'error', không phải "không bị chặn"
+    assert.strictEqual(read({ error: 'Protective DNS: the malware-blocking resolver did not answer (Cloudflare Security timed out).' }).state, 'error');
+    // chỉ áp dụng cho tên miền: ở loại khác thì khóa này bị bỏ qua (không có nguồn nào khác thì không có banner)
+    for (const type of ['ip', 'url', 'hash']) {
+        assert.strictEqual(V.compute({ type, indicator: 'x', protective_dns: blocked() }), null, `${type}: Protective DNS chỉ cho tên miền`);
+        assert.ok(!ids(V.compute({ type, indicator: 'x', protective_dns: blocked(), virustotal: vt(0) })).includes('protective_dns'), `${type}: không đọc khóa protective_dns`);
+    }
 });
 
 test('app.js ghi nhận kết quả vào banner và index.html nạp verdict.js trước app.js', () => {

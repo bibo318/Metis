@@ -39,6 +39,7 @@
     const CIRCL_NEUTRAL_TRUST = 50; // hashlookup:trust = 50 nghĩa là CIRCL "chưa có ý kiến" (ví dụ chỉ có trong NSRL)
     const MHR_MAX_P = 0.9;
     const MHR_FULL_AT = 20; // 20% của hơn 30 CSDL chống virus (khoảng 6 engine) coi như bị phát hiện đầy đủ, ngang ngưỡng VirusTotal ở trên
+    const PROTECTIVE_DNS_BLOCK_P = 0.6; // bộ giải DNS lọc mã độc của Cloudflare chặn tên miền: tín hiệu độc lập của một nhà cung cấp lớn, nhưng danh sách có thể báo nhầm nên một mình chỉ "Đáng ngờ"
     const RDAP_NEW_DOMAIN = [[7, 0.3], [30, 0.2], [90, 0.1]]; // [số ngày tối đa, p]: tên miền càng mới càng đáng chú ý, nhưng đều chỉ là tín hiệu yếu
     const RANSOMLOOK_SEEDING_P = 0.3; // đang là seeder của torrent rò rỉ ở lần quét gần nhất: đáng chú ý nhưng một mình chỉ là tín hiệu yếu (seedbox thuê, VPN dùng chung)
     const RANSOMLOOK_PAST_SEEDER_P = 0.15; // từng là seeder nhưng lần quét gần nhất không còn chia sẻ torrent nào
@@ -265,6 +266,24 @@
         return { state: 'unknown', text: `Đăng ký${day ? ` ${day}` : ''} (${age}); tuổi tên miền không phải bằng chứng lành tính${tail}` };
     }
 
+    // Protective DNS (tên miền, backend đã chuẩn hóa): { verdict: 'blocked'|'not_blocked'|'inconclusive', blocked, basis, status }. Bị chặn là tín hiệu độc lập của một nhà cung cấp lớn,
+    // nhưng danh sách có thể báo nhầm nên p vừa phải (0,6: một mình chỉ ra "Đáng ngờ", cần nguồn khác đồng tình mới lên "Độc hại") và không "hard". Không bị chặn chỉ là 'nohit', KHÔNG phải
+    // bằng chứng lành tính (tên miền mới thường chưa vào danh sách); tên không tồn tại, "inconclusive" (chỉ có 0.0.0.0, không dấu hiệu chặn) và bỏ qua là 'unknown' nên không tính vào số nguồn đã quan sát.
+    function readProtectiveDns(raw) {
+        if (raw.skipped === true) return { state: 'unknown', text: 'Tên nội bộ không được gửi tới bộ giải công cộng' };
+        if (raw.found === false && raw.reason === 'not_a_domain') return { state: 'unknown', text: 'Giá trị này không phải tên miền' };
+        if (raw.verdict === 'blocked' && raw.blocked === true) {
+            return { state: 'hit', p: PROTECTIVE_DNS_BLOCK_P, text: `Bộ giải DNS lọc mã độc của Cloudflare chặn tên miền này${raw.basis === 'extended_dns_error' ? ' (Extended DNS Error)' : ''}` };
+        }
+        if (raw.verdict === 'not_blocked') {
+            return raw.status === 'NXDOMAIN'
+                ? { state: 'unknown', text: 'Tên miền không tồn tại (NXDOMAIN) nên không có gì để chặn' }
+                : { state: 'nohit', text: 'Bộ giải DNS lọc mã độc của Cloudflare không chặn tên miền này' };
+        }
+        if (raw.verdict === 'inconclusive') return { state: 'unknown', text: 'Bộ giải chỉ trả 0.0.0.0, không có dấu hiệu chặn rõ ràng' };
+        return { state: 'unknown', text: 'Phản hồi không rõ' };
+    }
+
     // RansomLook.io telemetry torrent (ip, backend đã chuẩn hóa): { found, seeding_torrents, seed_count, torrent_total, group_total, groups: [{group, seeding}] }.
     // Seeder là bên đang giữ và chia sẻ dữ liệu rò rỉ của nhóm ransomware: đáng chú ý nhưng chưa chắc chắn (seedbox đi thuê, VPN dùng chung, nhà nghiên cứu cũng có thể seed lại),
     // nên p thấp và KHÔNG "hard": một mình nó chỉ ra "Tín hiệu yếu". Chỉ thấy ở vai trò leecher (tải về) có thể là nhà nghiên cứu hay nhà báo nên không tính. Không thấy IP chỉ là kết quả hẹp
@@ -294,6 +313,7 @@
         { id: 'abuseipdb', label: 'AbuseIPDB', types: ['ip'], read: readAbuseIpdb },
         { id: 'greynoise', label: 'GreyNoise', types: ['ip'], read: readGreyNoise },
         { id: 'criminalip', label: 'Criminal IP', types: ['ip', 'domain'], read: readCriminalIp },
+        { id: 'protective_dns', label: 'Protective DNS', types: ['domain'], read: readProtectiveDns },
         { id: 'ransomlook', label: 'RansomLook.io', types: ['ip'], read: readRansomLook },
         { id: 'rdap', label: 'RDAP', types: ['domain'], read: readRdap },
     ];

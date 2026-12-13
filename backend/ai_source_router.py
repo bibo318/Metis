@@ -19,7 +19,7 @@ SOURCE_PRIORITY = {
         "hybrid-analysis", "alienvault", "malshare", "tip", "urlscan", "github_repos", "malware_news", "rss_intel",
     ],
     "domain": [
-        "virustotal", "threatfox", "urlhaus", "urlscan", "alienvault", "rdap", "mnemonic_pdns", "dns_email", "pulsedive",
+        "virustotal", "threatfox", "urlhaus", "protective_dns", "urlscan", "alienvault", "rdap", "mnemonic_pdns", "dns_email", "pulsedive",
         "reputation_feeds", "greynoise", "silentpush", "validin", "crtsh", "dnsdumpster",
         "shodan", "censys", "fofa", "criminalip", "malware_news", "rss_intel",
     ],
@@ -70,6 +70,7 @@ SOURCE_ROLE = {
     "internetdb": "passive open-port, vulnerability, and tag context for an IP",
     "mnemonic_pdns": "passive DNS resolution history",
     "dns_email": "current DNS records (addresses, name servers, mail servers) and SPF/DMARC email-authentication posture",
+    "protective_dns": "whether a malware-blocking DNS resolver refuses to resolve the domain (a block corroborates; no block is not proof of safety)",
     "feodotracker": "botnet command-and-control listing corroboration",
     "criminalip": "IP and domain risk rating, exposed ports, and vulnerability context",
 }
@@ -98,6 +99,7 @@ SOURCE_SAFETY_CLASS = {
     "internetdb": "PASSIVE_INFRA",
     "mnemonic_pdns": "PASSIVE_INFRA",
     "dns_email": "PASSIVE_INFRA",
+    "protective_dns": "PASSIVE_REMOTE",
     "criminalip": "PASSIVE_INFRA",
     "urlscan": "PASSIVE_REMOTE",
     "archive": "PASSIVE_ARCHIVE",

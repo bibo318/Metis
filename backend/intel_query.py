@@ -231,6 +231,7 @@ SOURCE_CAPABILITIES = {
     "internetdb": {"label": "Shodan InternetDB", "key": None, "icon": "fa-solid fa-door-open", "category": "internet_infrastructure", "requires_api_key": False, "optional_api_key": False, "hash": False, "domain": False, "ip": True, "url": False, "keyword": False, "threat_actor": False, "infra": False, "passive_only": True, "submission": False},
     "mnemonic_pdns": {"label": "Mnemonic Passive DNS", "key": None, "icon": "fa-solid fa-clock-rotate-left", "category": "dns_infrastructure", "requires_api_key": False, "optional_api_key": False, "hash": False, "domain": True, "ip": True, "url": False, "keyword": False, "threat_actor": False, "infra": False, "passive_only": True, "submission": False, "dns_history": True},
     "dns_email": {"label": "DNS & Email Auth (SPF/DMARC)", "key": None, "icon": "fa-solid fa-at", "category": "dns_infrastructure", "requires_api_key": False, "optional_api_key": False, "hash": False, "domain": True, "ip": False, "url": False, "keyword": False, "threat_actor": False, "infra": False, "passive_only": True, "submission": False, "dns_records": True},
+    "protective_dns": {"label": "Protective DNS (malware-blocking resolver)", "key": None, "icon": "fa-solid fa-shield-halved", "category": "threat_intelligence", "requires_api_key": False, "optional_api_key": False, "hash": False, "domain": True, "ip": False, "url": False, "keyword": False, "threat_actor": False, "infra": False, "passive_only": True, "submission": False},
     "yara_forge": {"label": "Local Yara Rules", "key": None, "icon": "fa-solid fa-code", "category": "local_rules", "hash": True, "domain": False, "ip": False, "url": False, "keyword": True, "infra": False},
     "ransomlook": {"label": "RansomLook.io", "key": None, "icon": "fa-solid fa-magnifying-glass-dollar", "category": "ransomware", "hash": False, "domain": False, "ip": True, "url": False, "keyword": True, "threat_actor": True, "ransomware_group": True, "ransomware_victim": True, "infra": False},
     "rwlive": {"label": "Ransomware.live", "key": "rwlive", "icon": "fa-solid fa-heart-pulse", "category": "ransomware", "hash": False, "domain": True, "ip": False, "url": False, "keyword": True, "threat_actor": True, "ransomware_group": True, "ransomware_victim": True, "country": True, "sector": True, "yara": True, "kql": False, "infra": False, "api_pro": True, "victim_details": True, "iocs": True, "ransom_notes": True, "negotiations": True, "statistics": True},
@@ -10929,6 +10930,7 @@ def do_domain_intel(domain: str, vt_key: str = "", abusech_key: str = "", otx_ke
         if inc("rdap"): futures["rdap"] = executor.submit(query_rdap_domain, domain)
         if inc("mnemonic_pdns"): futures["mnemonic_pdns"] = executor.submit(query_mnemonic_pdns, domain, "domain")
         if inc("dns_email"): futures["dns_email"] = executor.submit(query_dns_email, domain)
+        if inc("protective_dns"): futures["protective_dns"] = executor.submit(query_protective_dns, domain)
         res.update(_collect_futures(futures))
 
     res["sources_queried"] = [key for key in res.keys() if key not in {"indicator", "type", "sources_queried", "duration_ms"}]
@@ -14911,12 +14913,13 @@ def _doh_int(value: Any) -> Optional[int]:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-def _doh_query(name: str, qtype: str, max_data: int = 512, max_answers: int = 20) -> Dict[str, Any]:
+def _doh_query(name: str, qtype: str, max_data: int = 512, max_answers: int = 20, endpoints: Optional[tuple] = None) -> Dict[str, Any]:
     """Hỏi một bản ghi DNS bằng DNS-over-HTTPS. Trả {"resolver", "status", "answers": [{"type", "ttl", "data"}], "comment": [...], "ad"} (status 0 hoặc 3,
     3 là tên không tồn tại; `ad` true khi bộ phân giải đã xác thực DNSSEC) hoặc {"error"} khi mọi điểm cuối đều thất bại. Lỗi ở một điểm cuối chỉ làm chuyển
-    sang điểm cuối kế tiếp. `max_data` và `max_answers` giới hạn độ dài một bản ghi và số bản ghi giữ lại (mặc định đủ cho TXT ngắn; SPF dài cần nhiều hơn)."""
+    sang điểm cuối kế tiếp. `max_data` và `max_answers` giới hạn độ dài một bản ghi và số bản ghi giữ lại (mặc định đủ cho TXT ngắn; SPF dài cần nhiều hơn).
+    `endpoints` là danh sách ((tên, địa chỉ), ...) cố định của mã nguồn (mặc định DOH_ENDPOINTS); không bao giờ lấy từ đầu vào của người dùng."""
     errors: List[str] = []
-    for resolver, url in DOH_ENDPOINTS:
+    for resolver, url in (DOH_ENDPOINTS if endpoints is None else endpoints):
         try:
             resp = requests.get(url, params={"name": name, "type": qtype}, timeout=(5, 10),
                                 headers={"Accept": "application/dns-json", "User-Agent": "Metis-DoH/1.0"})
@@ -16003,6 +16006,130 @@ def query_dns_email(domain: str) -> Dict[str, Any]:
     out = _dns_email_build(name, registered, replies, inherited, base)
     if "error" not in out:
         _b3_set(cache_key, out, DNS_EMAIL_CACHE_TTL if not out.get("incomplete") else B3_TTL["transient"])
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Protective DNS: bộ giải DNS có lọc mã độc. Cloudflare Security (security.cloudflare-dns.com, tức 1.1.1.2) không trả địa chỉ thật cho tên miền nằm trong danh sách mã độc
+# và lừa đảo của họ mà trả địa chỉ rỗng 0.0.0.0 kèm Extended DNS Error (RFC 8914) ở trường Comment; bộ giải không lọc vẫn trả địa chỉ thật. Hỏi cả hai cho biết tên miền có bị
+# chặn không và, qua bộ giải không lọc, tên đó còn phân giải hay đã bị gỡ. Không cần khóa và Metis không chạm vào hạ tầng của mục tiêu: chỉ bộ phân giải công cộng thấy tên cần hỏi.
+# Đã quan sát trên dữ liệu thật với tên miền thử nghiệm công khai của Cloudflare (malware.testcategory.com): bộ giải có lọc trả Status 0, một địa chỉ 0.0.0.0 và
+# Comment ["EDE(16): Censored"]; bộ giải không lọc trả hai địa chỉ thật. Tên miền bình thường (example.com) cho kết quả giống hệt ở cả hai.
+# Chỉ tên miền công cộng được gửi đi (cùng quy tắc với DNS & Email Auth). KHÔNG bị chặn không phải bằng chứng lành tính: danh sách của Cloudflare chỉ là cái nhìn của một nhà cung cấp.
+# ---------------------------------------------------------------------------
+PROTECTIVE_DNS_LABEL = "Protective DNS"
+PROTECTIVE_DNS_RESOLVER = "Cloudflare Security (1.1.1.2)"
+PROTECTIVE_DNS_ENDPOINTS = (("Cloudflare Security", "https://security.cloudflare-dns.com/dns-query"),)  # một điểm cuối: dự phòng sang bộ giải không lọc sẽ làm mất ý nghĩa của phép thử
+PROTECTIVE_DNS_PLAIN_ENDPOINTS = DOH_ENDPOINTS[:1]  # bộ giải không lọc cũng chỉ là Cloudflare (không dự phòng sang Google): tên miền chỉ đi tới đúng một nhà cung cấp
+PROTECTIVE_DNS_CACHE_TTL = 600
+_PDNS_SHOWN = 10
+# Extended DNS Error "bị chặn" theo RFC 8914: 15 Blocked, 16 Censored, 17 Filtered (Cloudflare Security dùng 16). Dạng chữ phòng khi nhãn số đổi.
+_PDNS_BLOCK_MARKER = re.compile(r"\bEDE\((?:15|16|17)\)|\b(?:blocked|censored|filtered)\b", re.I)
+
+
+def _pdns_try(name: str, endpoints: Optional[tuple]) -> Dict[str, Any]:
+    """Một truy vấn A qua DoH; không bao giờ ném lỗi (một luồng hỏng không được làm đổ cả nguồn) và chỉ giữ tên lớp lỗi."""
+    try:
+        return _doh_query(name, "A", max_data=64, max_answers=20, endpoints=endpoints)
+    except Exception as exc:
+        return {"error": f"request failed ({type(exc).__name__})"}
+
+
+def _pdns_ok(reply: Any) -> bool:
+    return isinstance(reply, dict) and "error" not in reply and reply.get("status") in _DOH_ANSWER_STATUS
+
+
+def _pdns_addresses(reply: Dict[str, Any]) -> List[str]:
+    """Địa chỉ IPv4 trong câu trả lời A (bỏ CNAME và dữ liệu không phải địa chỉ), không trùng, theo thứ tự số: bộ phân giải xáo trộn thứ tự nên sắp xếp để kết quả ổn định."""
+    found = set()
+    for item in reply.get("answers") or []:
+        if isinstance(item, dict) and item.get("type") == 1 and isinstance(item.get("data"), str):
+            try:
+                found.add(ipaddress.IPv4Address(item["data"].strip()))
+            except ValueError:
+                continue
+    return [str(address) for address in sorted(found)]
+
+
+def _pdns_unfiltered(reply: Any) -> Dict[str, Any]:
+    """Bộ giải không lọc nói gì về tên này: resolves (có địa chỉ thật), nxdomain, no_address (có tên nhưng không có bản ghi A), null_address (chính nó cũng trả 0.0.0.0) hoặc unavailable."""
+    if not _pdns_ok(reply):
+        return {"resolver": "", "state": "unavailable", "addresses": []}
+    addresses = _pdns_addresses(reply)
+    real = [a for a in addresses if a != "0.0.0.0"]
+    if reply.get("status") == 3:
+        state = "nxdomain"
+    elif real:
+        state = "resolves"
+    elif addresses:
+        state = "null_address"
+    else:
+        state = "no_address"
+    resolver = reply.get("resolver") if isinstance(reply.get("resolver"), str) else ""
+    return {"resolver": resolver[:40], "state": state, "addresses": real[:_PDNS_SHOWN]}
+
+
+def _protective_dns_build(name: str, filtered: Dict[str, Any], plain: Dict[str, Any], base: Dict[str, Any]) -> Dict[str, Any]:
+    """Ghép hai câu trả lời thành kết luận. Bị chặn khi bộ giải có lọc chỉ trả 0.0.0.0 VÀ (có Extended DNS Error "chặn" HOẶC bộ giải không lọc trả địa chỉ thật). Chỉ 0.0.0.0 mà
+    không có dấu hiệu nào khác là "inconclusive": chủ tên miền cũng hay tự đặt 0.0.0.0 để đỗ tên. Tên không tồn tại hay phân giải bình thường là not_blocked."""
+    if not _pdns_ok(filtered):
+        detail = filtered.get("error") if isinstance(filtered, dict) and isinstance(filtered.get("error"), str) else ""
+        return {"error": f"{PROTECTIVE_DNS_LABEL}: the malware-blocking resolver did not answer ({detail[:160] or 'no answer'})."}
+    nxdomain = filtered.get("status") == 3
+    answers = _pdns_addresses(filtered)
+    note = " ".join(c for c in (filtered.get("comment") or []) if isinstance(c, str))[:200]
+    marked = bool(_PDNS_BLOCK_MARKER.search(note))
+    sinkholed = bool(answers) and all(a == "0.0.0.0" for a in answers)
+    unfiltered = _pdns_unfiltered(plain)
+    if nxdomain:
+        verdict = "not_blocked"
+    elif sinkholed and (marked or unfiltered["state"] == "resolves"):
+        verdict = "blocked"
+    elif sinkholed:
+        verdict = "inconclusive"
+    else:
+        verdict = "not_blocked"
+    if verdict == "blocked":
+        message = ("Cloudflare's malware-blocking resolver refuses to resolve this domain: it answers 0.0.0.0"
+                   + (f" with {note}" if marked else " while the unfiltered resolver returns real addresses")
+                   + ". The domain is on Cloudflare's malware or phishing list.")
+    elif verdict == "inconclusive":
+        message = ("The malware-blocking resolver answered 0.0.0.0 without a block marker and the unfiltered resolver could not confirm it, "
+                   "so the name may simply be parked or sinkholed by its owner.")
+    elif nxdomain:
+        message = "The name does not exist (NXDOMAIN), so there is nothing for a filtering resolver to block."
+    else:
+        message = "Cloudflare's malware-blocking resolver resolves this domain normally. That is not proof the domain is safe: the list is one vendor's view."
+    blocked = verdict == "blocked"
+    return {**base, "found": blocked, "blocked": blocked, "verdict": verdict, "resolver": PROTECTIVE_DNS_RESOLVER,
+            "basis": ("extended_dns_error" if marked else "null_address") if blocked else "",
+            "resolver_note": note if marked else "", "status": "NXDOMAIN" if nxdomain else "NOERROR",
+            "answers": answers[:_PDNS_SHOWN], "unfiltered": unfiltered, "message": message}
+
+
+def query_protective_dns(domain: str) -> Dict[str, Any]:
+    """Tên miền có bị bộ giải DNS lọc mã độc của Cloudflare chặn không. found=True chỉ khi bị chặn (kết quả "không chặn" là found=False với verdict "not_blocked"); tên không
+    phải tên miền hoặc là tên nội bộ không bao giờ bị gửi đi (reason "not_a_domain" / "internal_name"); bộ giải có lọc không trả lời được là {"error"}."""
+    raw = domain.strip() if isinstance(domain, str) else ""
+    name = _rdap_clean_domain(raw[2:] if raw.startswith("*.") else raw)  # IOC dạng *.example.com là cả miền example.com
+    base: Dict[str, Any] = {"source": PROTECTIVE_DNS_LABEL, "domain": name or _rdap_text(raw, 253)}
+    if not name:
+        return {**base, "found": False, "blocked": False, "reason": "not_a_domain",
+                "message": "A protective resolver judges domain names; this value is not a valid one (an IP address, a single label or a malformed name)."}
+    if name.rsplit(".", 1)[-1] in _MNPDNS_INTERNAL_TLDS:
+        return {**base, "found": False, "blocked": False, "skipped": True, "reason": "internal_name",
+                "message": "Reserved and internal names are never sent to a public resolver: they do not exist in public DNS."}
+    cache_key = f"protective-dns:{name}"
+    cached = _b3_get(cache_key)
+    if cached is not None:
+        return cached
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        filtered_future = pool.submit(_pdns_try, name, PROTECTIVE_DNS_ENDPOINTS)
+        plain_future = pool.submit(_pdns_try, name, PROTECTIVE_DNS_PLAIN_ENDPOINTS)
+        filtered, plain = filtered_future.result(), plain_future.result()
+    out = _protective_dns_build(name, filtered, plain, base)
+    if "error" not in out:
+        _b3_set(cache_key, out, PROTECTIVE_DNS_CACHE_TTL if out["unfiltered"]["state"] != "unavailable" else B3_TTL["transient"])
     return out
 
 

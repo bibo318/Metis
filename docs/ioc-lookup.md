@@ -15,6 +15,7 @@ Where a feature has an API route, the route is named so that you can call it wit
 - [Domain registration (RDAP)](#domain-registration-rdap)
 - [Name and address history (Mnemonic Passive DNS)](#name-and-address-history-mnemonic-passive-dns)
 - [DNS records and email authentication (DNS & Email Auth)](#dns-records-and-email-authentication-dns--email-auth)
+- [Malware-blocking DNS (Protective DNS)](#malware-blocking-dns-protective-dns)
 - [Ransomware leak torrents (RansomLook.io)](#ransomware-leak-torrents-ransomlookio)
 - [Sightings (seen in your network)](#sightings-seen-in-your-network)
 - [Bulk lookup](#bulk-lookup)
@@ -29,7 +30,7 @@ Before running a lookup, analysts can choose which intelligence providers to que
 
 ![IOC Search: indicator type tabs, source selector and the lookup box](screenshots/ioc-search.png)
 
-For IPs, domains, URLs and hashes, a **verdict banner** above the cards summarises what the answering sources reported (Feodo Tracker, ThreatFox, VirusTotal, AbuseIPDB, GreyNoise, Criminal IP, RansomLook.io, MalwareBazaar, URLhaus, CIRCL hashlookup, Team Cymru MHR and RDAP, each only for the indicator types it supports). It is a transparent heuristic, not a provider conclusion: every signal is listed under *Chi tiết tín hiệu* with its own weight, independent sources combine as `1 - Π(1 - p)` so a silent or failed source never dilutes a strong hit, and a listing on a hard source (a Feodo C2, a ThreatFox match at 75% confidence or more, MalwareBazaar, an online URLhaus entry) is enough for *Độc hại*. *Chưa thấy dấu hiệu* needs at least two answering sources and is never presented as benign. The score is capped at 0.99, failed sources are shown but not counted, and the banner pre-selects the verdict in the STIX export box (you can still change it).
+For IPs, domains, URLs and hashes, a **verdict banner** above the cards summarises what the answering sources reported (Feodo Tracker, ThreatFox, VirusTotal, AbuseIPDB, GreyNoise, Criminal IP, RansomLook.io, MalwareBazaar, URLhaus, CIRCL hashlookup, Team Cymru MHR, Protective DNS and RDAP, each only for the indicator types it supports). It is a transparent heuristic, not a provider conclusion: every signal is listed under *Chi tiết tín hiệu* with its own weight, independent sources combine as `1 - Π(1 - p)` so a silent or failed source never dilutes a strong hit, and a listing on a hard source (a Feodo C2, a ThreatFox match at 75% confidence or more, MalwareBazaar, an online URLhaus entry) is enough for *Độc hại*. *Chưa thấy dấu hiệu* needs at least two answering sources and is never presented as benign. The score is capped at 0.99, failed sources are shown but not counted, and the banner pre-selects the verdict in the STIX export box (you can still change it).
 
 ![Verdict banner, seen-in-your-network bar and AI analysis bar for a documentation IP address](screenshots/ioc-verdict.png)
 
@@ -214,6 +215,30 @@ What to keep in mind when reading the card:
 - **Text records.** A text record is labelled when it is a known kind: SPF, DMARC, DKIM, BIMI, MTA-STS, TLS-RPT, or the verification code of a service such as Google, Microsoft 365, Meta or Atlassian. The same verification code on several domains usually means the same account owner, which makes it worth searching for elsewhere. Records are read up to 2048 characters, so that the last clause of a long SPF record is not cut off.
 - **Names and addresses are pivots, not lookups.** A value in the table that is a valid host name or IP address is a link. Clicking it only loads the value into the search box on the matching tab; you press Enter to look it up. The click never searches by itself, because a lookup replaces the results on screen and sends the value to every selected source. The name you searched for is not a link, and anything that is not a plain host name or address is shown as text.
 - **Limits.** The resolvers are shared public services. Metis asks nine questions in parallel for each name (`A`, `AAAA`, `NS`, `MX`, `TXT`, `CAA` and `SOA` of the name itself, then the DMARC and MTA-STS records under `_dmarc.` and `_mta-sts.`), plus one more when the DMARC of the registered domain is needed. It waits 5 seconds to connect and 10 to read for each request, never caches an error, and keeps a complete answer for 10 minutes, because DNS changes faster than the data of the other sources.
+
+## Malware-blocking DNS (Protective DNS)
+
+For domains, the *Protective DNS (malware-blocking resolver)* source asks whether Cloudflare's malware-blocking DNS resolver (`security.cloudflare-dns.com`, the service behind `1.1.1.2`) refuses to resolve the name. That resolver does not return the real address of a domain that is on Cloudflare's malware or phishing list: it answers `0.0.0.0` and says why in an Extended DNS Error (RFC 8914), for example `EDE(16): Censored`. Metis asks the same question of Cloudflare's unfiltered resolver (`cloudflare-dns.com`) at the same time, so the card can also say whether the name still resolves. It needs no API key and is listed with the other domain sources, so you pick it on the search page like any of them (untick *Protective DNS (malware-blocking resolver)* to leave it out). The domain name is therefore sent to those two Cloudflare resolvers, as in any DNS lookup, and nowhere else. Reserved and internal names (`.local`, `.corp`, `.internal`, `.lan`, `.home`, `.onion`, `.test`, `.example` and similar) are never sent: the card says so and no request is made. `*.example.com` is read as `example.com`.
+
+```bash
+curl -X POST http://127.0.0.1:9999/api/query/domain \
+  -H "Content-Type: application/json" \
+  -d '{"indicator": "malware.testcategory.com", "sources": ["protective_dns"]}'
+```
+
+`malware.testcategory.com` is a name Cloudflare publishes so that anyone can check that a filtering resolver works, so it makes a good first test of this source.
+
+The answer is under the `protective_dns` key: `found` (`true` only when the name is blocked), `blocked`, `verdict` (`blocked`, `not_blocked` or `inconclusive`), `basis` (`extended_dns_error` when the answer carries a block marker, `null_address` when the block is inferred from the two resolvers disagreeing; empty when the name is not blocked), `resolver_note` (the Extended DNS Error text), `status` (`NOERROR` or `NXDOMAIN`), `answers` (the IPv4 addresses the filtering resolver returned), `unfiltered` (`state`: `resolves`, `nxdomain`, `no_address`, `null_address` or `unavailable`, and the real `addresses` it returned, up to 10) and `message`. An internal name returns `skipped: true` and a value that is not a domain name returns `reason: "not_a_domain"`. Neither is an error: `error` is kept for the case where the filtering resolver did not answer and there is nothing to show.
+
+What to keep in mind when reading the card:
+
+- **A block is one vendor's opinion.** A name is *blocked* when the filtering resolver answers only `0.0.0.0` and either the answer carries a block marker (Extended DNS Error 15, 16 or 17) or the unfiltered resolver returns real addresses for the same name. Cloudflare's list can be wrong, and a domain that researchers have sinkholed or that was cleaned up may stay on it for a while, so check the card against other sources. In the verdict banner a block is a signal of weight 0.60 and never a *hard* one: on its own it reads *Đáng ngờ*, and another source that agrees takes it to *Độc hại*.
+- **No block is not proof of safety.** The list covers what one vendor has seen, and a new domain is often not on it yet. The card says so, and the verdict banner counts the answer as "nothing seen" (so, like any source, it needs a second answering source before the banner reads *Chưa thấy dấu hiệu*), never as benign.
+- **`0.0.0.0` alone is not a block.** Domain owners also park names at `0.0.0.0`. When the filtering resolver answers `0.0.0.0` with no block marker and the unfiltered resolver does not return real addresses (or cannot be asked), the result is `inconclusive`: the card shows it, and it counts for nothing in the verdict.
+- **A name that does not exist.** An `NXDOMAIN` answer means there is nothing to block. The card says that, and it is not counted either way, because a name can have been used for something bad before it was taken down.
+- **No fallback.** If the filtering resolver cannot be asked (a timeout, an error), the result is an error. Metis does not fall back to the unfiltered resolver, because that would turn an outage into a false "not blocked".
+- **Limits.** Metis asks each resolver once per lookup, waits 5 seconds to connect and 10 to read, keeps a complete answer for 10 minutes and one that the unfiltered resolver could not confirm for 1 minute, and never caches an error.
+- **Addresses are pivots, not lookups.** An IPv4 address the unfiltered resolver returned is a link. Clicking it only loads the value into the search box on the IP tab; you press Enter to look it up.
 
 ## Ransomware leak torrents (RansomLook.io)
 

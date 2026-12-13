@@ -1038,6 +1038,8 @@ def _count_result(value: Any) -> int:
         # địa chỉ dịch vụ, thông điệp) chứ không phải kết quả, nên không được đếm thành "có kết quả" (kéo theo mức tin cậy tự suy ra của vụ việc).
         if value.get("found") is False or value.get("skipped") is True:
             return 0
+        if value.get("verdict") == "blocked" and value.get("blocked") is True:  # Protective DNS: một tên miền bị chặn là MỘT kết quả, không phải số trường của bản ghi (địa chỉ, bộ giải, ghi chú...)
+            return 1
         return len([key for key, item in value.items() if key not in {"error", "message", "raw", "normalized", "meta"} and item not in (None, "", [], {})])
     return 1 if str(value or "").strip() else 0
 
@@ -1045,7 +1047,7 @@ def _count_result(value: Any) -> int:
 # Quan sát dùng để dò mâu thuẫn "bối cảnh lành tính" và "tín hiệu xấu" (xem _case_contradictions).
 _BENIGN_FLAG_TYPES = {"internet_noise", "benign_service"}  # GreyNoise: chỉ tính khi giá trị là "true"
 _BENIGN_PRESENCE_TYPES = {"known_file"}  # CIRCL hashlookup: sự có mặt của quan sát đã là tín hiệu "tệp đã biết"
-_ALWAYS_BAD_TYPES = {"threat_type", "botnet_c2_listing"}  # ThreatFox/URLhaus phân loại mối đe dọa; Feodo Tracker liệt kê máy chủ C2
+_ALWAYS_BAD_TYPES = {"threat_type", "botnet_c2_listing", "protective_dns_block"}  # ThreatFox/URLhaus phân loại mối đe dọa; Feodo Tracker liệt kê máy chủ C2; bộ giải DNS lọc mã độc chặn tên miền
 _BENIGN_REPUTATION_LABELS = {"", "0", "none", "low", "safe", "unknown", "clean", "benign", "retired"}
 _DANGEROUS_RISK_LEVELS = {"dangerous", "critical"}  # Criminal IP: Safe < Low < Moderate < Dangerous < Critical
 
@@ -1860,6 +1862,7 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
         "internetdb": ("Shodan InternetDB", "fa-door-open"),
         "mnemonic_pdns": ("Mnemonic Passive DNS", "fa-clock-rotate-left"),
         "dns_email": ("DNS & Email Auth", "fa-at"),
+        "protective_dns": ("Protective DNS", "fa-shield-halved"),
         "feodotracker": ("Feodo Tracker", "fa-spider"),
         "criminalip": ("Criminal IP", "fa-fingerprint"),
     }
@@ -2937,6 +2940,7 @@ def _clean_obs_source(raw_source: str, value: str, obs_type: str, stmt: str) -> 
         "internetdb": "Shodan InternetDB",
         "mnemonic_pdns": "Mnemonic Passive DNS",
         "dns_email": "DNS & Email Auth",
+        "protective_dns": "Protective DNS",
         "feodotracker": "Feodo Tracker",
         "criminalip": "Criminal IP",
     }

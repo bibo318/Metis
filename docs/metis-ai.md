@@ -90,11 +90,12 @@ flowchart TD
 | Shodan InternetDB | public IP | `open_port`, `cve` or `known_exploited_cve` (inferred from service banners, matched against the local CISA KEV catalog), `tag`, hostnames. |
 | Mnemonic Passive DNS | domain, IP | `passive_dns_summary` plus a few `resolves_to` and `cname_to` links. |
 | DNS & Email Auth | domain | Current `ip` (with `resolves_to`), `nameserver`, `mail_server`, `cname_to`, `mail_flow`, `spf_policy` and `dmarc_policy`. `dns_status` when DNS itself answers NXDOMAIN or says the name has no records. |
+| Protective DNS | domain | `protective_dns_block` only when Cloudflare's malware-blocking resolver refuses the name, plus the real `ip` addresses the unfiltered resolver returns (with `resolves_to`). Not blocked, inconclusive, skipped and errors add nothing. |
 | Feodo Tracker | IP | `botnet_c2_listing` and the botnet family as a claim. |
 | Criminal IP (needs a key) | IP, domain | `risk_level`, flags, open ports and CVEs. Skipped until a key is saved. |
 
 - **Context only.** CIRCL, RDAP, InternetDB, Mnemonic and DNS & Email Auth answer for almost every indicator, harmless ones included, and a known file is not a clean file. They are shown as sources with data but do not count towards the case's own confidence, so several of them agreeing never produces a "Well-Founded Malicious Finding". That label needs three of the other sources plus a relationship; two of them give only "50-50 Result / Suspicious".
-- **Contradictions.** A known-file hit or a GreyNoise benign flag next to a real bad signal (VirusTotal detections, a non-zero AbuseIPDB score, a Cymru detection rate, a Feodo listing, a Dangerous or Critical Criminal IP rating) is reported. A clean score such as VirusTotal 0/70 or AbuseIPDB 0 is not a bad signal.
+- **Contradictions.** A known-file hit or a GreyNoise benign flag next to a real bad signal (VirusTotal detections, a non-zero AbuseIPDB score, a Cymru detection rate, a Feodo listing, a Protective DNS block, a Dangerous or Critical Criminal IP rating) is reported. A clean score such as VirusTotal 0/70 or AbuseIPDB 0 is not a bad signal.
 - **Evidence ids.** Ids look like `ev-3fa91c0b` and come from the source, the type and the value, so the same fact keeps its id between runs and two sources never share one. The agent cites them in hypotheses and pivots, and the report resolves them back to the evidence.
 
 ## AI workspace export

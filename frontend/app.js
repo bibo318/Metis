@@ -3707,6 +3707,7 @@ document.addEventListener('DOMContentLoaded', () => {
             { id: 'rdap', label: 'RDAP (domain registration)', icon: 'fa-solid fa-id-card', key: null },
             { id: 'mnemonic_pdns', label: 'Mnemonic Passive DNS', icon: 'fa-solid fa-clock-rotate-left', key: null },
             { id: 'dns_email', label: 'DNS & Email Auth (SPF/DMARC)', icon: 'fa-solid fa-at', key: null },
+            { id: 'protective_dns', label: 'Protective DNS (malware-blocking resolver)', icon: 'fa-solid fa-shield-halved', key: null },
 
 
 
@@ -4537,6 +4538,7 @@ document.addEventListener('DOMContentLoaded', () => {
         rdap: 'infrastructure',
         mnemonic_pdns: 'infrastructure',
         dns_email: 'infrastructure',
+        protective_dns: 'threat_intelligence',
 
 
 
@@ -36641,7 +36643,7 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-        'DNSDumpster', 'RDAP', 'Mnemonic Passive DNS', 'DNS & Email Auth', 'URLScan.io', 'GreyNoise', 'LeakIX',
+        'DNSDumpster', 'RDAP', 'Mnemonic Passive DNS', 'DNS & Email Auth', 'Protective DNS', 'URLScan.io', 'GreyNoise', 'LeakIX',
 
 
 
@@ -36713,6 +36715,7 @@ const renderVtExtendedInfo = (data) => {
 
 
         'DNS & Email Auth': 'DNS & Email Auth',
+        'Protective DNS': 'Protective DNS',
         'DNSDumpster': 'DNSDumpster',
 
 
@@ -37045,6 +37048,7 @@ const renderVtExtendedInfo = (data) => {
         if (titleText.startsWith('RDAP')) return 'RDAP';
         if (titleText.startsWith('Mnemonic Passive DNS')) return 'Mnemonic Passive DNS';
         if (titleText.startsWith('DNS & Email Auth')) return 'DNS & Email Auth';
+        if (titleText.startsWith('Protective DNS')) return 'Protective DNS';
 
 
 
@@ -37247,6 +37251,7 @@ const renderVtExtendedInfo = (data) => {
         'openphish': 'OpenPhish',
         'orkl': 'ORKL CTI',
         'phishstats': 'PhishStats',
+        'protective_dns': 'Protective DNS',
         'pulsedive': 'Pulsedive',
         'ransom_yara_explorer': 'Ransomware Monitor YARA',
         'ransomlook': 'RansomLook.io',
@@ -38358,6 +38363,7 @@ const renderVtExtendedInfo = (data) => {
 
 
 
+        'Protective DNS': ['protective_dns'],
         'Pulsedive': ['pulsedive'],
 
 
@@ -48819,6 +48825,63 @@ const renderVtExtendedInfo = (data) => {
         </div>`;
     };
 
+    // Protective DNS (bộ giải DNS lọc mã độc của Cloudflare, hỏi qua DNS-over-HTTPS): `verdict` là "blocked" (bộ giải có lọc trả 0.0.0.0 kèm Extended DNS Error, hoặc chỉ 0.0.0.0 trong khi bộ
+    // giải không lọc trả địa chỉ thật), "not_blocked" (phân giải bình thường hoặc không tồn tại) hay "inconclusive" (chỉ có 0.0.0.0, không dấu hiệu chặn: chủ tên miền cũng hay tự đặt 0.0.0.0).
+    // KHÔNG bị chặn không phải bằng chứng lành tính (danh sách chỉ là cái nhìn của một nhà cung cấp) và bị chặn có thể là báo nhầm: thẻ nói rõ cả hai. Mọi chuỗi là dữ liệu của bên thứ ba nên đi qua
+    // scanText + esc; liên kết pivot chỉ dựng cho địa chỉ IPv4 đúng dạng và chỉ NẠP chỉ báo vào ô tìm kiếm. Khối .hash-intel-empty chỉ dành cho kết quả "không có gì": thẻ bị chặn không được chứa nó.
+    const renderProtectiveDns = (data) => {
+        if (!data) return renderNoData('Không có dữ liệu Protective DNS');
+        if (data.error) return renderSourceFailure(data, 'Không có dữ liệu Protective DNS');
+        const mono = 'font-family:var(--font-mono);';
+        const noteStyle = 'font-size:0.78rem;color:var(--text-muted);';
+        const credit = '<div style="font-size:0.72rem;color:var(--text-muted);margin-top:2px;">Nguồn: bộ giải DNS lọc mã độc của Cloudflare (security.cloudflare-dns.com, 1.1.1.2) qua DNS-over-HTTPS, không cần khóa. Tên miền đang tra được gửi tới Cloudflare.</div>';
+        const info = (icon, color, message, extra = '') => `<div style="display:flex;flex-direction:column;gap:8px;">
+                <div class="hash-intel-empty" style="display:flex;align-items:center;gap:8px;"><i class="fa-solid ${icon}" style="color:${color};"></i><span>${message}</span></div>
+                ${extra}
+                ${credit}
+            </div>`;
+        const domain = scanText(data.domain, 253);
+        const nameHtml = domain ? `<b>${esc(domain)}</b>` : 'Tên này';
+        if (data.skipped === true) return info('fa-circle-info', '#94a3b8', 'Không tra tên nội bộ hay dành riêng (.local, .corp, .internal, .lan, .onion...): những tên này không có trong DNS công cộng nên Metis không gửi chúng tới bộ giải công cộng.');
+        if (data.found === false && data.reason === 'not_a_domain') return info('fa-circle-info', '#94a3b8', 'Protective DNS chỉ áp dụng cho tên miền; giá trị này không phải tên miền (địa chỉ IP, tên chỉ có một nhãn hoặc tên không hợp lệ).');
+        if (data.verdict === 'inconclusive') {
+            return info('fa-circle-question', '#f59e0b', `Bộ giải lọc mã độc trả <span style="${mono}">0.0.0.0</span> cho ${nameHtml} nhưng không kèm dấu hiệu chặn và bộ giải không lọc cũng không xác nhận được: chủ tên miền cũng hay tự đặt 0.0.0.0 để đỗ tên, nên chưa kết luận được.`);
+        }
+        if (data.verdict === 'not_blocked') {
+            return data.status === 'NXDOMAIN'
+                ? info('fa-circle-info', '#94a3b8', `${nameHtml} không tồn tại trong DNS (NXDOMAIN) nên bộ giải lọc mã độc không có gì để chặn. Điều đó không có nghĩa là an toàn: tên có thể từng được dùng vào việc xấu.`)
+                : info('fa-circle-info', '#94a3b8', `Bộ giải DNS lọc mã độc của Cloudflare phân giải bình thường ${nameHtml} (không bị chặn). Điều đó không có nghĩa là an toàn: danh sách chỉ là cái nhìn của một nhà cung cấp và tên miền mới thường chưa có trong đó.`);
+        }
+        if (data.verdict !== 'blocked' || data.blocked !== true) return renderNoData('Không có dữ liệu Protective DNS');
+
+        const isIp4 = (v) => /^\d{1,3}(?:\.\d{1,3}){3}$/.test(v) && v.split('.').every((n) => Number(n) <= 255);
+        const object = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+        const unfiltered = object(data.unfiltered);
+        const addresses = (Array.isArray(unfiltered.addresses) ? unfiltered.addresses : []).map((a) => (typeof a === 'string' ? a.trim() : '')).filter(isIp4).slice(0, 10);
+        const pivot = (ip) => `<a href="#" class="pivot-link" data-type="ip" data-indicator="${esc(ip)}" title="Nạp vào ô tìm kiếm" style="${mono}color:var(--accent);text-decoration:none;border-bottom:1px dashed var(--accent);">${esc(ip)}</a>`;
+        let unfilteredHtml;
+        if (unfiltered.state === 'resolves' && addresses.length) unfilteredHtml = `Bộ giải không lọc vẫn phân giải tên này, nên tên miền còn hoạt động: ${addresses.map(pivot).join(', ')}.`;
+        else if (unfiltered.state === 'nxdomain') unfilteredHtml = 'Bộ giải không lọc không còn phân giải tên này (NXDOMAIN): có thể đã bị gỡ.';
+        else if (unfiltered.state === 'no_address') unfilteredHtml = 'Bộ giải không lọc thấy tên này nhưng không có bản ghi địa chỉ (A).';
+        else if (unfiltered.state === 'null_address') unfilteredHtml = 'Chính bộ giải không lọc cũng trả 0.0.0.0.';
+        else unfilteredHtml = 'Không hỏi được bộ giải không lọc để đối chiếu.';
+        const marker = scanText(data.resolver_note, 100);
+        const basisHtml = data.basis === 'extended_dns_error'
+            ? `Căn cứ: Extended DNS Error (RFC 8914) trong câu trả lời${marker ? `: <span style="${mono}">${esc(marker)}</span>` : ''}.`
+            : (data.basis === 'null_address' ? 'Căn cứ: suy ra từ việc bộ giải chỉ trả 0.0.0.0 trong khi bộ giải không lọc trả địa chỉ thật (không có Extended DNS Error).' : '');
+        return `<div style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <span style="${mono}font-size:1rem;font-weight:700;color:var(--text-main);word-break:break-all;">${esc(domain)}</span>
+                <span style="background:rgba(239,68,68,0.15);border:1px solid rgba(239,68,68,0.5);color:#ef4444;padding:3px 12px;border-radius:20px;font-size:0.78rem;font-weight:700;"><i class="fa-solid fa-shield-halved" style="margin-right:4px;"></i>Bị chặn</span>
+            </div>
+            <div style="font-size:0.88rem;">Bộ giải DNS lọc mã độc của Cloudflare (1.1.1.2) <b>từ chối phân giải</b> tên miền này: nó trả <span style="${mono}">0.0.0.0</span> thay vì địa chỉ thật, nghĩa là tên miền nằm trong danh sách mã độc hoặc lừa đảo của Cloudflare.</div>
+            ${basisHtml ? `<div style="${noteStyle}">${basisHtml}</div>` : ''}
+            <div style="${noteStyle}">${unfilteredHtml}</div>
+            <div style="${noteStyle}">Danh sách là cái nhìn của một nhà cung cấp và có thể báo nhầm: đối chiếu với các nguồn khác trước khi kết luận.</div>
+            ${credit}
+        </div>`;
+    };
+
     // ── RansomLook.io: telemetry torrent của một IP ──
     // Backend (query_ransomlook_ip) trả {found, source, ip, service_url, seen_count, seed_count, torrent_total, seeding_torrents, group_total, sampled, latest_scan, asn, asn_org, country, ptr,
     // groups: [{group, torrents, seeding, last_scan}], torrents: [{name, infohash, groups, seeder, peers, last_scan}], timeline: [{day, seen, seed}], timeline_failed}, hoặc {found: false, skipped?, message}, hoặc {error}.
@@ -55152,6 +55215,10 @@ const renderVtExtendedInfo = (data) => {
         if (data.dns_email) {
             hasData = true;
             wrapper.appendChild(createIntelCard('DNS & Email Auth', 'fa-solid fa-at', renderDnsEmail(data.dns_email)));
+        }
+        if (data.protective_dns) {
+            hasData = true;
+            wrapper.appendChild(createIntelCard('Protective DNS', 'fa-solid fa-shield-halved', renderProtectiveDns(data.protective_dns)));
         }
 
         if (data.crtsh) {
