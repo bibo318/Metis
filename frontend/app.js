@@ -1672,6 +1672,33 @@ document.addEventListener('DOMContentLoaded', () => {
 
     }
 
+    // Pivot: bấm một chỉ báo trong thẻ kết quả (.pivot-link) nạp nó vào ô tìm kiếm của đúng tab (hash, domain, ip, url, infra; loại lạ thì đoán theo giá trị) rồi dừng ở đó.
+    // Cố ý KHÔNG tự tra: performSearch thay cả trang kết quả đang xem và mỗi lần tra gửi chỉ báo tới hàng chục nguồn bên thứ ba, nên bấm nhầm không được làm mất kết quả hay tốn hạn mức;
+    // nhiều chỉ báo trong thẻ còn do chính hạ tầng bị điều tra tự khai (tên máy chủ, miền chứng chỉ...). Người dùng nhấn Enter hoặc nút tìm kiếm để tra.
+    function pivotToSearch(type, indicator) {
+        const value = String(indicator === undefined || indicator === null ? '' : indicator).trim();
+        if (!value) return false;
+        const PIVOT_TABS = ['hash', 'domain', 'ip', 'url', 'keyword', 'infra'];
+        let tab = String(type || '').toLowerCase();
+        if (!PIVOT_TABS.includes(tab)) tab = detectIocType(value);
+        if (!PIVOT_TABS.includes(tab)) tab = 'keyword';
+        const viewer = document.getElementById('report-viewer-modal');
+        if (viewer) viewer.style.display = 'none';
+        switchToIocSearch(tab);
+        if (tab === 'keyword') {
+            activeKeywordType = 'all';
+            syncKeywordTypeSelect();
+        }
+        inputField.value = value;
+        updateIocTabUI();
+        inputField.focus();
+        inputField.style.transition = 'box-shadow 0.3s';
+        inputField.style.boxShadow = '0 0 0 2px var(--accent)';
+        setTimeout(() => { inputField.style.boxShadow = ''; }, 800);
+        showNotification(`Đã nạp "${value.length > 80 ? `${value.slice(0, 77)}...` : value}" vào ô tìm kiếm. Nhấn Enter để tra cứu.`);
+        return true;
+    }
+
 
 
 
@@ -16975,6 +17002,7 @@ const KEY_STORE = {
 
 
             e.preventDefault();
+            pivotToSearch(link.dataset.type, link.dataset.indicator);
 
 
 
@@ -48420,7 +48448,7 @@ const renderVtExtendedInfo = (data) => {
     // và vắng mặt cũng không có nghĩa là sạch (ảnh chụp có thể đã cũ). Giá trị lúc là chuỗi, lúc là số, mảng hoặc đối tượng lồng nhau (ZoomEye v2 trả
     // "title" dạng mảng, v1 lồng "portinfo"/"geoinfo"), và tiêu đề, banner do chính máy chủ bị quét kiểm soát, nên mọi giá trị đi qua scanText trước
     // khi vào HTML: ra một chuỗi ngắn một dòng (bỏ ký tự điều khiển và ký tự đảo chiều chữ) hoặc rỗng. Cố ý không dùng liên kết pivot:
-    // pivot-link hiện chưa làm gì khi bấm.
+    // các giá trị này do chính máy chủ bị quét tự khai chứ không phải chỉ báo đã được xác nhận, nên thẻ không mời người dùng bấm để tra tiếp.
     const SCAN_MAX_ROWS = 50;
     const scanText = (value, max = 200, depth = 0) => {
         if (typeof value === 'string') return value.replace(/[\p{Cc}\p{Bidi_Control}]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max);

@@ -41,6 +41,7 @@ async function searchPage(t, opts) {
         const page = await context.newPage();
         const errors = [];
         const asked = [];
+        const queries = [];
         page.on('pageerror', (e) => errors.push(String(e).split('\n')[0]));
         await page.route('**/*', async (route) => {
             const request = route.request();
@@ -49,12 +50,19 @@ async function searchPage(t, opts) {
             if (url.pathname.startsWith('/api/')) {
                 let body = {};
                 let code = 200;
-                if (url.pathname === `/api/query/${tab}`) {
+                const queryTab = (url.pathname.match(/^\/api\/query\/([a-z_]+)$/) || [])[1];
+                if (queryTab) {
                     const sent = JSON.parse(request.postData() || '{}');
                     const id = (sent.sources || [])[0];
-                    asked.push(id);
-                    code = status(id);
-                    body = { indicator: sent.indicator, type: tab, ...respond(id, sent) };
+                    queries.push({ tab: queryTab, id, indicator: sent.indicator });
+                    if (queryTab === tab) {
+                        asked.push(id);
+                        code = status(id);
+                        body = { indicator: sent.indicator, type: tab, ...respond(id, sent) };
+                    } else {
+                        // Tra cứu ở tab khác (ví dụ sau khi bấm liên kết pivot): trả rỗng, chỉ ghi nhận lại.
+                        body = { indicator: sent.indicator, type: queryTab };
+                    }
                 } else if (url.pathname === '/api/auth/me') {
                     body = { id: 'workstation_user', username: 'local_analyst', role: 'admin' };
                 } else if (url.pathname === '/api/meta/tags' || url.pathname === '/api/meta/malware') {
@@ -89,7 +97,7 @@ async function searchPage(t, opts) {
         while (asked.length < sources.length && Date.now() - t0 < 15000) await sleep(50);
         await page.waitForFunction(() => !document.querySelector('#results-container .pending-intel-card:not(.no-data-placeholder):not(.error-placeholder)'), null, { timeout: 15000 });
         await sleep(600);
-        const dom = await page.evaluate(() => {
+        const read = () => page.evaluate(() => {
             const entry = document.querySelector('#results-container .result-block');
             const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
             return {
@@ -104,7 +112,8 @@ async function searchPage(t, opts) {
                 pwned: window.__pwned === 1,
             };
         });
-        return { dom, errors, asked, browser };
+        const dom = await read();
+        return { dom, errors, asked, queries, browser, page, read };
     } catch (err) {
         await browser.close();
         throw err;

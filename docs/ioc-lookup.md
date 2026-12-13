@@ -40,7 +40,7 @@ When the AI is configured, analysts and admins also get an **AI analysis bar** (
 
 **Several indicators at once.** *Nhiều IOC*, the button next to the search box, takes a pasted list of up to 50 IPs, domains, URLs and hashes and gives each one a verdict in a single table, with CSV and STIX export. See [Bulk lookup](#bulk-lookup).
 
-Depending on the indicator and available sources, results may include reputation, detections, MISP event context, passive DNS, certificates, related infrastructure, malware families, sandbox observations, sightings, and other provider context. Values returned by providers can also be used as pivots for follow-up searches inside Metis.
+Depending on the indicator and available sources, results may include reputation, detections, MISP event context, passive DNS, certificates, related infrastructure, malware families, sandbox observations, sightings, and other provider context. Values returned by providers can also be used as pivots for follow-up searches inside Metis: click an underlined indicator in a card (a related host name, IP address, hash or URL) and Metis opens the matching tab and puts the value in the search box. It does not run the lookup for you, so a stray click never replaces the results you are reading or spends provider quota; press **Enter** to look it up.
 
 ## Enrichment workflow
 
