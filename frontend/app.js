@@ -22868,6 +22868,21 @@ const KEY_STORE = {
 
 
     const isQuotaMessage = (message) => /quota|rate limit|daily limit|monthly limit|too many requests|http 429/i.test(String(message || ''));
+    // Nhiều nguồn báo "không có bản ghi" bằng chính trường error (HTTP 404, cờ not_found của Ransomware.live, "RansomLook group not found", "No RansomLook matches found for this keyword.",
+    // "Status 404" của Kaspersky TIP): đó là kết quả rỗng hợp lệ chứ không phải nguồn hỏng nên không được tô lỗi.
+    const isEmptyResultError = (data) => {
+        const message = String((data && data.error) || '');
+        return !!message && (data.status === 404 || data.not_found === true || isNotFoundMessage(message) || /\bnot found\b|\b404\b|\bno [\w .-]*matches found\b/i.test(message));
+    };
+    // Nội dung thẻ của nguồn khi data trống hoặc mang error. Lỗi thật đi qua renderError (lớp provider-error: tab nguồn và trạng thái tổng báo "Lỗi tra cứu" thay vì "Không tìm thấy kết quả");
+    // hết hạn mức chỉ là cảnh báo cam; "không có bản ghi" vẫn là khối trống trung tính.
+    const renderSourceFailure = (data, emptyMessage) => {
+        const message = data && data.error;
+        if (!message) return `<div class="hash-intel-empty">${esc(emptyMessage)}</div>`;
+        if (isEmptyResultError(data)) return `<div class="hash-intel-empty">${esc(message)}</div>`;
+        if (isQuotaMessage(message)) return `<div class="hash-intel-empty" style="color:#f59e0b;">Giới hạn quota: ${esc(message)}</div>`;
+        return renderError(message);
+    };
 
 
 
@@ -24599,7 +24614,7 @@ const KEY_STORE = {
 
 
 
-            return `<div class="hash-intel-empty">${esc(data?.error || 'Không có dữ liệu RansomLook')}</div>`;
+            return renderSourceFailure(data, 'Không có dữ liệu RansomLook');
 
 
 
@@ -25171,7 +25186,7 @@ const KEY_STORE = {
 
 
 
-            return `<div class="hash-intel-empty">${esc(data?.error || 'Không tìm thấy dữ liệu Torrent Telemetry cho IP này')}</div>`;
+            return renderSourceFailure(data, 'Không tìm thấy dữ liệu Torrent Telemetry cho IP này');
 
 
 
@@ -25331,7 +25346,7 @@ const KEY_STORE = {
 
 
 
-            return `<div class="hash-intel-empty">${esc(data?.error || 'Không có dữ liệu Ransomware.live')}</div>`;
+            return renderSourceFailure(data, 'Không có dữ liệu Ransomware.live');
 
 
 
@@ -26155,7 +26170,7 @@ const KEY_STORE = {
 
 
 
-            return `<div class="hash-intel-empty">${esc(data?.error || 'Không tìm thấy báo cáo CTI nào trong thư viện ORKL.')}</div>`;
+            return renderSourceFailure(data, 'Không tìm thấy báo cáo CTI nào trong thư viện ORKL.');
 
 
 
@@ -27255,7 +27270,7 @@ const KEY_STORE = {
 
 
 
-            return `<div class="hash-intel-empty">${esc(data?.error || 'Không có dữ liệu TIP')}</div>`;
+            return renderSourceFailure(data, 'Không có dữ liệu TIP');
 
 
 
