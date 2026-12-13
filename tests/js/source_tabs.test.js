@@ -29,9 +29,10 @@ ${extract('    const RESULT_TAB_BY_SOURCE_ID = {')}
 ${extract('    const resultTabForSource = (sourceId) => (', '    );')}
 ${extract('    const getResultSourceRank = (titleText, tabName = \'\') => {')}
 ${extract('    const FALLBACK_SOURCES_BY_TAB = {')}
-return { RESULT_SOURCE_ORDER, SOURCE_DISPLAY_NAMES, formatResultSourceLabel, getResultSourceName, RESULT_TAB_BY_SOURCE_ID, resultTabForSource, getResultSourceRank, FALLBACK_SOURCES_BY_TAB };`)();
+${extract('    const PROVIDER_AI_SOURCE_KEYS = {')}
+return { RESULT_SOURCE_ORDER, SOURCE_DISPLAY_NAMES, formatResultSourceLabel, getResultSourceName, RESULT_TAB_BY_SOURCE_ID, resultTabForSource, getResultSourceRank, FALLBACK_SOURCES_BY_TAB, PROVIDER_AI_SOURCE_KEYS };`)();
 const { RESULT_SOURCE_ORDER, SOURCE_DISPLAY_NAMES, formatResultSourceLabel: format, getResultSourceName: nameOf, RESULT_TAB_BY_SOURCE_ID: table, resultTabForSource: tabFor,
-    getResultSourceRank: rank, FALLBACK_SOURCES_BY_TAB: fallback } = built;
+    getResultSourceRank: rank, FALLBACK_SOURCES_BY_TAB: fallback, PROVIDER_AI_SOURCE_KEYS: aiKeys } = built;
 
 // Mọi id nguồn mà backend công bố (SOURCE_CAPABILITIES, mỗi mục một dòng).
 const backendIds = (() => {
@@ -56,11 +57,8 @@ const REAL_CARD_TITLES = {
     shodan: ['Shodan'], silentpush: ['Tình báo Silent Push'], threat_actor_knowledge: ['Threat Actor'], threatbook: ['ThreatBook Community'], threatfox: ['ThreatFox IOC Data'],
     threatminer: ['ThreatMiner'], tip: ['Kaspersky TIP'], triage: ['Triage Sandbox Intel'], tweetfeed: ['TweetFeed Social IOC Context'], twitter: ['OSINT Twitter'], urlhaus: ['URLhaus'],
     urlscan: ['URLScan.io'], validin: ['Kết quả Validin'], virustotal: ['VirusTotal Information'], vulnerability_intel: ['Tình báo lỗ hổng'], x_monitor: ['X Monitor'],
-    yara_forge: ['Local Yara Rules'], yaraify: ['YARAify Intel'],
+    yara_forge: ['Local Yara Rules'], yaraify: ['YARAify Intel'], netlas: ['Netlas'], threatactorusernames: ['ThreatActorUsernames'], zoomeye: ['ZoomEye'],
 };
-// Nguồn backend có truy vấn nhưng app.js chưa có bộ dựng thẻ (dữ liệu bị bỏ rơi, khối giữ chỗ luôn thành "Không có dữ liệu"). Bài dưới buộc danh sách này
-// chỉ chứa nguồn thật sự chưa có `data.<id>` trong app.js: khi thêm bộ dựng thì phải chuyển nguồn sang REAL_CARD_TITLES.
-const NO_CARD_YET = ['netlas', 'threatactorusernames', 'zoomeye'];
 
 test('đọc được id nguồn của backend, danh sách dự phòng và bảng tab', () => {
     assert.ok(backendIds.length >= 55, `chỉ đọc được ${backendIds.length} id nguồn của backend: regex hỏng?`);
@@ -76,6 +74,7 @@ test('bảng id → tab phủ đủ mọi nguồn của backend và danh sách d
     assert.deepStrictEqual(fallbackIds.filter((id) => !tableIds.includes(id)), [], 'nguồn của danh sách dự phòng chưa có trong RESULT_TAB_BY_SOURCE_ID');
     assert.deepStrictEqual(tableIds.filter((id) => !backendIds.includes(id)), [], 'mục thừa: nguồn không còn ở backend');
     assert.deepStrictEqual(fallbackIds.filter((id) => !backendIds.includes(id)), [], 'danh sách dự phòng có nguồn backend không biết');
+    assert.deepStrictEqual(backendIds.filter((id) => !fallbackIds.includes(id)), [], 'nguồn của backend chưa có trong danh sách dự phòng: khi /api/meta/sources lỗi, người dùng không chọn được nguồn đó');
 });
 
 test('mỗi tab trong bảng là điểm bất động của getResultSourceName và có nhãn hiển thị không bị hạ chữ', () => {
@@ -100,13 +99,14 @@ test('tab của khối giữ chỗ trùng tab của thẻ thật (mọi tiêu đ
     assert.deepStrictEqual(mismatches, []);
 });
 
-test('mọi nguồn của backend có thẻ thật (đã đối chiếu) hoặc nằm trong danh sách chưa có thẻ, và danh sách đó không lỗi thời', () => {
-    const unknown = backendIds.filter((id) => !(id in REAL_CARD_TITLES) && !NO_CARD_YET.includes(id));
-    assert.deepStrictEqual(unknown, [], 'nguồn mới chưa có thẻ đối chiếu: thêm tiêu đề thẻ vào REAL_CARD_TITLES, hoặc ghi vào NO_CARD_YET nếu chưa có bộ dựng');
-    for (const id of NO_CARD_YET) {
-        const renderer = new RegExp(`data(?:\\.${id}|\\['${id}'\\])\\b`);
-        assert.ok(!renderer.test(APP), `${id} đã có bộ dựng trong app.js: chuyển sang REAL_CARD_TITLES`);
-    }
+test('mọi nguồn của backend có thẻ thật đã đối chiếu tiêu đề và app.js có đọc khóa kết quả của nó (không bỏ rơi dữ liệu)', () => {
+    const unknown = backendIds.filter((id) => !(id in REAL_CARD_TITLES));
+    assert.deepStrictEqual(unknown, [], 'nguồn mới chưa có thẻ đối chiếu: viết bộ dựng thẻ rồi thêm tiêu đề thẻ vào REAL_CARD_TITLES');
+    const stale = Object.keys(REAL_CARD_TITLES).filter((id) => !backendIds.includes(id));
+    assert.deepStrictEqual(stale, [], 'REAL_CARD_TITLES có nguồn backend không còn');
+    // Backend truy vấn mà app.js không đọc `data.<id>` thì dữ liệu bị bỏ rơi: khối giữ chỗ luôn thành "Không có dữ liệu" dù nguồn có trả lời.
+    const abandoned = backendIds.filter((id) => !new RegExp(`data(?:\\.${id}\\b|\\['${id}'\\])`).test(APP));
+    assert.deepStrictEqual(abandoned, [], 'nguồn có truy vấn ở backend nhưng app.js không có bộ dựng đọc data.<id>');
 });
 
 test('id trùng tên thuộc tính của Object và id lạ không làm hỏng việc tra bảng', () => {
@@ -144,6 +144,9 @@ test('luật tab cho tiêu đề tiếng Việt của thẻ thật; luật mới
     assert.strictEqual(nameOf('crt.sh Certificates'), 'crt.sh');
     assert.strictEqual(nameOf('crt.sh'), 'crt.sh');
     assert.strictEqual(nameOf('TweetFeed Social IOC Context'), 'TweetFeed');
+    // Công cụ quét Internet và ThreatActorUsernames: tiêu đề thẻ trùng tên tab, và các biến thể có thêm chữ vẫn về đúng tab.
+    for (const [title, tab] of [['Netlas', 'Netlas'], ['Netlas · Bản ghi', 'Netlas'], ['ZoomEye', 'ZoomEye'], ['ZoomEye Hosts', 'ZoomEye'],
+        ['ThreatActorUsernames', 'ThreatActorUsernames'], ['ThreatActorUsernames Matches', 'ThreatActorUsernames']]) assert.strictEqual(nameOf(title), tab, title);
     // Tiêu đề lân cận vẫn về đúng tab cũ.
     assert.strictEqual(nameOf('Tình báo Silent Push'), 'Silent Push');
     assert.strictEqual(nameOf('Tình báo Driftnet'), 'Driftnet');
@@ -162,6 +165,14 @@ test('luật tab cho tiêu đề tiếng Việt của thẻ thật; luật mới
     assert.strictEqual(format('crt.sh'), 'crt.sh');
     assert.strictEqual(format('TweetFeed'), 'TweetFeed');
     assert.strictEqual(format('MISP Intelligence'), 'MISP Intelligence');
+});
+
+test('dữ liệu AI theo nguồn: thẻ Netlas, ZoomEye và ThreatActorUsernames gửi đúng khóa kết quả của mình cho các nút AI của thẻ', () => {
+    // providerAiPayloadForCard tra PROVIDER_AI_SOURCE_KEYS[tab]: tab không có mục thì nút AI chỉ nhận chữ hiển thị chứ không có dữ liệu có cấu trúc.
+    assert.deepStrictEqual(aiKeys.Netlas, ['netlas']);
+    assert.deepStrictEqual(aiKeys.ZoomEye, ['zoomeye']);
+    assert.deepStrictEqual(aiKeys.ThreatActorUsernames, ['threatactorusernames']);
+    for (const id of ['netlas', 'zoomeye', 'threatactorusernames']) assert.ok(aiKeys[tabFor(id)].includes(id), id);
 });
 
 test('getResultSourceRank: tên tab của khối giữ chỗ được ưu tiên hơn chữ trên khối', () => {

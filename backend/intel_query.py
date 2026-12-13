@@ -11305,21 +11305,66 @@ def query_tweetfeed_ioc(indicator: str) -> Dict[str, Any]:
         return {"error": str(e)[:300], "found": False, "records": []}
 
 
+THREATACTORUSERNAMES_API = "https://threatactorusernames.com/api/search"
+THREATACTORUSERNAMES_PAGE = "https://threatactorusernames.com/"
+THREATACTORUSERNAMES_MAX_ROWS = 200
+
+
 def query_threatactorusernames(keyword: str) -> Dict[str, Any]:
-    keyword = (keyword or "").strip()
-    if not keyword or len(keyword) < 2:
+    """Tìm tên người dùng của tác nhân đe dọa trên các diễn đàn tội phạm mạng (threatactorusernames.com, không cần khóa).
+
+    "Không có bản ghi" là kết quả bình thường (found=False, results rỗng), KHÔNG phải lỗi: trước đây trả {"error": "No usernames found..."}
+    nên thẻ hiện màu lỗi với mọi từ khóa không có trong CSDL. Mỗi dòng chỉ giữ username và forum: bỏ logo vì đó là đường dẫn tương đối
+    của trang gốc (/static/logos/...), không mở được từ Metis. Trùng tên người dùng giữa các diễn đàn chưa chứng minh là cùng một người.
+    """
+    label = "ThreatActorUsernames"
+    keyword = (keyword or "").strip()[:100]
+    if len(keyword) < 2:
         return {"error": "Keyword too short"}
+    cache_key = f"tau:{keyword.lower()}"
+    cached = _b3_get(cache_key)
+    if cached is not None:
+        return cached
     try:
-        url = f"https://threatactorusernames.com/api/search?q={urllib.parse.quote(keyword)}"
-        res = requests.get(url, timeout=15)
-        if res.status_code != 200:
-            return {"error": f"HTTP {res.status_code}"}
-        data = res.json()
-        if not data.get("found"):
-            return {"error": "No usernames found for this keyword."}
-        return {"results": data.get("results", []), "count": data.get("count", 0)}
+        resp = requests.get(f"{THREATACTORUSERNAMES_API}?q={urllib.parse.quote(keyword, safe='')}", timeout=15,
+                            headers={"User-Agent": "Metis-CyberIntel/2.0", "Accept": "application/json"})
+    except requests.exceptions.Timeout:
+        return {"error": f"{label}: timed out"}
     except Exception as e:
-        return {"error": str(e)[:300]}
+        return {"error": f"{label}: request failed ({type(e).__name__})"}
+    if resp.status_code != 200:
+        return _b3_http_error(label, resp.status_code)
+    try:
+        data = resp.json()
+    except ValueError:
+        return {"error": f"{label}: malformed response"}
+    if not isinstance(data, dict):
+        return {"error": f"{label}: unexpected response shape"}
+    raw_rows = data.get("results")
+    if not isinstance(raw_rows, list):
+        raw_rows = []
+    rows: List[Dict[str, str]] = []
+    seen = set()
+    for item in raw_rows:
+        if not isinstance(item, dict):
+            continue
+        username = str(item.get("username") or "").strip()[:120]
+        forum = str(item.get("forum") or "").strip()[:120]
+        if not username or (username.lower(), forum.lower()) in seen:
+            continue
+        seen.add((username.lower(), forum.lower()))
+        rows.append({"username": username, "forum": forum})
+        if len(rows) >= THREATACTORUSERNAMES_MAX_ROWS:
+            break
+    # Tổng của site gốc chỉ có ý nghĩa khi có dòng để hiển thị; số không hợp lệ hoặc nhỏ hơn số dòng nhận về thì dùng số dòng.
+    total = len(rows)
+    upstream_count = data.get("count")
+    if rows and isinstance(upstream_count, int) and not isinstance(upstream_count, bool) and upstream_count > total:
+        total = upstream_count
+    out = {"source": label, "query": keyword, "found": bool(rows), "results": rows, "count": total, "service_url": THREATACTORUSERNAMES_PAGE}
+    _b3_set(cache_key, out, B3_TTL["hit"] if rows else B3_TTL["miss"])
+    return out
+
 
 def do_keyword_intel(keyword: str, query_type: str, abusech_key: str, otx_key: str = "", triage_key: str = "", tip_key: str = "", malshare_key: str = "", rwlive_key: str = "", cb_key: str = "", ha_key: str = "", urlscan_key: str = "", silentpush_key: str = "", driftnet_key: str = "", shodan_key: str = "", censys_key: str = "", etugen_key: str = "", pulsedive_key: str = "", fofa_key: str = "", validin_key: str = "", twitter_key: str = "", github_key: str = "", dnsdumpster_key: str = "", sources: list = None, github_repos: list = None) -> Dict[str, Any]:
     sources = _allowed_sources("keyword", sources)

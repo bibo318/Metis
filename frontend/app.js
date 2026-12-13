@@ -4065,6 +4065,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
             { id: 'cti_articles', label: 'Bài viết CTI', icon: 'fa-solid fa-file-lines', key: null },
+            { id: 'threatactorusernames', label: 'ThreatActorUsernames', icon: 'fa-solid fa-user-secret', key: null },
 
 
 
@@ -37308,6 +37309,9 @@ const renderVtExtendedInfo = (data) => {
 
         if (titleText.startsWith('crt.sh') || lower.includes('crt.sh') || lower.includes('crtsh')) return 'crt.sh';
         if (titleText.startsWith('TweetFeed') || lower.includes('tweetfeed')) return 'TweetFeed';
+        if (titleText.startsWith('Netlas') || lower.includes('netlas')) return 'Netlas';
+        if (titleText.startsWith('ZoomEye') || lower.includes('zoomeye')) return 'ZoomEye';
+        if (titleText.startsWith('ThreatActorUsernames') || lower.includes('threatactorusernames')) return 'ThreatActorUsernames';
         if (lower.includes('rss')) return 'Local RSS';
 
 
@@ -38443,6 +38447,7 @@ const renderVtExtendedInfo = (data) => {
 
 
         'MISP Galaxy': ['misp_galaxy'],
+        'Netlas': ['netlas'],
 
 
 
@@ -38500,6 +38505,7 @@ const renderVtExtendedInfo = (data) => {
 
 
 
+        'ThreatActorUsernames': ['threatactorusernames'],
         'ThreatBook': ['threatbook'],
 
 
@@ -38540,7 +38546,8 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-        'YARAify': ['yaraify']
+        'YARAify': ['yaraify'],
+        'ZoomEye': ['zoomeye']
 
 
 
@@ -48390,6 +48397,177 @@ const renderVtExtendedInfo = (data) => {
 
 
 
+    // ── Netlas, ZoomEye và ThreatActorUsernames ──
+    // Netlas và ZoomEye là công cụ quét Internet thụ động: một bản ghi chỉ nói "máy chủ này từng được thấy mở dịch vụ ấy", KHÔNG nói nó độc hại,
+    // và vắng mặt cũng không có nghĩa là sạch (ảnh chụp có thể đã cũ). Giá trị lúc là chuỗi, lúc là số, mảng hoặc đối tượng lồng nhau (ZoomEye v2 trả
+    // "title" dạng mảng, v1 lồng "portinfo"/"geoinfo"), và tiêu đề, banner do chính máy chủ bị quét kiểm soát, nên mọi giá trị đi qua scanText trước
+    // khi vào HTML: ra một chuỗi ngắn một dòng (bỏ ký tự điều khiển và ký tự đảo chiều chữ) hoặc rỗng. Cố ý không dùng liên kết pivot:
+    // pivot-link hiện chưa làm gì khi bấm.
+    const SCAN_MAX_ROWS = 50;
+    const scanText = (value, max = 200, depth = 0) => {
+        if (typeof value === 'string') return value.replace(/[\p{Cc}\p{Bidi_Control}]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+        if (typeof value === 'number') return Number.isFinite(value) ? String(value).slice(0, max) : '';
+        if (depth > 3) return '';
+        if (Array.isArray(value)) return value.slice(0, 5).map((v) => scanText(v, max, depth + 1)).filter(Boolean).join(', ').slice(0, max);
+        if (value && typeof value === 'object') {
+            const named = value.names && typeof value.names === 'object' ? (value.names.en || Object.values(value.names)[0]) : (value.name || value.en);
+            return scanText(named, max, depth + 1);
+        }
+        return '';
+    };
+    // Lấy giá trị đầu tiên không rỗng trong các đường dẫn; thử khóa phẳng dạng "ssl.jarm" trước rồi mới đi vào đối tượng lồng nhau.
+    const scanPick = (row, ...paths) => {
+        for (const path of paths) {
+            let cur;
+            if (Object.prototype.hasOwnProperty.call(row, path)) {
+                cur = row[path];
+            } else {
+                cur = row;
+                for (const part of path.split('.')) {
+                    cur = cur !== null && typeof cur === 'object' && Object.prototype.hasOwnProperty.call(cur, part) ? cur[part] : undefined;
+                    if (cur === undefined) break;
+                }
+            }
+            const text = scanText(cur);
+            if (text) return text;
+        }
+        return '';
+    };
+    const scanDim = (html) => `<span style="color:var(--text-muted);">${html}</span>`;
+    const scanDay = (text) => (/^\d{4}-\d{2}-\d{2}/.test(text) ? text.slice(0, 10) : text.slice(0, 40));
+    const scanTable = (headers, rows) => `<div style="overflow-x:auto;"><table class="vt-table" style="min-width:640px;"><thead><tr>${headers.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((cells) => `<tr>${cells.map((cell) => `<td>${cell || scanDim('—')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    const scanError = (provider, data) => {
+        const message = readableProviderError(data);
+        const code = Number(data.status || data.code);
+        let hint = '';
+        if (code === 401 || code === 403) hint = `${provider} từ chối khóa API (HTTP ${code}): kiểm tra lại khóa trong Cài đặt, khóa có thể sai, hết hạn hoặc không đủ quyền với API này.`;
+        else if (code === 429) hint = `${provider} đang giới hạn tần suất hoặc đã hết hạn mức (HTTP 429): chờ một lúc rồi tra cứu lại.`;
+        else if (/api key required|missing .*api key/i.test(message)) hint = `Chưa có khóa API ${provider}: nhập khóa trong Cài đặt rồi tra cứu lại.`;
+        return `<div style="display:flex;flex-direction:column;gap:6px;">${renderError(message)}${hint ? `<div style="font-size:0.78rem;color:var(--text-muted);">${esc(hint)}</div>` : ''}</div>`;
+    };
+    // Khung chung của thẻ quét Internet: chip tổng số + truy vấn, bảng bản ghi, ghi chú ngữ nghĩa.
+    const scanShell = (provider, icon, shown, total, query, tableHtml, truncated) => {
+        const attr = (v) => esc(v).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        const mono = 'font-family:var(--font-mono);';
+        const totalNum = Number(total);
+        const countText = Number.isFinite(totalNum) && totalNum > shown ? `${shown} bản ghi đầu tiên trên tổng ${totalNum}` : `${shown} bản ghi`;
+        return `<div style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span style="background:rgba(148,163,184,0.14);border:1px solid rgba(148,163,184,0.4);color:var(--text-main);padding:3px 12px;border-radius:20px;font-size:0.78rem;font-weight:700;"><i class="fa-solid ${icon}" style="margin-right:4px;"></i>${esc(countText)}</span>
+                ${query ? `<span title="${attr(query)}" style="${mono}font-size:0.74rem;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);border-radius:10px;padding:1px 8px;word-break:break-all;">truy vấn: ${esc(query.slice(0, 160))}</span>` : ''}
+            </div>
+            ${tableHtml}
+            ${truncated ? `<div style="font-size:0.78rem;color:var(--text-muted);">Chỉ hiển thị ${SCAN_MAX_ROWS} bản ghi đầu tiên.</div>` : ''}
+            <div style="font-size:0.74rem;color:var(--text-muted);">Dữ liệu quét thụ động của ${esc(provider)}: có mặt trong kết quả không có nghĩa là độc hại, và không thấy cũng không có nghĩa là sạch. Thời điểm quét có thể đã cũ.</div>
+        </div>`;
+    };
+    const scanRecords = (list) => (Array.isArray(list) ? list : []).filter((r) => r && typeof r === 'object' && !Array.isArray(r));
+
+    // Netlas: backend trả {normalized: {records: [{ip, host, port, protocol, uri, domain, http_title, http_server, certificate_*, asn, asn_name, country, last_seen}], total, query}}
+    // hoặc {error, status}. Bản ghi rỗng đã được backend loại; ở đây vẫn bỏ dòng không có ô nào có chữ.
+    const renderNetlas = (data) => {
+        if (!data) return renderNoData('Không có dữ liệu Netlas');
+        if (data.error) return scanError('Netlas', data);
+        const attr = (v) => esc(v).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        const mono = 'font-family:var(--font-mono);';
+        const norm = data.normalized && typeof data.normalized === 'object' ? data.normalized : null;
+        const records = scanRecords(norm && norm.records);
+        const rows = records.slice(0, SCAN_MAX_ROWS).map((r) => {
+            const ip = scanPick(r, 'ip');
+            const portText = scanPick(r, 'port');
+            const port = /^\d{1,5}$/.test(portText) ? portText : '';
+            const protocol = scanPick(r, 'protocol').slice(0, 40);
+            const host = scanPick(r, 'host', 'domain');
+            const domain = scanPick(r, 'domain');
+            const uri = scanPick(r, 'uri').slice(0, 120);
+            const title = scanPick(r, 'http_title');
+            const server = scanPick(r, 'http_server');
+            const certSubject = scanPick(r, 'certificate_subject');
+            const certTip = [scanPick(r, 'certificate_issuer') ? `Nhà cấp: ${scanPick(r, 'certificate_issuer')}` : '', scanPick(r, 'certificate_sha256') ? `SHA-256: ${scanPick(r, 'certificate_sha256')}` : ''].filter(Boolean).join(' | ');
+            const asn = scanPick(r, 'asn');
+            const asnLabel = /^\d+$/.test(asn) ? `AS${asn}` : asn;
+            const country = scanPick(r, 'country');
+            const seen = scanPick(r, 'last_seen');
+            return [
+                [(ip || port) ? `<span style="${mono}font-weight:700;">${esc(ip)}${port ? `:${esc(port)}` : ''}</span>` : '', protocol ? scanDim(esc(protocol)) : ''].filter(Boolean).join('<br>'),
+                [host && host !== ip ? `<span style="${mono}">${esc(host)}</span>` : '', domain && domain !== host ? scanDim(esc(domain)) : '', uri && uri !== host ? scanDim(esc(uri)) : ''].filter(Boolean).join('<br>'),
+                [title ? `<b>${esc(title)}</b>` : '', server ? scanDim(`Máy chủ: ${esc(server)}`) : '', certSubject ? `<span ${certTip ? `title="${attr(certTip)}" ` : ''}style="color:var(--text-muted);">TLS: ${esc(certSubject)}</span>` : ''].filter(Boolean).join('<br>'),
+                [asnLabel || scanPick(r, 'asn_name') ? esc([asnLabel, scanPick(r, 'asn_name')].filter(Boolean).join(' · ')) : '', country ? scanDim(esc(country)) : ''].filter(Boolean).join('<br>'),
+                seen ? `<span title="${attr(seen)}">${esc(scanDay(seen))}</span>` : '',
+            ];
+        }).filter((cells) => cells.some(Boolean));
+        if (!rows.length) return renderNoData('Netlas không có bản ghi nào cho truy vấn này (chưa quét thấy, hoặc chưa được lập chỉ mục).');
+        return scanShell('Netlas', 'fa-globe', rows.length, norm.total, scanText(norm.query, 300), scanTable(['Địa chỉ', 'Host / URI', 'Dịch vụ', 'Mạng', 'Thấy lần cuối'], rows), records.length > SCAN_MAX_ROWS);
+    };
+
+    // ZoomEye: backend trả {records|hits: [...], total, query} từ API v2 (trường phẳng, "title" dạng mảng, "ssl.jarm") hoặc v1 (lồng portinfo/geoinfo), hoặc {error, code}.
+    const renderZoomeye = (data) => {
+        if (!data) return renderNoData('Không có dữ liệu ZoomEye');
+        if (data.error) return scanError('ZoomEye', data);
+        const attr = (v) => esc(v).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        const mono = 'font-family:var(--font-mono);';
+        const records = scanRecords(Array.isArray(data.records) ? data.records : data.hits);
+        const rows = records.slice(0, SCAN_MAX_ROWS).map((r) => {
+            const ip = scanPick(r, 'ip');
+            const portText = scanPick(r, 'port', 'portinfo.port');
+            const port = /^\d{1,5}$/.test(portText) ? portText : '';
+            const service = scanPick(r, 'service', 'portinfo.service');
+            const product = [scanPick(r, 'app', 'portinfo.app'), scanPick(r, 'version', 'portinfo.version')].filter(Boolean).join(' ');
+            const domain = scanPick(r, 'domain', 'hostname', 'portinfo.hostname');
+            const title = scanPick(r, 'title', 'portinfo.title');
+            const place = [scanPick(r, 'city', 'geoinfo.city'), scanPick(r, 'country', 'country_name', 'geoinfo.country')].filter(Boolean).join(', ');
+            const asn = scanPick(r, 'asn', 'geoinfo.asn');
+            const asnLabel = /^\d+$/.test(asn) ? `AS${asn}` : asn;
+            const org = scanPick(r, 'organization', 'org', 'geoinfo.organization', 'geoinfo.isp');
+            const jarm = scanPick(r, 'ssl.jarm', 'jarm');
+            const updated = scanPick(r, 'update_time', 'timestamp');
+            return [
+                [(ip || port) ? `<span style="${mono}font-weight:700;">${esc(ip)}${port ? `:${esc(port)}` : ''}</span>` : '', (service || product) ? scanDim(esc([service, product].filter(Boolean).join(' · '))) : ''].filter(Boolean).join('<br>'),
+                [domain ? `<span style="${mono}">${esc(domain)}</span>` : '', title ? `<b>${esc(title)}</b>` : ''].filter(Boolean).join('<br>'),
+                [place ? esc(place) : '', (asnLabel || org) ? scanDim(esc([asnLabel, org].filter(Boolean).join(' · '))) : ''].filter(Boolean).join('<br>'),
+                jarm ? `<span title="${attr(jarm)}" style="${mono}">${esc(jarm.slice(0, 16))}${jarm.length > 16 ? '…' : ''}</span>` : '',
+                updated ? `<span title="${attr(updated)}">${esc(scanDay(updated))}</span>` : '',
+            ];
+        }).filter((cells) => cells.some(Boolean));
+        if (!rows.length) return renderNoData('ZoomEye không có bản ghi nào cho truy vấn này (chưa quét thấy, hoặc chưa được lập chỉ mục).');
+        return scanShell('ZoomEye', 'fa-magnifying-glass-location', rows.length, data.total, scanText(data.query, 300), scanTable(['Địa chỉ', 'Tên miền / Tiêu đề', 'Vị trí · ASN', 'JARM', 'Cập nhật'], rows), records.length > SCAN_MAX_ROWS);
+    };
+
+    // ThreatActorUsernames: {results: [{username, forum}], count, query, found} (đã chuẩn hóa ở backend; logo bị bỏ) hoặc {error}. Không có bản ghi là kết quả bình thường.
+    const renderThreatActorUsernames = (data) => {
+        if (!data) return renderNoData('Không có dữ liệu ThreatActorUsernames');
+        if (data.error) {
+            const message = readableProviderError(data);
+            return renderError(/keyword too short/i.test(message) ? 'Từ khóa quá ngắn (cần ít nhất 2 ký tự)' : message);
+        }
+        const seen = new Set();
+        const all = scanRecords(data.results).map((r) => ({ username: scanText(r.username, 120), forum: scanText(r.forum, 120) }))
+            .filter((r) => {
+                const key = JSON.stringify([r.username.toLowerCase(), r.forum.toLowerCase()]);
+                if (!r.username || seen.has(key)) return false;
+                seen.add(key);
+                return true;
+            });
+        if (!all.length) return renderNoData('ThreatActorUsernames không có tên người dùng nào khớp với từ khóa này.');
+        all.sort((a, b) => a.forum.localeCompare(b.forum) || a.username.localeCompare(b.username));
+        const maxRows = 100;
+        const rows = all.slice(0, maxRows).map((r) => [r.forum ? esc(r.forum) : '', `<span style="font-family:var(--font-mono);font-weight:700;">${esc(r.username)}</span>`]);
+        const forums = new Set(all.map((r) => r.forum.toLowerCase()).filter(Boolean)).size;
+        const total = Number(data.count);
+        const chip = 'background:rgba(148,163,184,0.14);border:1px solid rgba(148,163,184,0.4);color:var(--text-main);padding:3px 12px;border-radius:20px;font-size:0.78rem;font-weight:700;';
+        const query = scanText(data.query, 120);
+        return `<div style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span style="${chip}"><i class="fa-solid fa-user-secret" style="margin-right:4px;"></i>${all.length} tên người dùng${Number.isFinite(total) && total > all.length ? ` trên tổng ${total}` : ''}</span>
+                ${forums ? `<span style="${chip}">${forums} diễn đàn</span>` : ''}
+                ${query ? `<span style="font-family:var(--font-mono);font-size:0.74rem;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);border-radius:10px;padding:1px 8px;word-break:break-all;">từ khóa: ${esc(query)}</span>` : ''}
+            </div>
+            ${scanTable(['Diễn đàn', 'Tên người dùng'], rows)}
+            ${all.length > maxRows ? `<div style="font-size:0.78rem;color:var(--text-muted);">Chỉ hiển thị ${maxRows} dòng đầu tiên.</div>` : ''}
+            <div style="font-size:0.74rem;color:var(--text-muted);">Trùng tên người dùng giữa các diễn đàn gợi ý (không chứng minh) cùng một tác nhân: tên phổ biến rất dễ trùng ngẫu nhiên, hãy đối chiếu thêm ngôn ngữ, thời gian hoạt động và nội dung bài đăng trước khi kết luận. Nguồn: <a href="https://threatactorusernames.com/" target="_blank" rel="noopener" style="color:var(--accent);">threatactorusernames.com</a>.</div>
+        </div>`;
+    };
+
     const renderAbuseipdb = (data) => {
 
 
@@ -54311,6 +54489,18 @@ const renderVtExtendedInfo = (data) => {
 
 
 
+        if (data.netlas) {
+            hasData = true;
+            wrapper.appendChild(createIntelCard('Netlas', 'fa-solid fa-globe', renderNetlas(data.netlas)));
+        }
+        if (data.zoomeye) {
+            hasData = true;
+            wrapper.appendChild(createIntelCard('ZoomEye', 'fa-solid fa-magnifying-glass-location', renderZoomeye(data.zoomeye)));
+        }
+        if (data.threatactorusernames) {
+            hasData = true;
+            wrapper.appendChild(createIntelCard('ThreatActorUsernames', 'fa-solid fa-user-secret', renderThreatActorUsernames(data.threatactorusernames)));
+        }
         if (data.validin) {
 
 
