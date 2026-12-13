@@ -220,7 +220,8 @@ ruff check .
 - `python -m pytest` chạy các bài kiểm thử đơn vị, API, tài liệu và giao diện trong `tests/`. Các bài JavaScript cần Node.js 20 trở lên và tự bỏ qua khi thiếu nó; các bài điều khiển một trình duyệt thật còn cần Playwright với Chromium.
 - Các bài kiểm thử không bao giờ đọc `.env` của bạn, và việc import `backend/main.py` tạo các tệp SQLite trong `backend/data/`, thư mục mà git bỏ qua.
 - `ruff check .` chỉ báo lỗi cú pháp, tên chưa định nghĩa và import bị định nghĩa lại, và một bài kiểm thử cũng chạy nó, nên một `NameError` mới sẽ làm bộ kiểm thử đỏ.
-- `.github/workflows/ci.yml` chạy ở mỗi lần push và pull request: một job cài các gói Python rồi chạy `ruff check .` và `pytest`; job thứ hai chạy các bài kiểm thử trình duyệt trên Chromium.
+- `tests/js/lint.test.js` chạy ESLint trên các script giao diện và các bài kiểm thử JavaScript (tên chưa khai báo, khóa trùng, hàm khai báo lại, mã không chạy tới); nó tự bỏ qua khi chưa cài `eslint` và `globals@13`, như ở CI.
+- `.github/workflows/ci.yml` chạy ở mỗi lần push và pull request: một job cài các gói Python rồi chạy `ruff check .` và `pytest`; job thứ hai chạy các bài kiểm thử trình duyệt trên Chromium và bước kiểm tra ESLint.
 
 [Ghi chú cho người bảo trì](docs/maintainers.md) mô tả cấu trúc dự án, các module backend và những quy tắc cần giữ khi bạn đổi logic kết luận, nhật ký kiểm toán, kho lịch sử hay cách mở báo cáo.
 

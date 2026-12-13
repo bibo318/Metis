@@ -427,8 +427,8 @@ return { SOURCE_DISPLAY_NAMES, formatResultSourceLabel, getResultSourceName, RES
     // 4) thứ tự tab: đứng ngay sau RDAP, đúng một lần
     assert.strictEqual(names.RESULT_SOURCE_ORDER.filter((x) => x === label).length, 1);
     assert.strictEqual(names.RESULT_SOURCE_ORDER.indexOf(label), names.RESULT_SOURCE_ORDER.indexOf('RDAP') + 1);
-    // 5) danh mục nguồn: hạ tầng (cả hai bảng danh mục)
-    assert.strictEqual((app.match(/\n {8}mnemonic_pdns: 'infrastructure',\n/g) || []).length, 2);
+    // 5) danh mục nguồn: hạ tầng. SOURCE_CATEGORY là MỘT bảng và mỗi khóa chỉ được có một lần (khóa trùng làm giá trị sau ghi đè giá trị trước một cách âm thầm; ESLint chặn cả loại này).
+    assert.strictEqual((app.match(/\n {8}mnemonic_pdns: 'infrastructure',\n/g) || []).length, 1);
     // 6) không nguồn nào khác bị bắt nhầm sang nhãn này, và các tiêu đề lân cận giữ nhãn cũ
     for (const other of ['Passive DNS', 'RDAP · Đăng ký tên miền', 'DNSDumpster', 'Tình báo Silent Push', 'Shodan InternetDB', 'ThreatMiner', 'VirusTotal Information']) {
         assert.notStrictEqual(names.getResultSourceName(other), label, other);

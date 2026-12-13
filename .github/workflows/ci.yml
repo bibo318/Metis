@@ -84,10 +84,21 @@ jobs:
           npx playwright install --with-deps chromium
           echo "NODE_PATH=$RUNNER_TEMP/playwright/node_modules" >> "$GITHUB_ENV"
 
+      # tests/js/lint.test.js (ESLint, cấu hình ở eslint.config.mjs) tự bỏ qua khi thiếu eslint hoặc globals: cài cùng thư mục với Playwright để NODE_PATH tìm thấy cả hai.
+      # globals phải là bản 13.x (CommonJS) vì cấu hình nạp nó bằng createRequire, còn `import` của ESM không đọc NODE_PATH.
+      - name: Install ESLint
+        run: |
+          cd "$RUNNER_TEMP/playwright"
+          npm install eslint@10.17.0 globals@13.24.0
+
       # Các bài này tự bỏ qua khi thiếu Playwright, nên kiểm tra trước rằng nó thật sự nạp được (không để job xanh giả).
       - name: Check Playwright is loadable
         run: |
           node -e "require('playwright').chromium.launch({ args: ['--no-sandbox'] }).then((b) => b.close()).then(() => console.log('chromium ok'))"
+
+      - name: Check ESLint is loadable
+        run: |
+          node -e "require('globals'); console.log('eslint', require('eslint/package.json').version)"
 
       - name: Frontend tests
         run: node --test --test-reporter=spec tests/js/*.test.js

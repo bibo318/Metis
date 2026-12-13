@@ -154,11 +154,7 @@ const METIS_TRANSLATIONS = {
 
     // ── Strings thiếu từ index.html ───────────────────────────────────────────
     "Malware &amp; Tools": 'Phần mềm Độc hại &amp; Công cụ',
-    'Malware & Tools': 'Phần mềm Độc hại & Công cụ',
-    'Activity & Trends': 'Hoạt động & Xu hướng',
-    'Regions & Countries': 'Khu vực & Quốc gia',
     'Threat Intelligence Aggregator': 'Tổng hợp Tình báo Mối đe dọa',
-    "Today's Intelligence": 'Tình báo Hôm nay',
     'VT LiveHunt': 'VT LiveHunt',
 
     // ── Software Watch ────────────────────────────────────────────────────────

@@ -4595,7 +4595,6 @@ document.addEventListener('DOMContentLoaded', () => {
         greynoise: 'infrastructure',
         feodotracker: 'ip_reputation',
         internetdb: 'infrastructure',
-        mnemonic_pdns: 'infrastructure',
         criminalip: 'ip_reputation',
 
 
@@ -9099,26 +9098,6 @@ const KEY_STORE = {
 
 
         `;
-
-
-
-    }
-
-
-
-
-
-
-
-    function renderRansomPager(pagination) {
-
-
-
-        if (!pagination || Number(pagination.pages || 1) <= 1) return '';
-
-
-
-        return `<div class="ransom-pager"><button class="btn-secondary" data-ransom-page="${Math.max(1, pagination.page - 1)}">Trước</button><span>Trang ${escapeHtml(pagination.page)} / ${escapeHtml(pagination.pages)} · ${escapeHtml(pagination.total)} bản ghi</span><button class="btn-secondary" data-ransom-page="${Math.min(pagination.pages, pagination.page + 1)}">Tiếp</button></div>`;
 
 
 
@@ -15565,7 +15544,7 @@ const KEY_STORE = {
                 if (vtPane) vtPane.style.display = 'flex';
                 tabTitle.textContent = 'Giám sát mối đe dọa VirusTotal';
                 currentViewIsAuxiliary = true;
-                if (typeof openVtMonitoring === 'function') openVtMonitoring();
+                if (typeof window.openVtMonitoring === 'function') window.openVtMonitoring();
                 return;
             } else if (currentTab === 'vt-livehunt') {
                 setKeywordModeVisible(false);
@@ -72294,11 +72273,11 @@ if (data.misp) {
 
 
 
-        if (typeof tgToggleMode === 'function') {
+        if (typeof window.tgToggleMode === 'function') {
 
 
 
-            tgToggleMode();
+            window.tgToggleMode();
 
 
 

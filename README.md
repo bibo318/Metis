@@ -218,7 +218,8 @@ ruff check .
 - `python -m pytest` runs the unit, API, documentation and frontend tests in `tests/`. The JavaScript tests need Node.js 20 or newer and skip themselves without it; the tests that drive a real browser also need Playwright with Chromium.
 - Tests never read your `.env`, and importing `backend/main.py` creates SQLite files under `backend/data/`, which git ignores.
 - `ruff check .` reports syntax errors, undefined names and redefined imports only, and a test runs it too, so a new `NameError` fails the suite.
-- `.github/workflows/ci.yml` runs on every push and pull request: one job installs the Python packages and runs `ruff check .` and `pytest`; a second job runs the browser tests on Chromium.
+- `tests/js/lint.test.js` runs ESLint over the frontend scripts and the JavaScript tests (undeclared names, duplicate keys, redeclared functions, unreachable code); it skips itself unless `eslint` and `globals@13` are installed, as in CI.
+- `.github/workflows/ci.yml` runs on every push and pull request: one job installs the Python packages and runs `ruff check .` and `pytest`; a second job runs the browser tests on Chromium and the ESLint check.
 
 The [maintainer notes](docs/maintainers.md) describe the project layout, the backend modules and the rules to keep when you change the verdict logic, the audit log, the history store or the way reports are opened.
 
