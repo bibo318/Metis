@@ -78168,6 +78168,7 @@ if (data.misp) {
 
 
                 bindPocLinks(rowsContainer);
+                bindPocSignals(rowsContainer);
 
 
 
@@ -78317,6 +78318,10 @@ if (data.misp) {
 
         const allPocs = [githubLinks, nucleiLinks, msfLinks, edbLinks, vulhubLinks].filter(Boolean).join(' ');
 
+        const signalsButton = /^CVE-\d{4}-\d{4,7}$/i.test(String(item.cve || ''))
+            ? `<div class="poc-signals-bar"><button type="button" class="poc-chip poc-signals-toggle" data-cve="${cve}" aria-expanded="false"><i class="fa-solid fa-satellite-dish"></i> Tín hiệu khai thác</button></div><div class="poc-signals" hidden aria-live="polite"></div>`
+            : '';
+
 
 
 
@@ -78372,6 +78377,7 @@ if (data.misp) {
 
 
                     ${allPocs ? `<div class="poc-chips">${allPocs}</div>` : '<div style="font-size: 0.75rem; color: var(--text-muted); font-style: italic;">Chưa có mã khai thác công khai được xác nhận</div>'}
+                    ${signalsButton}
 
 
 
@@ -78394,6 +78400,203 @@ if (data.misp) {
 
 
 
+
+    // ── Tín hiệu khai thác CVE: zero-day hay n-day (dữ liệu của GET /api/cve/signals/<CVE>) ──────────────────────────────
+    const CVE_SIGNAL_STAGES = {
+        zero_day_suspected: {
+            cls: 'is-zero-day', icon: 'fa-solid fa-skull-crossbones', title: 'Nghi zero-day: bị khai thác ngay khi công bố',
+            hint: 'Bằng chứng khai thác xuất hiện cùng ngày công bố, trước đó hoặc trong vòng 7 ngày sau, nên nhiều khả năng kẻ tấn công đã biết lỗ hổng từ trước hoặc khai thác ngay khi có thông tin.',
+        },
+        n_day_exploited: {
+            cls: 'is-exploited', icon: 'fa-solid fa-fire', title: 'n-day đang bị khai thác',
+            hint: 'Lỗ hổng đã công bố và có bằng chứng bị khai thác ngoài thực tế. Cần vá hoặc giảm thiểu sớm.',
+        },
+        n_day_poc: {
+            cls: 'is-poc', icon: 'fa-solid fa-bug', title: 'n-day có mã khai thác công khai',
+            hint: 'Có mã khai thác công khai nhưng chưa nguồn nào xác nhận đã bị khai thác. Rủi ro tăng nhanh khi mã này được đưa vào công cụ tấn công.',
+        },
+        no_signal: {
+            cls: 'is-none', icon: 'fa-regular fa-circle-check', title: 'Chưa thấy tín hiệu khai thác',
+            hint: 'Các nguồn đã trả lời nhưng không thấy dấu hiệu khai thác hay mã khai thác công khai. Điều này không có nghĩa là an toàn.',
+        },
+        unknown: {
+            cls: 'is-unknown', icon: 'fa-solid fa-circle-question', title: 'Không đủ dữ liệu để kết luận',
+            hint: 'Không nguồn nào trả lời được và CVE này cũng không có trong dữ liệu cục bộ.',
+        },
+    };
+    // Độ tin cậy của từng mã bằng chứng: strong = đã có nguồn xác nhận, medium = có cơ sở nhưng chưa phải khai thác, weak = lời đồn hoặc chưa kiểm chứng.
+    const CVE_SIGNAL_EVIDENCE_LEVEL = {
+        kev: 'strong', kev_at_disclosure: 'strong', ransomware: 'strong', ssvc_active: 'strong', msrc_exploited: 'strong', msrc_at_release: 'strong', honeypot: 'strong',
+        ssvc_poc: 'medium', msrc_disclosed: 'medium', poc_public: 'medium', vendor_exploit_note: 'medium',
+        chatter_exploited: 'weak', poc_sighting: 'weak',
+    };
+    const cveSignalObj = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : {});
+    const cveSignalCount = (value) => (Number.isInteger(value) && value >= 0 ? value : 0);
+    // Tra bảng bằng khóa đến từ dữ liệu ngoài: chỉ nhận khóa riêng của bảng (constructor, __proto__, toString... không được coi là một giai đoạn hay một mức).
+    const cveSignalOwn = (table, key) => (typeof key === 'string' && Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined);
+
+    function cveSignalPercent(value) {
+        if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1) return '';
+        return `${(value * 100).toFixed(3).replace(/\.?0+$/, '')}%`;
+    }
+
+    // Chỉ liên kết https (địa chỉ do backend dựng từ mẫu cố định); gì khác thì bỏ liên kết chứ không đưa vào href.
+    function cveSignalLink(url, label) {
+        if (typeof url !== 'string' || !/^https:\/\//.test(url)) return '';
+        return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}</a>`;
+    }
+
+    // Câu mô tả (HTML đã thoát) của một mã bằng chứng, kèm số liệu lấy từ chính tờ tín hiệu.
+    function cveSignalEvidenceText(code, d) {
+        const local = cveSignalObj(d.local);
+        const kev = cveSignalObj(local.kev);
+        const pocs = cveSignalObj(local.pocs);
+        const svc = cveSignalObj(d.cve_services);
+        const ssvc = cveSignalObj(svc.ssvc);
+        const ms = cveSignalObj(d.msrc);
+        const circl = cveSignalObj(d.circl);
+        const exploited = cveSignalObj(circl.exploited);
+        const e = escapeHtml;
+        switch (code) {
+            case 'kev': {
+                const added = kev.date_added || svc.kev_added;
+                const what = [kev.vendor, kev.product].filter(Boolean).join(' ');
+                return `Có trong danh mục KEV của CISA${added ? `, thêm ngày ${e(added)}` : ''}${kev.due_date ? `, hạn xử lý ${e(kev.due_date)}` : ''}${what ? ` (${e(what)})` : ''}`;
+            }
+            case 'kev_at_disclosure': {
+                const lag = d.kev_lag_days;
+                if (!Number.isInteger(lag)) return 'KEV được thêm sát ngày công bố';
+                if (lag === 0) return 'KEV ghi nhận ngay trong ngày công bố';
+                return lag < 0 ? `KEV ghi nhận trước ngày công bố ${e(-lag)} ngày` : `KEV ghi nhận chỉ ${e(lag)} ngày sau khi công bố`;
+            }
+            case 'ransomware': return 'CISA ghi nhận đã được dùng trong chiến dịch ransomware';
+            case 'ssvc_active': return `CISA SSVC: Exploitation = active (đang bị khai thác)${ssvc.automatable ? `, Automatable = ${e(ssvc.automatable)}` : ''}${ssvc.technical_impact ? `, Technical Impact = ${e(ssvc.technical_impact)}` : ''}`;
+            case 'ssvc_poc': return 'CISA SSVC: Exploitation = poc (có mã khai thác công khai)';
+            case 'msrc_exploited': return `Microsoft ghi lỗ hổng đã bị khai thác${ms.exploitability ? ` (${e(ms.exploitability)})` : ''}`;
+            case 'msrc_disclosed': return 'Microsoft ghi lỗ hổng đã được công bố công khai';
+            case 'msrc_at_release': return `Cờ của Microsoft đã có từ bản phát hành đầu tiên${ms.released ? ` (${e(ms.released)})` : ''} và chưa từng bị sửa`;
+            case 'honeypot': return `Honeypot của Shadowserver đã thấy khai thác (qua CIRCL${exploited.latest_honeypot ? `, gần nhất ${e(exploited.latest_honeypot)}` : ''})`;
+            case 'chatter_exploited': return `CIRCL có ${cveSignalCount(exploited.count)} báo cáo khai thác từ mạng xã hội hoặc kênh chat nhưng chưa có honeypot xác nhận (lời đồn, chưa kiểm chứng)`;
+            case 'poc_public': {
+                const parts = [['GitHub', pocs.github], ['Nuclei', pocs.nuclei], ['Metasploit', pocs.metasploit], ['Exploit-DB', pocs.exploit_db], ['Vulhub', pocs.vulhub]]
+                    .filter(([, n]) => cveSignalCount(n) > 0).map(([name, n]) => `${name} ${n}`);
+                return `${cveSignalCount(pocs.total)} liên kết mã khai thác công khai trong chỉ mục${parts.length ? ` (${parts.join(', ')})` : ''}`;
+            }
+            case 'poc_sighting': return `CIRCL có ${cveSignalCount(cveSignalObj(circl.proof_of_concept).count)} báo cáo về PoC công khai (chưa kiểm chứng)`;
+            case 'vendor_exploit_note': return 'Bản ghi CVE có ghi chú về khai thác của nhà cung cấp';
+            default: return e(code);
+        }
+    }
+
+    // Mỗi nguồn một dòng: có dữ liệu (ok), đã hỏi nhưng không có (empty) hay không hỏi được (error), để "chưa thấy tín hiệu" không bị nhầm với "không hỏi được".
+    function cveSignalSourceRows(d) {
+        const e = escapeHtml;
+        const errors = cveSignalObj(d.errors);
+        const local = cveSignalObj(d.local);
+        const svc = cveSignalObj(d.cve_services);
+        const ms = cveSignalObj(d.msrc);
+        const circl = cveSignalObj(d.circl);
+        const yesNo = (v) => (v === 'yes' ? 'có' : v === 'no' ? 'không' : 'chưa rõ');
+        const withLink = (text, link) => (link ? `${text} · ${link}` : text);
+        const rows = [];
+
+        if (!local.loaded) {
+            rows.push({ label: 'Dữ liệu cục bộ', state: 'empty', html: 'Chỉ mục PoC và KEV chưa được nạp.' });
+        } else {
+            const epss = cveSignalObj(local.epss);
+            const score = cveSignalPercent(epss.score);
+            const percentile = cveSignalPercent(epss.percentile) ? ` (phân vị ${Math.round(epss.percentile * 100)})` : '';
+            rows.push({
+                label: 'Dữ liệu cục bộ', state: 'ok',
+                html: [local.kev ? 'Có trong KEV' : 'Không có trong KEV', score ? `EPSS ${score}${percentile}` : 'chưa có EPSS', `${cveSignalCount(cveSignalObj(local.pocs).total)} liên kết PoC`].join(' · '),
+            });
+        }
+
+        if (errors.cve_services) rows.push({ label: 'CISA Vulnrichment', state: 'error', html: e(errors.cve_services) });
+        else if (!d.cve_services) rows.push({ label: 'CISA Vulnrichment', state: 'empty', html: 'Không có dữ liệu.' });
+        else if (svc.found === false) rows.push({ label: 'CISA Vulnrichment', state: 'empty', html: 'CVE này chưa có bản ghi công khai.' });
+        else {
+            const ssvc = cveSignalObj(svc.ssvc);
+            const detail = svc.ssvc
+                ? `SSVC: Exploitation = ${e(ssvc.exploitation || '?')}, Automatable = ${e(ssvc.automatable || '?')}, Technical Impact = ${e(ssvc.technical_impact || '?')}`
+                : 'CISA chưa đánh giá SSVC cho CVE này';
+            rows.push({ label: 'CISA Vulnrichment', state: 'ok', html: withLink(`${detail}${svc.published ? ` · công bố ${e(svc.published)}` : ''}`, cveSignalLink(svc.url, 'CVE.org')) });
+        }
+
+        if (errors.msrc) rows.push({ label: 'Microsoft MSRC', state: 'error', html: e(errors.msrc) });
+        else if (!d.msrc) rows.push({ label: 'Microsoft MSRC', state: 'empty', html: 'Không có dữ liệu.' });
+        else if (ms.found === false) rows.push({ label: 'Microsoft MSRC', state: 'empty', html: 'Không phải CVE do Microsoft phát hành.' });
+        else {
+            const detail = `Đã bị khai thác: ${yesNo(ms.exploited)} · đã công bố công khai: ${yesNo(ms.publicly_disclosed)}${ms.released ? ` · phát hành ${e(ms.released)}` : ''}${ms.title ? ` · ${e(ms.title)}` : ''}`;
+            rows.push({ label: 'Microsoft MSRC', state: 'ok', html: withLink(detail, cveSignalLink(ms.url, 'Update Guide')) });
+        }
+
+        if (errors.circl) rows.push({ label: 'CIRCL', state: 'error', html: e(errors.circl) });
+        else if (!d.circl) rows.push({ label: 'CIRCL', state: 'empty', html: 'Không có dữ liệu.' });
+        else if (circl.found === false) rows.push({ label: 'CIRCL', state: 'empty', html: 'Chưa có sighting nào.' });
+        else {
+            const ex = cveSignalObj(circl.exploited);
+            const detail = `Khai thác ${cveSignalCount(ex.count)}${ex.honeypot === true ? ' (có honeypot)' : ''}${ex.latest ? `, gần nhất ${e(ex.latest)}` : ''}`
+                + ` · PoC ${cveSignalCount(cveSignalObj(circl.proof_of_concept).count)} · đã thấy ${cveSignalCount(cveSignalObj(circl.seen).count)}`;
+            rows.push({ label: 'CIRCL', state: 'ok', html: withLink(detail, cveSignalLink(circl.url, 'Vulnerability-Lookup')) });
+        }
+        return rows;
+    }
+
+    // Phần thân của khung "Tín hiệu khai thác": giai đoạn, bằng chứng, trạng thái từng nguồn và lời nhắc đây là suy luận.
+    function renderCveSignals(data) {
+        const d = cveSignalObj(data);
+        const e = escapeHtml;
+        const meta = cveSignalOwn(CVE_SIGNAL_STAGES, d.stage) || CVE_SIGNAL_STAGES.unknown;
+        const evidence = (Array.isArray(d.evidence) ? d.evidence : []).filter((code) => typeof code === 'string').slice(0, 20);
+        const evidenceHtml = evidence.length
+            ? `<ul class="poc-signal-evidence">${evidence.map((code) => {
+                const level = cveSignalOwn(CVE_SIGNAL_EVIDENCE_LEVEL, code) || 'weak';
+                return `<li class="is-${level}"><i class="${level === 'weak' ? 'fa-regular fa-circle' : 'fa-solid fa-circle-check'}"></i><span>${cveSignalEvidenceText(code, d)}</span></li>`;
+            }).join('')}</ul>`
+            : '';
+        const rowsHtml = cveSignalSourceRows(d).map((row) => `<div class="poc-signal-source is-${row.state}"><b>${e(row.label)}</b><span>${row.html}</span></div>`).join('');
+        const errorHtml = typeof d.error === 'string' && d.error ? `<div class="poc-signal-error"><i class="fa-solid fa-triangle-exclamation"></i> ${e(d.error)}</div>` : '';
+        return `${errorHtml}<div class="poc-signal-banner ${meta.cls}"><i class="${meta.icon}"></i><div><strong>${e(meta.title)}</strong><span>${e(meta.hint)}</span></div></div>`
+            + `${evidenceHtml}<div class="poc-signal-sources">${rowsHtml}</div>`
+            + `<div class="poc-signal-note">Kết luận là suy luận từ ngày tháng và dữ liệu công khai, không phải đánh giá rủi ro cho môi trường của bạn.${d.generated_at ? ` Cập nhật ${e(d.generated_at)}.` : ''}</div>`;
+    }
+
+    // Bấm lần đầu: hỏi backend; các lần sau chỉ ẩn/hiện kết quả đã có. Lỗi thì lần bấm kế tiếp thử lại.
+    async function togglePocSignals(button) {
+        const cve = button.dataset.cve || '';
+        const row = button.closest('.poc-result-row');
+        const panel = row ? row.querySelector('.poc-signals') : null;
+        if (!panel || !/^CVE-\d{4}-\d{4,7}$/i.test(cve)) return;
+        if (panel.dataset.state === 'loading') return;
+        if (panel.dataset.state === 'done') {
+            panel.hidden = !panel.hidden;
+            button.setAttribute('aria-expanded', String(!panel.hidden));
+            return;
+        }
+        panel.dataset.state = 'loading';
+        panel.hidden = false;
+        button.setAttribute('aria-expanded', 'true');
+        panel.innerHTML = '<div class="poc-signal-loading"><i class="fa-solid fa-circle-notch mantis-spin"></i> Đang hỏi CISA, Microsoft và CIRCL...</div>';
+        try {
+            const res = await fetch(`/api/cve/signals/${encodeURIComponent(cve)}`);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('phản hồi không hợp lệ');
+            panel.innerHTML = renderCveSignals(data);
+            panel.dataset.state = 'done';
+        } catch (e) {
+            panel.innerHTML = `<div class="poc-signal-error"><i class="fa-solid fa-triangle-exclamation"></i> Không lấy được tín hiệu khai thác: ${escapeHtml(e.message)}. Bấm lại để thử lại.</div>`;
+            panel.dataset.state = 'error';
+        }
+    }
+
+    function bindPocSignals(container) {
+        if (!container) return;
+        container.querySelectorAll('.poc-signals-toggle').forEach((button) => {
+            button.addEventListener('click', () => togglePocSignals(button));
+        });
+    }
 
     function renderPocPagination(total) {
 

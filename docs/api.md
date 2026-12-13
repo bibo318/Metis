@@ -48,6 +48,7 @@ Roles are `viewer` (read data, run lookups), `analyst` (also change data, import
 | `/api/similarity/*` | Dashboard, entities, samples, compare, progress, settings, IDA path selection. |
 | `/api/cti/*` | CTI articles, search, detail, AI summary, source and category management, sync. |
 | `/api/poc/*`, `/api/osv/*` | PoC and KEV statistics, trends and search; OSV malicious-package data. |
+| `/api/cve/signals/{cve_id}` | Exploitation evidence for one CVE: CISA KEV, EPSS and public exploit links from the local index, plus CISA's SSVC rating (CVE Services), Microsoft's exploited and publicly-disclosed flags (MSRC) and CIRCL sightings. Returns a `stage` (`zero_day_suspected`, `n_day_exploited`, `n_day_poc`, `no_signal` or `unknown`) with the evidence behind it; a source that fails is listed under `errors` without spoiling the rest. `400` for a malformed CVE id. |
 | `/api/ransomware-monitor/*`, `/api/rwlive/*`, `/api/ransomlook-*` | Ransomware activity and provider-specific details. |
 | `/api/tg/*` | Telegram bots, messages, discovery, artifacts, stream, channel monitoring, targets, exposure statistics. |
 | `/api/x-monitor/*` | X/Twitter monitor dashboard, accounts, refresh. |

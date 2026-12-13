@@ -8879,6 +8879,148 @@ button.poc-chip:disabled {
     opacity: 0.6;
 }
 
+/* Tín hiệu khai thác CVE (zero-day / n-day) trong dòng kết quả PoC */
+.poc-signals-bar {
+    margin-top: 2px;
+}
+
+.poc-signals-toggle[aria-expanded="true"] {
+    border-color: rgba(56,189,248,0.45);
+    color: #7dd3fc;
+}
+
+.poc-signals {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 10px;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: rgba(255,255,255,0.025);
+}
+
+.poc-signals[hidden] {
+    display: none;
+}
+
+.poc-signal-loading,
+.poc-signal-error {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+}
+
+.poc-signal-error {
+    color: var(--danger);
+}
+
+.poc-signal-banner {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+}
+
+.poc-signal-banner > i {
+    margin-top: 2px;
+    font-size: 1.05rem;
+}
+
+.poc-signal-banner strong {
+    display: block;
+    font-size: 0.9rem;
+}
+
+.poc-signal-banner span {
+    display: block;
+    margin-top: 2px;
+    font-size: 0.78rem;
+    line-height: 1.45;
+    color: var(--text-muted);
+}
+
+.poc-signal-banner.is-zero-day { background: rgba(255,71,87,0.12); border-color: rgba(255,71,87,0.45); color: var(--danger); }
+.poc-signal-banner.is-exploited { background: rgba(255,140,0,0.12); border-color: rgba(255,140,0,0.42); color: #ff8c00; }
+.poc-signal-banner.is-poc { background: rgba(245,158,11,0.10); border-color: rgba(245,158,11,0.38); color: var(--highlight); }
+.poc-signal-banner.is-none { background: rgba(148,163,184,0.08); border-color: rgba(148,163,184,0.3); color: var(--text-main); }
+.poc-signal-banner.is-unknown { background: transparent; border-style: dashed; border-color: rgba(148,163,184,0.35); color: var(--text-muted); }
+
+.poc-signal-evidence {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    list-style: none;
+    font-size: 0.8rem;
+    line-height: 1.45;
+    color: var(--text-main);
+}
+
+.poc-signal-evidence li {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+}
+
+.poc-signal-evidence li > i {
+    margin-top: 3px;
+    font-size: 0.7rem;
+    color: var(--danger);
+}
+
+.poc-signal-evidence li.is-medium > i { color: var(--highlight); }
+.poc-signal-evidence li.is-weak { color: var(--text-muted); }
+.poc-signal-evidence li.is-weak > i { color: var(--text-muted); }
+
+.poc-signal-sources {
+    display: grid;
+    gap: 6px;
+    font-size: 0.76rem;
+    line-height: 1.45;
+}
+
+.poc-signal-source {
+    display: grid;
+    grid-template-columns: 150px 1fr;
+    gap: 10px;
+}
+
+.poc-signal-source > b {
+    font-weight: 600;
+    color: var(--text-muted);
+}
+
+.poc-signal-source > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.poc-signal-source.is-empty > span { color: var(--text-muted); }
+.poc-signal-source.is-error > span { color: var(--danger); }
+
+.poc-signal-source a {
+    color: #7dd3fc;
+    text-decoration: none;
+}
+
+.poc-signal-source a:hover {
+    text-decoration: underline;
+}
+
+.poc-signal-note {
+    font-size: 0.7rem;
+    line-height: 1.5;
+    color: var(--text-dim);
+}
+
+@media (max-width: 720px) {
+    .poc-signal-source {
+        grid-template-columns: 1fr;
+        gap: 2px;
+    }
+}
+
 .poc-kev-note {
     display: inline-flex;
     align-items: center;

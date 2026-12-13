@@ -55,3 +55,7 @@ https://www.tenable.com/security/research/feed
 https://www.wordfence.com/vulnerability-advisories/feed
 https://vulncheck.com/feed/blog/atom.xml
 https://googleprojectzero.blogspot.com/feeds/posts/default
+# Cloudflare Radar Zero Wire: bulletins on critical CVEs in Internet-facing software, each with the recommended action and the evidence behind it
+# (vendor advisory, CVE record, CISA KEV). The URL comes from Cloudflare's changelog post of 2026-11-03; it could not be fetched from the development
+# sandbox, so if this feed reports an error, check that URL first.
+https://radar.cloudflare.com/security/zero-wire/rss

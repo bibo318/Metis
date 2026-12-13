@@ -83,6 +83,7 @@ import taxii_client as _taxii_mod
 import warninglists as warninglists_mod
 import ioc_store as ioc_store_mod
 import hunt_export as hunt_export_mod
+import cve_signals as cve_signals_mod
 from intel_query import (
     query_github_search, query_github_repo,
     query_github_commits, query_github_commit_detail, query_github_readme,
@@ -5486,6 +5487,14 @@ def api_poc_search(q: str = "", kev: bool = False, has_poc: bool = False, severi
         offset=offset,
         sort_by=sort
     )
+
+@app.get("/api/cve/signals/{cve_id}")
+def api_cve_signals(cve_id: str, _u: dict = Depends(require_role("viewer"))):
+    """Tín hiệu khai thác của một CVE (zero-day hay n-day): KEV, EPSS, PoC cục bộ cộng CISA SSVC, cờ khai thác của Microsoft và sighting của CIRCL."""
+    result = cve_signals_mod.collect(cve_id)
+    if result.get("error"):
+        raise HTTPException(status_code=400, detail=result["error"])
+    return result
 
 @app.get("/api/osv/vuln/{vuln_id}")
 def api_osv_vuln(vuln_id: str, _u: dict = Depends(require_role("viewer"))):

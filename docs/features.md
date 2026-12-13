@@ -116,6 +116,8 @@ Configured RSS feeds are periodically collected and stored locally together with
 
 Articles can be opened directly inside Metis, and Metis AI can summarize longer reports into shorter investigation notes.
 
+The default feed list is `backend/data/cti_feeds.txt` (one address per line, `##` lines name a category). Under *Vulnerability / Exploitation Research* it includes Cloudflare Radar's **Zero Wire**, a bulletin of critical vulnerabilities in Internet-facing software that Cloudflare started in November 2026. The address (`https://radar.cloudflare.com/security/zero-wire/rss`) comes from Cloudflare's changelog; it could not be fetched while the entry was written, so if that feed stays empty, check the address first. Cloudflare publishes Radar data under CC BY-NC 4.0, so check the terms before using Zero Wire in a commercial setting.
+
 ## Vulnerability Intelligence
 
 Vulnerability Intelligence focuses on the information around a vulnerability rather than just the CVE record.
@@ -123,6 +125,39 @@ Vulnerability Intelligence focuses on the information around a vulnerability rat
 It combines **PoC availability, trending exploit repositories, CISA KEV data, severity information, references, and OSV malicious-package intelligence**.
 
 This makes it easier to answer practical triage questions such as whether public exploit code exists, whether exploitation has been observed, and what technical references are available for further analysis.
+
+### Exploitation signals: zero-day or n-day
+
+Every result in the PoC search that has a CVE number carries an **Exploitation signals** button (*Tín hiệu khai thác* in the Vietnamese interface). It answers a question the rest of the page cannot: was the flaw exploited before a fix existed (a *zero-day*), after it (an *n-day*, called a *1-day* in its first days), or is there only public exploit code? Nothing is requested until the button is pressed. The panel then opens under the result; pressing the button again hides or shows the same answer without asking again, and a lookup that failed is repeated on the next press.
+
+```bash
+curl http://127.0.0.1:9999/api/cve/signals/CVE-2024-3400
+```
+
+The answer has a `stage`, the `evidence` codes behind it, `kev_lag_days` (days from the earliest known public date to the day CISA added the CVE to KEV, negative when KEV was first; `null` when either date is missing) and one block per source: `local`, `cve_services`, `msrc` and `circl`. A source that could not be asked is `null` there and appears in `errors` with the reason, so a failed lookup is never mistaken for an empty one. A malformed CVE id returns 400.
+
+| `stage` | Shown as | Meaning |
+|---|---|---|
+| `zero_day_suspected` | *Nghi zero-day* | KEV listed the CVE within 7 days of the earliest known public date (or before it), or Microsoft's exploited or publicly-disclosed flag has been there since the first release and was never changed. |
+| `n_day_exploited` | *n-day đang bị khai thác* | There is evidence of exploitation (KEV, CISA SSVC `active`, Microsoft's exploited flag, or a Shadowserver honeypot sighting) but none of it dates from the disclosure. |
+| `n_day_poc` | *n-day có mã khai thác công khai* | Public exploit code exists (links in the local PoC index, CISA SSVC `poc`, or a vendor note about exploits) and nothing shows exploitation. |
+| `no_signal` | *Chưa thấy tín hiệu khai thác* | The sources answered and show nothing. This is not a statement that the flaw is safe. |
+| `unknown` | *Không đủ dữ liệu để kết luận* | No remote source answered and the local index has nothing on the CVE. |
+
+The sources need no key and are free:
+
+- **Local PoC/KEV index** (no request is made): KEV date added, due date and ransomware flag, EPSS score and percentile, and the number of exploit links per source (GitHub, Nuclei, Metasploit, Exploit-DB, Vulhub). Until the index has loaded, the panel says so instead of reporting "not in KEV".
+- **CVE Services** (`cveawg.mitre.org`): the CVE record. CISA's *Vulnrichment* container supplies the SSVC decision points (Exploitation `none`, `poc` or `active`, Automatable, Technical Impact) and the date CISA added the CVE to KEV; the vendor's own exploit notes are counted but never shown. CISA has not enriched every CVE, and a missing SSVC says nothing about exploitation.
+- **Microsoft Security Update Guide** (`api.msrc.microsoft.com`): the *exploited* and *publicly disclosed* flags of a CVE that Microsoft issued. A CVE from another vendor is reported as "not a Microsoft-issued CVE", which is not an error.
+- **CIRCL Vulnerability-Lookup** (`vulnerability.circl.lu`): how many sightings the community and sensors recorded as exploited, as public proof of concept and as merely seen. A sighting that comes from the Shadowserver honeypot feed is hard evidence of exploitation; anyone else's report is chatter, listed in the evidence but never enough to raise the stage. The text of a sighting is written by third parties and is neither stored nor shown, only counted.
+
+What to keep in mind when reading the panel:
+
+- **It is an inference, not a risk assessment.** The stage follows from dates and public data, and the panel says so. It does not know whether your systems run the affected software; for that, use Software Watch.
+- **The clock starts at the earliest public date** among the CVE record's publication date, the date the vendor made the details public and the date of the local entry. The seven-day window is a rule of thumb: KEV is filled in by people and sometimes lags the first attacks, so a late KEV entry can hide a real zero-day, and a quick one is no proof of one.
+- **Microsoft's flags are only proof of a zero-day when they were set at the first release.** A flag that was added in a later revision means the exploitation was seen after the patch, which is an n-day.
+- **Privacy.** Only the CVE number is sent, to the three hosts above and only when the button is pressed. Redirects are not followed and every answer is size-limited.
+- **Caching.** An answer is kept in memory for an hour (30 minutes when the source has no record of the CVE); an error is never cached, so pressing the button again asks again.
 
 ## X Monitor
 

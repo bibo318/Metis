@@ -89,6 +89,7 @@ LOCKED_SAMPLE = [
     ("POST", "/api/misp-galaxy/refresh"),
     ("POST", "/api/tg/mtproto/search-global"),
     ("POST", "/api/tg/mtproto/join-channel"),
+    ("GET", "/api/cve/signals/CVE-2024-3400"),
 ]
 
 
