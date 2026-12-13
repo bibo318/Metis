@@ -44,6 +44,22 @@ The Home page is the entry point to Metis. From here, the start prompt (**NHẤN
 
 Returning Home also closes the active workspace and brings the interface back to its initial state.
 
+### Intelligence dashboard
+
+Under the start prompt, Home shows a strip of nine tiles and a table of the five CVEs that matter most today (*Bảng Điều Khiển Tình Báo* in the Vietnamese interface). The numbers come from [Today's Intelligence](#todays-intelligence) and from Software Watch. They are refreshed every five minutes while the page is open, and the button next to the status line refreshes them at once. Each tile has a tooltip that says what it counts.
+
+| Tile | What it counts |
+|---|---|
+| **CVE P1**, **CVE P2** | Today's [priority CVEs](#priority-cves) with that label. |
+| **Nghi zero-day** (suspected zero-day) | Today's priority CVEs whose `exploit_stage` is `zero_day_suspected`. |
+| **KEV 7 ngày** (KEV, last 7 days) | CVEs that CISA added to KEV in the last 7 days, counted over the whole local catalog and not only over the rows Today's Intelligence displays. |
+| **PoC xu hướng** (trending PoCs) | Trending exploit repositories in the local PoC index. |
+| **SW Critical**, **SW High** | New Software Watch alerts of that severity. The Critical tile turns red as soon as there is one. |
+| **Nạn nhân RW** (ransomware victims) | Victims reported by the ransomware feeds in the Today's Intelligence window. |
+| **Nguồn OK** (sources OK) | Sources that answered, out of the sources Today's Intelligence checks. The tile turns amber below 70 %. |
+
+A tile shows **—** when its data could not be loaded, never 0: 0 means "asked, and there is none". Today's Intelligence and Software Watch are requested separately, so when one of them is down the tiles of the other stay filled, and the status line reads *Không tải được dữ liệu tình báo* while Today's Intelligence is unavailable. In the table, a **KEV**, **Nghi zero-day** or **PoC** chip explains the label, and the EPSS column is **—** when the local index has no score for the CVE.
+
 ## IOC Search
 
 IOC Search is where most investigations start. It accepts **hashes, domains, IP addresses, URLs, keywords, and infrastructure queries**, with Auto-Detect available when the indicator type is not specified.
@@ -61,6 +77,19 @@ Today's Intelligence provides a consolidated view of recent security activity co
 The page brings together **CTI articles, exploited vulnerabilities, newly published PoCs, ransomware activity, regional signals, and social intelligence**. Results can be filtered by source, severity, country, ransomware group, and collection period.
 
 For a faster review, Metis AI can summarize the collected items into a daily brief or generate a more structured intelligence report.
+
+### Priority CVEs
+
+Today's Intelligence merges the CVEs it finds in KEV, in the PoC index and in the advisory lanes, scores them, and gives each one a priority label computed from data it already holds:
+
+| Label | Rule |
+|---|---|
+| **P1** | In KEV, and at least one more reason to hurry: a public PoC, a ransomware campaign that CISA marks as *Known*, or a suspected zero-day. |
+| **P2** | In KEV: exploitation has been observed. |
+| **P3** | A public PoC exists but exploitation has not been seen. |
+| **P4** | Advisories only. |
+
+Each row also has an `exploit_stage` (`zero_day_suspected`, `n_day_exploited`, `n_day_poc` or an empty string) and the two dates it is derived from, `cve_published` and `kev_date_added`. The stage follows the rules of the [exploitation signals](#exploitation-signals-zero-day-or-n-day) panel but uses local data only, so treat it as a first-pass hint and open the panel for the full answer. A CVE without a known publication date is never called a zero-day, because the date it entered KEV is not a substitute for the date it was published. A suspected zero-day also gets 10 extra points in the ranking. `stats.kev_last_7d` counts the CVEs that CISA added to KEV in the last seven days over the whole catalog.
 
 ## Threat Actor
 

@@ -27,6 +27,7 @@ import pocindex_mod
 import ransomware_monitor
 import tweetfeed_service
 import breach_watcher
+import cve_signals
 import tg_channel_monitor
 from intel_query import (
     query_censys_search,
@@ -481,6 +482,13 @@ def today_articles(limit: int = 30, source_type: str = "", range_mode: str = "to
         conn.close()
 
 
+def kev_added_within(days: int) -> int:
+    """Số CVE được CISA thêm vào KEV trong `days` ngày gần nhất theo chỉ mục cục bộ. Đếm cả danh mục chứ không chỉ các dòng đang hiển thị."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).date().isoformat()
+    catalog = pocindex_mod.state.get("kev") or {}
+    return sum(1 for row in catalog.values() if isinstance(row, dict) and str(row.get("date_added") or "")[:10] >= cutoff)
+
+
 def kev_items(limit: int = 12, severity: str = "") -> Dict[str, Any]:
     try:
         data = pocindex_mod.search_poc("", kev_only=True, limit=limit, offset=0, sort_by="NEWEST")
@@ -499,6 +507,8 @@ def kev_items(limit: int = 12, severity: str = "") -> Dict[str, Any]:
             "title": row.get("title") or row.get("kev_vulnerability_name") or row.get("desc") or "",
             "severity": row.get("severity") or "",
             "published": row.get("published") or row.get("kev_date_added") or "",
+            "cve_published": row.get("published") or "",  # `published` ở trên rơi về ngày vào KEV khi thiếu ngày công bố; khoảng cách zero-day chỉ được tính từ ngày công bố thật
+            "kev_date_added": row.get("kev_date_added") or "",
             "vendor": ", ".join(row.get("vendor") or []) if isinstance(row.get("vendor"), list) else row.get("vendor") or "",
             "product": ", ".join(row.get("product") or []) if isinstance(row.get("product"), list) else row.get("product") or "",
             "known_ransomware": row.get("kev_known_ransomware_campaign_use") or "",
@@ -1347,6 +1357,37 @@ def _cve_set(items: List[Dict[str, Any]], *fields: str) -> set:
     return out
 
 
+def _kev_known_ransomware(value: Any) -> bool:
+    """CISA ghi "Known" hoặc "Unknown" cho việc dùng trong chiến dịch ransomware: chỉ "Known" mới là có (chuỗi "Unknown" cũng không rỗng nên không được dùng làm điều kiện đúng/sai)."""
+    return str(value or "").strip().lower() == "known"
+
+
+def _local_exploit_stage(item: Dict[str, Any]) -> str:
+    """Giai đoạn khai thác suy từ chính dữ liệu của dòng này (KEV, ngày công bố, liên kết PoC) bằng cùng luật với /api/cve/signals nhưng không gọi mạng.
+    Chỉ trả giai đoạn có bằng chứng (zero_day_suspected, n_day_exploited, n_day_poc); không có thì là chuỗi rỗng."""
+    in_kev = "KEV" in (item.get("sources") or [])
+    local = {
+        "kev": {"date_added": item.get("kev_date_added") or "", "ransomware": _kev_known_ransomware(item.get("known_ransomware"))} if in_kev else None,
+        "pocs": {"total": int(item.get("poc_count") or 0)},
+        "epss": None,
+        "published": item.get("cve_published") or "",
+    }
+    stage = cve_signals.assess(local, {}, {}, {})["stage"]
+    return stage if stage in ("zero_day_suspected", "n_day_exploited", "n_day_poc") else ""
+
+
+def _priority_label(item: Dict[str, Any], stage: str) -> str:
+    """P1: đang bị khai thác (KEV) và có thêm lý do khẩn (mã khai thác công khai, ransomware hoặc nghi zero-day). P2: đang bị khai thác. P3: có mã khai thác công khai nhưng chưa thấy khai thác. P4: chỉ có cảnh báo."""
+    in_kev = "KEV" in (item.get("sources") or [])
+    if in_kev and (item.get("poc_count") or _kev_known_ransomware(item.get("known_ransomware")) or stage == "zero_day_suspected"):
+        return "P1"
+    if in_kev:
+        return "P2"
+    if item.get("poc_count"):
+        return "P3"
+    return "P4"
+
+
 def priority_cves(kev: Dict[str, Any], pocs: Dict[str, Any], lanes: Dict[str, Any], limit: int = 10) -> List[Dict[str, Any]]:
     by_cve: Dict[str, Dict[str, Any]] = {}
 
@@ -1359,11 +1400,15 @@ def priority_cves(kev: Dict[str, Any], pocs: Dict[str, Any], lanes: Dict[str, An
             "product": "",
             "severity": "",
             "kev_date": "",
+            "kev_date_added": "",
+            "cve_published": "",
             "poc_count": 0,
             "known_ransomware": "",
             "epss": None,
             "sources": [],
             "recommended_action": "Monitor",
+            "exploit_stage": "",
+            "priority_label": "P4",
             "score": 0,
         })
 
@@ -1378,13 +1423,15 @@ def priority_cves(kev: Dict[str, Any], pocs: Dict[str, Any], lanes: Dict[str, An
             "product": item.get("product") or r["product"],
             "severity": item.get("severity") or r["severity"],
             "kev_date": item.get("published") or r["kev_date"],
+            "kev_date_added": item.get("kev_date_added") or r["kev_date_added"],
+            "cve_published": item.get("cve_published") or r["cve_published"],
             "poc_count": max(int(item.get("poc_count") or 0), int(r.get("poc_count") or 0)),
             "known_ransomware": item.get("known_ransomware") or r["known_ransomware"],
             "epss": item.get("epss") if item.get("epss") is not None else r["epss"],
         })
         r["sources"].append("KEV")
         r["score"] += 60
-        if item.get("known_ransomware"):
+        if _kev_known_ransomware(item.get("known_ransomware")):
             r["score"] += 20
         if item.get("epss") and float(item.get("epss") or 0) >= 0.7:
             r["score"] += 15
@@ -1416,6 +1463,10 @@ def priority_cves(kev: Dict[str, Any], pocs: Dict[str, Any], lanes: Dict[str, An
             if src and src not in sources:
                 sources.append(src)
         item["sources"] = sources
+        item["exploit_stage"] = _local_exploit_stage(item)
+        item["priority_label"] = _priority_label(item, item["exploit_stage"])
+        if item["exploit_stage"] == "zero_day_suspected":
+            item["score"] += 10  # KEV được thêm sát ngày công bố: đẩy lên trên các CVE đã bị khai thác từ lâu
         if "KEV" in sources and item.get("poc_count"):
             item["recommended_action"] = "Patch and validate exposure"
         elif "KEV" in sources:
@@ -1590,6 +1641,7 @@ def build_dashboard(rwlive_key: str = "", limit: int = 12, filters: Dict[str, An
     stats = {
         "cti_articles": len(cti.get("items") or []),
         "kev": len(kev.get("items") or []),
+        "kev_last_7d": kev_added_within(7),
         "pocs": pocs.get("total") or len(pocs.get("items") or []),
         "ransomware_victims": len(ransom.get("items") or []),
         "actor_mentions": len(mentions.get("actors") or []),

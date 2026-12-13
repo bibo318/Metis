@@ -81033,6 +81033,76 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
 
     let homeInteractionsBound = false;
 
+    // ── Trang chủ: dải KPI và bảng CVE ưu tiên. Các hàm dưới đây là hàm thuần (không gọi mạng, không đụng DOM) để test được; renderHomeDashboard chỉ gọi mạng rồi ghi HTML.
+    const homeCount = (value) => (Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0);
+
+    // `intel`: phản hồi của /api/todays-intelligence (null khi không tải được). `sw`: { critical, high } lấy từ `total` của /api/software-watch/alerts (null khi không tải được).
+    // Nguồn nào không tải được thì ô của nó là null và hiện "—": 0 nghĩa là "đã hỏi và không có", không dùng cho "không hỏi được".
+    function homeKpiValues(intel, sw) {
+        const ok = !!intel && typeof intel === 'object' && !Array.isArray(intel);
+        const stats = ok && intel.stats && typeof intel.stats === 'object' ? intel.stats : {};
+        const priority = ok && Array.isArray(intel.priority_cves) ? intel.priority_cves.filter((c) => c && typeof c === 'object') : [];
+        const health = ok && Array.isArray(intel.health) ? intel.health.filter((h) => h && typeof h === 'object') : [];
+        const swOk = !!sw && typeof sw === 'object';
+        return {
+            p1: ok ? priority.filter((c) => c.priority_label === 'P1').length : null,
+            p2: ok ? priority.filter((c) => c.priority_label === 'P2').length : null,
+            zeroDay: ok ? priority.filter((c) => c.exploit_stage === 'zero_day_suspected').length : null,
+            kevWeek: ok ? homeCount(stats.kev_last_7d) : null,
+            pocs: ok ? homeCount(stats.pocs) : null,
+            ransom: ok ? homeCount(stats.ransomware_victims) : null,
+            swCritical: swOk && Number.isFinite(sw.critical) ? homeCount(sw.critical) : null,
+            swHigh: swOk && Number.isFinite(sw.high) ? homeCount(sw.high) : null,
+            srcOk: ok && health.length ? health.filter((h) => h.ok === true).length : null,
+            srcTotal: ok && health.length ? health.length : null,
+        };
+    }
+
+    function homeKpiHtml(k) {
+        const num = (value) => (value === null ? '—' : String(value));
+        const tile = (cls, value, label, hint) => `<div class="home-kpi-tile${cls ? ` ${cls}` : ''}" title="${hint}"><div class="home-kpi-num">${num(value)}</div><div class="home-kpi-label">${label}</div></div>`;
+        const sources = k.srcOk === null ? null : `${k.srcOk}/${k.srcTotal}`;
+        const sourcesClass = k.srcOk === null ? '' : (k.srcOk < k.srcTotal * 0.7 ? 'home-kpi-warn' : 'home-kpi-ok');
+        return [
+            tile('home-kpi-p1', k.p1, 'CVE P1', 'Trong danh sách CVE ưu tiên hôm nay: đã vào KEV và có thêm mã khai thác công khai, ransomware hoặc dấu hiệu zero-day'),
+            tile('home-kpi-p2', k.p2, 'CVE P2', 'Trong danh sách CVE ưu tiên hôm nay: đã vào KEV, tức đang bị khai thác'),
+            tile('home-kpi-zero', k.zeroDay, 'Nghi zero-day', 'Trong danh sách CVE ưu tiên hôm nay: vào KEV sát ngày công bố hoặc trước đó (suy luận từ dữ liệu cục bộ)'),
+            tile('home-kpi-kev', k.kevWeek, 'KEV 7 ngày', 'Số CVE CISA thêm vào KEV trong 7 ngày gần nhất, tính trên toàn bộ danh mục cục bộ'),
+            tile('home-kpi-poc', k.pocs, 'PoC xu hướng', 'Số PoC đang thịnh hành trên GitHub theo PoCIndex'),
+            tile(k.swCritical > 0 ? 'home-kpi-danger' : '', k.swCritical, 'SW Critical', 'Cảnh báo Software Watch mới mức CRITICAL'),
+            tile('', k.swHigh, 'SW High', 'Cảnh báo Software Watch mới mức HIGH'),
+            tile('', k.ransom, 'Nạn nhân RW', 'Nạn nhân ransomware trong khung thời gian của Today Intelligence'),
+            tile(sourcesClass, sources, 'Nguồn OK', 'Số nguồn đang cho dữ liệu trên tổng số nguồn mà Today Intelligence kiểm tra'),
+        ].join('');
+    }
+
+    function homeTopCvesHtml(priorityCves) {
+        const list = (Array.isArray(priorityCves) ? priorityCves : []).filter((c) => c && typeof c === 'object' && typeof c.cve === 'string' && c.cve).slice(0, 5);
+        if (!list.length) return '<div class="home-top-cves-empty">Chưa có dữ liệu CVE hôm nay</div>';
+        const e = escapeHtml;
+        const rows = list.map((c) => {
+            const label = typeof c.priority_label === 'string' && /^P[1-4]$/.test(c.priority_label) ? c.priority_label : '';
+            const chips = [
+                (Array.isArray(c.sources) ? c.sources : []).includes('KEV') ? '<span class="poc-chip is-kev" title="Có trong danh mục KEV của CISA">KEV</span>' : '',
+                c.exploit_stage === 'zero_day_suspected' ? '<span class="poc-chip is-zero-day" title="Vào KEV sát ngày công bố hoặc trước đó: nhiều khả năng bị khai thác từ trước khi có bản vá">Nghi zero-day</span>' : '',
+                Number(c.poc_count) > 0 ? '<span class="poc-chip is-poc" title="Có mã khai thác công khai">PoC</span>' : '',
+            ].filter(Boolean).join(' ');
+            const epss = typeof c.epss === 'number' && c.epss >= 0 && c.epss <= 1 ? `${(c.epss * 100).toFixed(1)}%` : '—';
+            const vendor = [c.vendor, c.product].filter((part) => typeof part === 'string' && part).join(' / ');
+            return `<tr>
+                        <td><a href="https://nvd.nist.gov/vuln/detail/${encodeURIComponent(c.cve)}" target="_blank" rel="noopener noreferrer" class="home-cve-link">${e(c.cve)}</a></td>
+                        <td><span class="priority-badge priority-${label ? label.toLowerCase() : 'p5'}">${label || '—'}</span>${chips ? ` ${chips}` : ''}</td>
+                        <td>${epss}</td>
+                        <td>${e(vendor)}</td>
+                    </tr>`;
+        }).join('');
+        return `<div class="home-top-cves-title">CVE Ưu Tiên Hàng Đầu</div>
+                <table class="home-cve-table">
+                    <thead><tr><th>CVE</th><th>Độ ưu tiên</th><th>EPSS</th><th>Nhà cung cấp / Sản phẩm</th></tr></thead>
+                    <tbody>${rows}</tbody>
+                </table>`;
+    }
+
     async function renderHomeDashboard() {
         const dash = document.getElementById('home-dashboard');
         if (!dash) return;
@@ -81041,55 +81111,26 @@ const bwSafeUrl = (u) => /^https?:\/\//i.test(String(u || '').trim()) ? String(u
         const kpiGrid = document.getElementById('home-kpi-grid');
         const topCves = document.getElementById('home-top-cves');
         if (statusEl) statusEl.textContent = 'Đang tải...';
-        try {
-            const [intelRes, swRes] = await Promise.allSettled([
-                fetch('/api/todays-intelligence', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({range_mode:'today'})}),
-                fetch('/api/software-watch/alerts?status=new&severity=')
-            ]);
-            const intel = intelRes.status === 'fulfilled' && intelRes.value.ok ? await intelRes.value.json() : null;
-            const swData = swRes.status === 'fulfilled' && swRes.value.ok ? await swRes.value.json() : null;
-            const stats = intel?.stats || {};
-            const priorityCves = intel?.priority_cves || [];
-            const swAlerts = swData?.alerts || [];
-            const p1 = priorityCves.filter(c => c.priority_label === 'P1').length;
-            const p2 = priorityCves.filter(c => c.priority_label === 'P2').length;
-            const kev = stats.kev_count || 0;
-            const poc24h = stats.poc_count || 0;
-            const swCrit = swAlerts.filter(a => a.severity === 'CRITICAL').length;
-            const swHigh = swAlerts.filter(a => a.severity === 'HIGH').length;
-            const ransom = stats.ransom_victims_24h || stats.ransomware_victims || 0;
-            const srcHealth = intel?.source_health || {};
-            const srcOk = Object.values(srcHealth).filter(s => s?.status === 'ok' || s?.count > 0).length;
-            const srcTotal = Object.keys(srcHealth).length || 1;
-            kpiGrid.innerHTML = `
-                <div class="home-kpi-tile home-kpi-p1"><div class="home-kpi-num">${p1}</div><div class="home-kpi-label">CVE P1</div></div>
-                <div class="home-kpi-tile home-kpi-p2"><div class="home-kpi-num">${p2}</div><div class="home-kpi-label">CVE P2</div></div>
-                <div class="home-kpi-tile home-kpi-kev"><div class="home-kpi-num">${kev}</div><div class="home-kpi-label">KEV Hôm Nay</div></div>
-                <div class="home-kpi-tile home-kpi-poc"><div class="home-kpi-num">${poc24h}</div><div class="home-kpi-label">PoC Mới</div></div>
-                <div class="home-kpi-tile ${swCrit > 0 ? 'home-kpi-danger' : ''}"><div class="home-kpi-num">${swCrit}</div><div class="home-kpi-label">SW Critical</div></div>
-                <div class="home-kpi-tile"><div class="home-kpi-num">${swHigh}</div><div class="home-kpi-label">SW High</div></div>
-                <div class="home-kpi-tile"><div class="home-kpi-num">${ransom}</div><div class="home-kpi-label">Nạn Nhân RW</div></div>
-                <div class="home-kpi-tile ${srcOk < srcTotal * 0.7 ? 'home-kpi-warn' : 'home-kpi-ok'}"><div class="home-kpi-num">${srcOk}/${srcTotal}</div><div class="home-kpi-label">Nguồn OK</div></div>
-            `;
-            const topList = priorityCves.slice(0, 5);
-            topCves.innerHTML = topList.length ? `
-                <div class="home-top-cves-title">CVE Ưu Tiên Hàng Đầu</div>
-                <table class="home-cve-table">
-                    <thead><tr><th>CVE</th><th>Độ ưu tiên</th><th>EPSS</th><th>Nhà cung cấp / Sản phẩm</th></tr></thead>
-                    <tbody>${topList.map(c => `<tr>
-                        <td><a href="https://nvd.nist.gov/vuln/detail/${escapeHtml(c.cve)}" target="_blank" class="home-cve-link">${escapeHtml(c.cve)}</a></td>
-                        <td><span class="priority-badge priority-${escapeHtml((c.priority_label||'p5').toLowerCase())}">${escapeHtml(c.priority_label||'P5')}</span>${c.kev_date ? ' <span class="poc-chip is-kev" style="font-size:0.65rem;padding:1px 4px;">KEV</span>' : ''}</td>
-                        <td>${c.epss != null ? (parseFloat(c.epss)*100).toFixed(1)+'%' : '—'}</td>
-                        <td>${escapeHtml((c.vendor||'') + (c.product ? ' / '+c.product : ''))}</td>
-                    </tr>`).join('')}</tbody>
-                </table>
-            ` : '<div class="home-top-cves-empty">Chưa có dữ liệu CVE hôm nay</div>';
-            const now = new Date();
-            if (statusEl) statusEl.textContent = `Cập nhật: ${now.getHours()}:${String(now.getMinutes()).padStart(2,'0')}`;
-        } catch(e) {
-            if (kpiGrid) kpiGrid.innerHTML = '<div class="home-kpi-loading" style="color:var(--danger)">Lỗi tải dữ liệu</div>';
-            console.error('renderHomeDashboard error:', e);
-        }
+        // Ba yêu cầu chạy song song. Yêu cầu nào lỗi (mạng, HTTP không 2xx, JSON hỏng) thì trả null và chỉ các ô lấy số từ nguồn đó hiện "—": không đổi lỗi thành số 0.
+        const getJson = async (url, options) => {
+            try {
+                const res = await fetch(url, options);
+                return res.ok ? await res.json() : null;
+            } catch (_) {
+                return null;
+            }
+        };
+        const swAlerts = (severity) => getJson(`/api/software-watch/alerts?status=new&severity=${severity}&per_page=10`);
+        const [intel, swCritical, swHigh] = await Promise.all([
+            getJson('/api/todays-intelligence', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ range: 'today' }) }),
+            swAlerts('CRITICAL'),
+            swAlerts('HIGH'),
+        ]);
+        const intelOk = !!intel && typeof intel === 'object' && !Array.isArray(intel);
+        if (kpiGrid) kpiGrid.innerHTML = homeKpiHtml(homeKpiValues(intel, { critical: swCritical?.total, high: swHigh?.total }));
+        if (topCves) topCves.innerHTML = homeTopCvesHtml(intelOk ? intel.priority_cves : null);
+        const now = new Date();
+        if (statusEl) statusEl.textContent = intelOk ? `Cập nhật: ${now.getHours()}:${String(now.getMinutes()).padStart(2, '0')}` : 'Không tải được dữ liệu tình báo';
         if (!window._homeDashRefreshTimer) {
             window._homeDashRefreshTimer = setInterval(() => { if (document.visibilityState !== 'hidden') renderHomeDashboard(); }, 5 * 60 * 1000);
         }

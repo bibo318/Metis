@@ -8863,6 +8863,8 @@ button.ransom-metric {
 .poc-chip.is-epss { background: rgba(255, 204, 0,0.08); border-color: rgba(255, 204, 0,0.3); color: var(--accent); }
 .poc-chip.is-hot { background: rgba(255,100,0,0.14); border-color: rgba(255,100,0,0.45); color: #ff6400; }
 .poc-chip.is-osv { background: rgba(56,189,248,0.10); border-color: rgba(56,189,248,0.32); color: #7dd3fc; }
+.poc-chip.is-zero-day { background: var(--danger); border-color: var(--danger); color: var(--bg-main); }
+.poc-chip.is-poc { background: rgba(245,158,11,0.14); border-color: rgba(245,158,11,0.4); color: var(--highlight); }
 
 button.poc-chip {
     cursor: pointer;
@@ -11470,14 +11472,14 @@ i.spinner {
 .sw-btn-row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
 
 /* ═══ Home Dashboard ═══ */
-.home-dashboard { padding: 20px 24px; max-width: 1200px; margin: 0 auto; }
+.home-dashboard { padding: 20px 24px; width: 100%; max-width: 1200px; margin: 0 auto; }
 .home-dash-header { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
 .home-dash-title { font-size: 1rem; font-weight: 700; color: var(--accent); flex: 1; }
 .home-dash-refresh { font-size: 0.75rem; color: var(--text-muted); }
 .home-dash-refresh-btn { background: none; border: 1px solid rgba(255,255,255,0.1); color: var(--text-muted); border-radius: 4px; padding: 3px 8px; cursor: pointer; font-size: 0.8rem; }
 .home-dash-refresh-btn:hover { color: var(--accent); border-color: var(--accent); }
-.home-kpi-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; margin-bottom: 20px; }
-.home-kpi-tile { background: rgba(20,26,38,0.9); border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; padding: 14px 12px; text-align: center; border-left: 3px solid rgba(255,255,255,0.1); }
+.home-kpi-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; margin-bottom: 20px; }
+.home-kpi-tile { background: rgba(20,26,38,0.9); border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; padding: 14px 8px; text-align: center; border-left: 3px solid rgba(255,255,255,0.1); }
 .home-kpi-tile.home-kpi-loading { color: var(--text-muted); font-size: 0.8rem; padding: 20px; }
 .home-kpi-num { font-size: 1.8rem; font-weight: 800; color: var(--text-main); line-height: 1; }
 .home-kpi-label { font-size: 0.72rem; color: var(--text-muted); margin-top: 4px; text-transform: uppercase; letter-spacing: 0.03em; }
@@ -11485,6 +11487,7 @@ i.spinner {
 .home-kpi-p2 { border-left-color: #ea580c; } .home-kpi-p2 .home-kpi-num { color: #ea580c; }
 .home-kpi-kev { border-left-color: #ff4757; } .home-kpi-kev .home-kpi-num { color: #ff4757; }
 .home-kpi-poc { border-left-color: #FFCC00; } .home-kpi-poc .home-kpi-num { color: #FFCC00; }
+.home-kpi-zero { border-left-color: var(--danger); } .home-kpi-zero .home-kpi-num { color: var(--danger); }
 .home-kpi-danger { border-left-color: #dc2626; } .home-kpi-danger .home-kpi-num { color: #dc2626; }
 .home-kpi-warn { border-left-color: #ea580c; } .home-kpi-warn .home-kpi-num { color: #ea580c; }
 .home-kpi-ok { border-left-color: #2ed573; } .home-kpi-ok .home-kpi-num { color: #2ed573; }
@@ -11493,8 +11496,9 @@ i.spinner {
 .home-cve-table th { text-align: left; color: var(--text-muted); font-size: 0.72rem; text-transform: uppercase; padding: 4px 8px; border-bottom: 1px solid rgba(255,255,255,0.08); }
 .home-cve-table td { padding: 6px 8px; border-bottom: 1px solid rgba(255,255,255,0.05); color: var(--text-main); }
 .home-cve-table tr:hover td { background: rgba(255,255,255,0.03); }
-.home-cve-link { color: var(--accent); text-decoration: none; font-family: 'JetBrains Mono', monospace; font-size: 0.8rem; }
+.home-cve-link { color: var(--accent); text-decoration: none; font-family: 'JetBrains Mono', monospace; font-size: 0.8rem; white-space: nowrap; }
 .home-cve-link:hover { text-decoration: underline; }
+.home-cve-table .poc-chip { font-size: 0.65rem; padding: 1px 4px; white-space: nowrap; }
 .home-top-cves-empty { color: var(--text-muted); font-size: 0.82rem; text-align: center; padding: 20px 0; }
 
 /* ═══ SW Mini Charts ═══ */
