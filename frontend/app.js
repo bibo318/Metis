@@ -48623,7 +48623,7 @@ const renderVtExtendedInfo = (data) => {
     };
 
     // ── Mnemonic Passive DNS ──
-    // Lịch sử phân giải DNS (tên ↔ IP) do cảm biến của mnemonic.no thu thập. Backend trả {found, indicator, kind: 'domain' | 'ip', total, total_capped, truncated, types: {A: n, ...},
+    // Lịch sử phân giải DNS (tên ↔ IP) do cảm biến của mnemonic.no thu thập. Backend trả {found, indicator, kind: 'domain' | 'ip', total, total_capped, truncated, sampled, degraded, types: {A: n, ...},
     // first_seen, last_seen, records: [{query, type, answer, count, first_seen, last_seen}], service_url}, hoặc {found: false, reason | skipped, message}, hoặc {error}.
     // Đây là dữ liệu DNS của bên thứ ba (tên có thể chứa ký tự bất kỳ) nên mọi chuỗi đi qua scanText trước khi vào HTML; liên kết pivot chỉ dựng cho giá trị đúng dạng địa chỉ IP hoặc
     // tên máy chủ chặt, và chỉ NẠP chỉ báo vào ô tìm kiếm (không tự tra). Lịch sử phân giải không nói tên đó độc hại, và một IP dùng chung kéo theo nhiều tên không liên quan,
@@ -48640,7 +48640,7 @@ const renderVtExtendedInfo = (data) => {
         const attr = (v) => esc(v).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
         const mono = 'font-family:var(--font-mono);';
         // Chỉ nhận đúng dạng địa chỉ backend tự dựng: href đi vào thuộc tính nên không để lọt dấu nháy hay giao thức khác.
-        const rawUrl = typeof data.service_url === 'string' && /^https:\/\/api\.mnemonic\.no\/pdns\/v3\/[A-Za-z0-9.:-]{1,260}\?aggregateResult=true&rrClass=in&limit=\d{1,4}$/.test(data.service_url) ? data.service_url : '';
+        const rawUrl = typeof data.service_url === 'string' && /^https:\/\/api\.mnemonic\.no\/pdns\/v3\/[A-Za-z0-9.:-]{1,260}\?aggregate=true&rrClass=in&limit=\d{1,4}$/.test(data.service_url) ? data.service_url : '';
         const credit = `<div style="font-size:0.72rem;color:var(--text-muted);margin-top:2px;">Nguồn: <a href="https://www.mnemonic.no/" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">mnemonic</a> Passive DNS, API công khai không cần khóa (dữ liệu TLP:WHITE).${rawUrl ? ` <a href="${attr(rawUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">Xem dữ liệu thô (JSON)</a>.` : ''}</div>`;
         const info = (message) => `<div style="display:flex;flex-direction:column;gap:8px;">
                 <div class="hash-intel-empty" style="display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-circle-info" style="color:#94a3b8;"></i><span>${message}</span></div>
@@ -48658,7 +48658,9 @@ const renderVtExtendedInfo = (data) => {
         if (data.found !== true) return renderNoData('Không có dữ liệu Mnemonic Passive DNS');
         const isoRe = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
         const when = (value) => (typeof value === 'string' && isoRe.test(value) ? value : '');
-        const dayCell = (value) => (when(value) ? `<span title="${attr(value)}">${esc(value.slice(0, 10))}</span>` : '');
+        // Bản rút gọn của Mnemonic (data.degraded) không mang ngày thấy thật: backend lấy lúc tạo và lần cập nhật cuối thay thế, nên mọi ngày được đánh dấu ~ là ước lượng.
+        const approx = data.degraded === true;
+        const dayCell = (value) => (when(value) ? `<span title="${attr(approx ? `Ước lượng từ lúc tạo và lần cập nhật cuối của bản ghi: ${value}` : value)}">${approx ? '~' : ''}${esc(value.slice(0, 10))}</span>` : '');
         const isIp4 = (v) => /^\d{1,3}(?:\.\d{1,3}){3}$/.test(v) && v.split('.').every((n) => Number(n) <= 255);
         const isIp6 = (v) => v.length <= 45 && /^[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}$/i.test(v);
         const isHost = (v) => v.length <= 253 && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$/i.test(v);
@@ -48687,12 +48689,19 @@ const renderVtExtendedInfo = (data) => {
         const countText = rows.length < total ? `${rows.length} trên ${total}${capped ? '+' : ''} bản ghi` : `${rows.length} bản ghi`;
         const first = when(data.first_seen);
         const last = when(data.last_seen);
-        const range = first && last ? `${first.slice(0, 10)} → ${last.slice(0, 10)}` : (last ? `thấy lần cuối ${last.slice(0, 10)}` : '');
+        const tilde = approx ? '~' : '';
+        const range = first && last ? `${tilde}${first.slice(0, 10)} → ${tilde}${last.slice(0, 10)}` : (last ? `thấy lần cuối ${tilde}${last.slice(0, 10)}` : '');
         const typeEntries = data.types && typeof data.types === 'object' && !Array.isArray(data.types)
             ? Object.entries(data.types).filter(([name, n]) => /^[A-Za-z0-9?]{1,12}$/.test(name) && Number.isInteger(n) && n > 0).slice(0, 12)
             : [];
+        const noteStyle = 'font-size:0.78rem;color:var(--text-muted);';
         const sampleNote = rows.length < total
-            ? `<div style="font-size:0.78rem;color:var(--text-muted);">Mnemonic báo ${total}${capped ? '+' : ''} bản ghi nhưng Metis chỉ lấy một trang đầu của kết quả (tối đa 200 dòng) rồi xếp theo lần thấy cuối. API không cho lọc hay sắp xếp theo ngày nên đây là một mẫu, chưa chắc gồm các bản ghi mới nhất${capped ? '; con số tổng dừng ở 1000' : ''}.</div>`
+            ? (data.sampled === false
+                ? `<div style="${noteStyle}">Đã lấy đủ ${total} bản ghi Mnemonic báo; hiển thị ${rows.length} dòng có lần thấy cuối mới nhất.</div>`
+                : `<div style="${noteStyle}">Mnemonic báo ${total}${capped ? '+' : ''} bản ghi nhưng Metis chỉ lấy một trang đầu của kết quả (tối đa 1000 dòng, mức của API công khai) rồi xếp theo lần thấy cuối. API không cho lọc hay sắp xếp theo ngày nên đây là một mẫu, chưa chắc gồm các bản ghi mới nhất${capped ? '; con số tổng dừng ở 1000' : ''}.</div>`)
+            : '';
+        const degradedNote = approx
+            ? '<div style="background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.35);border-radius:6px;padding:8px 10px;font-size:0.78rem;"><i class="fa-solid fa-triangle-exclamation" style="color:#f59e0b;margin-right:6px;"></i>Mnemonic chỉ trả bản rút gọn cho lần tra này: không có loại bản ghi chính xác (dòng ghi ? có thể là CNAME, NS hay loại khác) và các ngày có dấu ~ chỉ là ước lượng từ lúc tạo và lần cập nhật cuối của bản ghi. Tra lại sau ít phút có thể lấy được bản đầy đủ.</div>'
             : '';
         const meaning = data.kind === 'ip'
             ? 'Mỗi dòng là một tên từng phân giải về IP này. IP dùng chung (CDN, hosting đại trà, DNS công cộng) kéo theo cả trăm tên không liên quan, nên đừng coi mọi tên là của cùng một chủ.'
@@ -48703,6 +48712,7 @@ const renderVtExtendedInfo = (data) => {
                 ${range ? `<span title="Lần đầu và lần cuối thấy trong các dòng đã lấy" style="${smallChip}${mono}">${esc(range)}</span>` : ''}
                 ${typeEntries.map(([name, n]) => `<span title="Số dòng loại ${attr(name)} trong mẫu đã lấy" style="${smallChip}"><b>${esc(name)}</b> ${n}</span>`).join('')}
             </div>
+            ${degradedNote}
             <div style="max-height:420px;overflow-y:auto;">${scanTable(['Truy vấn', 'Loại', 'Trả lời', 'Số lần', 'Thấy đầu', 'Thấy cuối'], rows)}</div>
             ${sampleNote}
             <div style="font-size:0.74rem;color:var(--text-muted);">${esc(meaning)} Lịch sử phân giải không có nghĩa là độc hại, và không thấy cũng không có nghĩa là sạch. Bấm một tên hoặc IP để nạp vào ô tìm kiếm, rồi nhấn Enter để tra.</div>

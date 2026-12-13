@@ -61,10 +61,10 @@ const rowsOf = (html) => (html.match(/<tbody>[\s\S]*<\/tbody>/) || [''])[0].spli
 const cellsOf = (row) => [...row.matchAll(/<td>([\s\S]*?)<\/td>/g)].map((m) => m[1]);
 const pivots = (html) => [...html.matchAll(/<a href="#" class="pivot-link" data-type="([a-z]+)" data-indicator="([^"]*)"/g)].map((m) => [m[1], m[2]]);
 
-const SERVICE = (value) => `https://api.mnemonic.no/pdns/v3/${value}?aggregateResult=true&rrClass=in&limit=100`;
+const SERVICE = (value) => `https://api.mnemonic.no/pdns/v3/${value}?aggregate=true&rrClass=in&limit=100`;
 const rec = (query, type, answer, count, first, last) => ({ query, type, answer, count, first_seen: first, last_seen: last });
 const IP_ANSWER = {
-    source: 'Mnemonic Passive DNS', indicator: '93.184.216.34', kind: 'ip', found: true, total: 1000, total_capped: true, truncated: true, types: { A: 3 },
+    source: 'Mnemonic Passive DNS', indicator: '93.184.216.34', kind: 'ip', found: true, total: 1000, total_capped: true, truncated: true, sampled: true, degraded: false, types: { A: 3 },
     first_seen: '2020-05-21T19:37:49Z', last_seen: '2024-10-27T15:56:51Z', service_url: SERVICE('93.184.216.34'),
     records: [
         rec('platelet.rxrx.io', 'A', '93.184.216.34', 37, '2020-11-18T15:26:11Z', '2024-10-27T15:56:51Z'),
@@ -73,7 +73,7 @@ const IP_ANSWER = {
     ],
 };
 const DOMAIN_ANSWER = {
-    source: 'Mnemonic Passive DNS', indicator: 'example.com', kind: 'domain', found: true, total: 5, total_capped: false, truncated: false,
+    source: 'Mnemonic Passive DNS', indicator: 'example.com', kind: 'domain', found: true, total: 5, total_capped: false, truncated: false, sampled: false, degraded: false,
     types: { A: 1, AAAA: 1, CNAME: 1, PTR: 1, '?': 1 }, first_seen: '2024-04-04T00:06:07Z', last_seen: '2024-10-27T15:56:51Z', service_url: SERVICE('example.com'),
     records: [
         rec('example.com', 'AAAA', '2606:4700:10::6814:179a', 1259, '2024-04-10T10:11:07Z', '2024-10-27T15:56:51Z'),
@@ -146,13 +146,13 @@ test('tra IP: tên từng phân giải về IP, mới nhất trước, chip tổ
     assert.deepStrictEqual(pivots(html), [['domain', 'platelet.rxrx.io'], ['domain', 'image-explorer-api.rxrx.io'], ['domain', 'catalyst-auth.rxrx.io']]);
     has(html, 'title="Nạp vào ô tìm kiếm"');
     // Mẫu: API báo từ 1000 bản ghi, Metis chỉ lấy một trang; cảnh báo IP dùng chung; ghi công và liên kết dữ liệu thô.
-    has(html, 'Mnemonic báo 1000+ bản ghi nhưng Metis chỉ lấy một trang đầu của kết quả (tối đa 200 dòng)');
+    has(html, 'Mnemonic báo 1000+ bản ghi nhưng Metis chỉ lấy một trang đầu của kết quả (tối đa 1000 dòng, mức của API công khai)');
     has(html, 'chưa chắc gồm các bản ghi mới nhất; con số tổng dừng ở 1000');
     has(html, 'IP dùng chung (CDN, hosting đại trà, DNS công cộng) kéo theo cả trăm tên không liên quan');
     has(html, 'không có nghĩa là độc hại, và không thấy cũng không có nghĩa là sạch');
     has(html, 'Bấm một tên hoặc IP để nạp vào ô tìm kiếm, rồi nhấn Enter để tra');
     has(html, 'href="https://www.mnemonic.no/" target="_blank" rel="noopener noreferrer"');
-    has(html, 'href="https://api.mnemonic.no/pdns/v3/93.184.216.34?aggregateResult=true&amp;rrClass=in&amp;limit=100" target="_blank" rel="noopener noreferrer"');
+    has(html, 'href="https://api.mnemonic.no/pdns/v3/93.184.216.34?aggregate=true&amp;rrClass=in&amp;limit=100" target="_blank" rel="noopener noreferrer"');
     has(html, 'Xem dữ liệu thô (JSON)');
     lacks(html, '[NODATA');
     assert.deepStrictEqual(activeTags(html), []);
@@ -182,6 +182,56 @@ test('tra tên miền: A/AAAA là nơi nó phân giải về, CNAME/PTR là tên
     // Dòng chưa có ngày thấy: ô ngày là dấu gạch ngang mờ, không phải ngày giả.
     has(unsure[4], '—');
     has(unsure[5], '—');
+});
+
+test('ghi chú mẫu: đã lấy đủ thì nói đủ; chỉ lấy một trang đầu (hoặc thiếu cờ) thì cảnh báo đây là mẫu', () => {
+    const many = Array.from({ length: 120 }, (_, i) => rec(`h${i}.example.org`, 'A', '9.9.9.9', 1, '2024-01-01T00:00:00Z', '2024-02-01T00:00:00Z'));
+    const ask = (extra) => render({ ...IP_ANSWER, indicator: '9.9.9.9', records: many, total: 120, total_capped: false, ...extra });
+    const complete = ask({ sampled: false });
+    has(complete, '100 trên 120 bản ghi');
+    has(complete, 'Đã lấy đủ 120 bản ghi Mnemonic báo; hiển thị 100 dòng có lần thấy cuối mới nhất.');
+    lacks(complete, 'chưa chắc gồm các bản ghi mới nhất');
+    lacks(complete, 'chỉ lấy một trang đầu');
+    for (const sampled of [true, undefined, null, 'false', 0, []]) {
+        const html = ask({ sampled });
+        has(html, 'Mnemonic báo 120 bản ghi nhưng Metis chỉ lấy một trang đầu của kết quả (tối đa 1000 dòng, mức của API công khai)');
+        has(html, 'chưa chắc gồm các bản ghi mới nhất');
+        lacks(html, 'Đã lấy đủ');
+    }
+    // Không dòng nào bị cắt thì không có ghi chú nào, dù cờ nói gì.
+    for (const sampled of [true, false]) {
+        const html = render({ ...DOMAIN_ANSWER, sampled });
+        lacks(html, 'Mnemonic báo');
+        lacks(html, 'Đã lấy đủ');
+    }
+});
+
+test('bản rút gọn của Mnemonic: ghi chú cam, mọi ngày có dấu ~ và chú thích "ước lượng"; bản thường thì không có dấu nào', () => {
+    const html = render({ ...DOMAIN_ANSWER, degraded: true });
+    has(html, 'Mnemonic chỉ trả bản rút gọn cho lần tra này');
+    has(html, 'dòng ghi ? có thể là CNAME, NS hay loại khác');
+    has(html, 'các ngày có dấu ~ chỉ là ước lượng từ lúc tạo và lần cập nhật cuối của bản ghi');
+    has(html, 'Tra lại sau ít phút có thể lấy được bản đầy đủ');
+    has(html, 'fa-triangle-exclamation');
+    const rows = rowsOf(html).map(cellsOf);
+    has(rows[0][4], '<span title="Ước lượng từ lúc tạo và lần cập nhật cuối của bản ghi: 2024-04-10T10:11:07Z">~2024-04-10</span>');
+    has(rows[0][5], '<span title="Ước lượng từ lúc tạo và lần cập nhật cuối của bản ghi: 2024-10-27T15:56:51Z">~2024-10-27</span>');
+    has(html, '~2024-04-04 → ~2024-10-27');
+    // Dòng không có ngày vẫn là gạch ngang, không có dấu ~ lẻ loi.
+    has(rows[4][4], '—');
+    lacks(rows[4][4], '~');
+    lacks(rows[4][5], '~');
+    has(render({ ...DOMAIN_ANSWER, first_seen: '', degraded: true }), 'thấy lần cuối ~2024-10-27');
+    // Chỉ đúng `true` mới là bản rút gọn: giá trị lạ không được làm dấu ~ hay ghi chú xuất hiện.
+    for (const degraded of [false, undefined, null, 'true', 1, 0, [], {}]) {
+        const plain = render({ ...DOMAIN_ANSWER, degraded });
+        lacks(plain, 'Mnemonic chỉ trả bản rút gọn');
+        lacks(plain, '~');
+        lacks(plain, 'Ước lượng');
+        has(plain, '<span title="2024-04-10T10:11:07Z">2024-04-10</span>');
+        has(plain, '2024-04-04 → 2024-10-27');
+    }
+    assert.deepStrictEqual(activeTags(html), []);
 });
 
 test('liên kết pivot chỉ cho IP hoặc tên máy chủ đúng dạng; giá trị khác (kể cả tên đang tra) là chữ thường', () => {
@@ -314,12 +364,12 @@ test('chỉ báo thù địch (trùng với giá trị trong bảng) cũng chỉ
 
 test('địa chỉ dữ liệu thô chỉ nhận đúng dạng backend tự dựng', () => {
     const bad = [
-        'javascript:alert(1)', 'http://api.mnemonic.no/pdns/v3/example.com?aggregateResult=true&rrClass=in&limit=100',
-        'https://api.mnemonic.no.evil.test/pdns/v3/example.com?aggregateResult=true&rrClass=in&limit=100',
-        'https://evil.test/https://api.mnemonic.no/pdns/v3/example.com?aggregateResult=true&rrClass=in&limit=100',
-        'https://api.mnemonic.no/pdns/v3/example.com" onmouseover="alert(1)?aggregateResult=true&rrClass=in&limit=100',
-        'https://api.mnemonic.no/pdns/v3/example.com?aggregateResult=true&rrClass=in&limit=100&x=1', 'https://api.mnemonic.no/pdns/v3/?aggregateResult=true&rrClass=in&limit=100',
-        'https://api.mnemonic.no/pdns/v3/example.com?aggregateResult=true&limit=100', 5, null, {}, [], '',
+        'javascript:alert(1)', 'https://api.mnemonic.no/pdns/v3/example.com?aggregateResult=true&rrClass=in&limit=100', 'http://api.mnemonic.no/pdns/v3/example.com?aggregate=true&rrClass=in&limit=100',
+        'https://api.mnemonic.no.evil.test/pdns/v3/example.com?aggregate=true&rrClass=in&limit=100',
+        'https://evil.test/https://api.mnemonic.no/pdns/v3/example.com?aggregate=true&rrClass=in&limit=100',
+        'https://api.mnemonic.no/pdns/v3/example.com" onmouseover="alert(1)?aggregate=true&rrClass=in&limit=100',
+        'https://api.mnemonic.no/pdns/v3/example.com?aggregate=true&rrClass=in&limit=100&x=1', 'https://api.mnemonic.no/pdns/v3/?aggregate=true&rrClass=in&limit=100',
+        'https://api.mnemonic.no/pdns/v3/example.com?aggregate=true&limit=100', 5, null, {}, [], '',
     ];
     for (const service_url of bad) {
         const html = render({ ...DOMAIN_ANSWER, service_url });
@@ -339,7 +389,7 @@ test('thẻ không chấm điểm và không kết luận độc hại hay sạc
 });
 
 test('chấm trạng thái tab nguồn: có bản ghi → "Có kết quả" (0); không có bản ghi, bị bỏ qua hoặc không phải tên miền → "Không tìm thấy" (2)', () => {
-    for (const raw of [IP_ANSWER, DOMAIN_ANSWER]) assert.strictEqual(statusRank(fakeCard(render(raw))), 0);
+    for (const raw of [IP_ANSWER, DOMAIN_ANSWER, { ...DOMAIN_ANSWER, degraded: true }]) assert.strictEqual(statusRank(fakeCard(render(raw))), 0);
     assert.strictEqual(statusRank(fakeCard(render(NONE_DOMAIN))), 2);
     assert.strictEqual(statusRank(fakeCard(render({ ...NONE_DOMAIN, kind: 'ip', indicator: '8.8.4.4' }))), 2);
     assert.strictEqual(statusRank(fakeCard(render({ source: 'Mnemonic Passive DNS', indicator: '10.0.0.1', kind: 'ip', found: false, skipped: true }))), 2);

@@ -8,6 +8,7 @@ import urllib.parse
 import ipaddress
 import sqlite3
 import time
+import random
 import html
 import hashlib
 import logging
@@ -15217,20 +15218,26 @@ def query_rdap_domain(domain: str) -> Dict[str, Any]:
 
 # ---------------------------------------------------------------------------
 # Mnemonic Passive DNS — lịch sử phân giải tên miền ↔ IP do mnemonic.no (Na Uy) thu thập từ nhiều bộ phân giải. API công khai, không cần khóa, chỉ có dữ
-# liệu TLP:WHITE. Đã quan sát trên dữ liệu thật: (1) tra một tên miền trả cả dòng có `query` là tên đó (A/AAAA: nó phân giải về đâu) lẫn dòng có `answer` là
-# tên đó (CNAME/PTR: cái gì trỏ về nó), tra một IP trả các tên từng phân giải về IP đó; (2) `count` dừng ở 1000, thứ tự dòng không theo thời gian và API
-# lặng lẽ BỎ QUA tham số lạ (không có lọc hay sắp xếp theo ngày), nên bên mình lấy một trang rồi tự sắp theo lần thấy cuối; (3) thời gian là mili giây Unix
-# và `firstSeenTimestamp`/`lastSeenTimestamp` bằng 0 khi chưa tổng hợp được (hay gặp ở IP rất đông); (4) không có bản ghi là HTTP 200 + count 0 + thông
-# điệp INFO `object.not.found`, KHÔNG phải 404; (5) bản ghi PTR có `query` là tên ngược (130.251.184.91.in-addr.arpa); (6) tên và câu trả lời là dữ liệu DNS
-# của bên thứ ba (nhãn DNS có thể chứa ký tự bất kỳ), nên chỉ được hiển thị chứ không bao giờ tin; (7) với tập kết quả lớn (example.com, google.com) chế độ mặc
-# định của API trả dữ liệu SUY GIẢM: mọi dòng mang nhãn "a" (kể cả địa chỉ IPv6, PTR, CNAME) và ngày thấy bằng 0, còn thêm `rrClass=in` thì trả đủ loại và ngày,
-# nên luôn gửi tham số đó và vẫn suy lại loại bản ghi từ chính dữ liệu (`_mnpdns_type`) để dòng sai nhãn không hiện thành "A" cho một tên hay một IPv6.
+# liệu TLP:WHITE. Đã quan sát trên dữ liệu thật và đối chiếu với đặc tả OpenAPI công khai (api.mnemonic.no/pdns/openapi.json): (1) tra một tên miền trả cả dòng
+# có `query` là tên đó (A/AAAA: nó phân giải về đâu) lẫn dòng có `answer` là tên đó (CNAME/PTR: cái gì trỏ về nó), tra một IP trả các tên từng phân giải về IP
+# đó; (2) `count` dừng ở 1000, `limit` tối đa 1000 với API công khai (cao hơn là HTTP 412 `assertion.failed`), thứ tự dòng không theo thời gian và API lặng lẽ
+# BỎ QUA tham số lạ (không có lọc hay sắp xếp theo ngày; tên tham số tổng hợp đúng là `aggregate`, không phải `aggregateResult`), nên bên mình lấy một trang rồi
+# tự sắp theo lần thấy cuối; (3) thời gian là mili giây Unix; (4) không có bản ghi là HTTP 200 + count 0 + thông điệp INFO `object.not.found`, KHÔNG phải 404;
+# (5) bản ghi PTR có `query` là tên ngược (130.251.184.91.in-addr.arpa); (6) tên và câu trả lời là dữ liệu DNS của bên thứ ba (nhãn DNS có thể chứa ký tự bất
+# kỳ), nên chỉ được hiển thị chứ không bao giờ tin; (7) máy chủ lưu đệm kết quả theo bộ tham số của yêu cầu (chỉ báo, limit, rrClass, rrType, tlp, queryMatchStrategy...;
+# tham số lạ và tiêu đề Cache-Control không đổi được khóa này), và với tập kết quả lớn (từ vài trăm bản ghi, như example.com hay 1.1.1.1) chỉ LẦN ĐẦU gọi một bộ
+# tham số mới trả đủ dữ liệu: các lần sau cùng bộ tham số trả bản rút gọn, mọi dòng mang nhãn "a" (kể cả IPv6, PTR, CNAME) và `firstSeenTimestamp`/`lastSeenTimestamp`
+# bằng 0, chỉ còn `createdTimestamp`, `lastUpdatedTimestamp` và `times` (tập nhỏ như 5 dòng không bị). Vì vậy mỗi lần gọi dùng một cỡ trang ngẫu nhiên trong
+# MNEMONIC_PDNS_PAGE (ít đụng bộ tham số đã bị dùng, kể cả bởi các máy Metis khác), gặp bản rút gọn thì thử lại với cỡ khác (tối đa MNEMONIC_PDNS_ATTEMPTS lần), và nếu
+# vẫn rút gọn thì lấy `createdTimestamp`/`lastUpdatedTimestamp` làm ngày ước lượng rồi báo `degraded`; loại bản ghi luôn được suy lại từ chính dữ liệu
+# (`_mnpdns_type`) để dòng sai nhãn không hiện thành "A" cho một tên hay một IPv6.
 # Lưu ý khi đọc: lịch sử phân giải KHÔNG nói tên đó độc hại, và một IP dùng chung (CDN, hosting đại trà, DNS công cộng) kéo theo cả trăm tên không liên quan.
 # ---------------------------------------------------------------------------
 MNEMONIC_PDNS_BASE = "https://api.mnemonic.no/pdns/v3/"
-MNEMONIC_PDNS_FETCH = 200       # số dòng xin về mỗi lần (API cho tối đa 1000)
-MNEMONIC_PDNS_SHOW = 100        # số dòng giữ lại sau khi sắp theo lần thấy cuối
-MNEMONIC_PDNS_COUNT_CAP = 1000  # `count` của API dừng ở mức này: đạt mức này nghĩa là "từ 1000 bản ghi trở lên"
+MNEMONIC_PDNS_PAGE = (800, 1000)  # khoảng cỡ trang (số dòng xin về mỗi lần, API công khai cho tối đa 1000); mỗi lần gọi chọn ngẫu nhiên một cỡ, lý do ở (7)
+MNEMONIC_PDNS_ATTEMPTS = 3        # số lần gọi tối đa cho một lần tra khi máy chủ cứ trả bản rút gọn
+MNEMONIC_PDNS_SHOW = 100          # số dòng giữ lại sau khi sắp theo lần thấy cuối
+MNEMONIC_PDNS_COUNT_CAP = 1000    # `count` của API dừng ở mức này: đạt mức này nghĩa là "từ 1000 bản ghi trở lên"
 _MNPDNS_TYPE = re.compile(r"^[a-z0-9]{1,12}$")
 _MNPDNS_FREE_TEXT = frozenset({"txt"})  # câu trả lời TXT là văn bản tự do nên giữ nguyên hoa thường; câu trả lời của mọi loại khác là tên hoặc địa chỉ nên hạ chữ thường
 # TLD dành riêng hoặc nội bộ: tên dạng này thuộc mạng đang điều tra chứ không nằm trong DNS công cộng, nên không bao giờ gửi ra ngoài.
@@ -15281,8 +15288,9 @@ def _mnpdns_iso(value: Any) -> str:
     return datetime.fromtimestamp(seconds, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _mnpdns_record(item: Any) -> Optional[Dict[str, Any]]:
-    """Một dòng của Mnemonic đã chuẩn hóa; None khi sai dạng (không phải đối tượng, thiếu query/answer, loại bản ghi hoặc lớp lạ). Trường `_order` chỉ để sắp xếp."""
+def _mnpdns_record(item: Any, approx: bool = False) -> Optional[Dict[str, Any]]:
+    """Một dòng của Mnemonic đã chuẩn hóa; None khi sai dạng (không phải đối tượng, thiếu query/answer, loại bản ghi hoặc lớp lạ). `approx` (bản rút gọn, xem (7)):
+    ngày thấy đầu/cuối còn trống được thay bằng lúc tạo và lần cập nhật cuối của bản ghi. Trường `_order` chỉ để sắp xếp."""
     if not isinstance(item, dict):
         return None
     rtype = item.get("rrtype")
@@ -15303,15 +15311,17 @@ def _mnpdns_record(item: Any) -> Optional[Dict[str, Any]]:
     times = item.get("times")
     count = times if isinstance(times, int) and not isinstance(times, bool) and 0 <= times <= 10 ** 12 else 0
     first, last = _mnpdns_iso(item.get("firstSeenTimestamp")), _mnpdns_iso(item.get("lastSeenTimestamp"))
-    return {"query": query, "type": rtype.upper(), "answer": answer, "count": count, "first_seen": first, "last_seen": last,
-            "_order": last or _mnpdns_iso(item.get("lastUpdatedTimestamp"))}
+    updated = _mnpdns_iso(item.get("lastUpdatedTimestamp"))
+    if approx:
+        first, last = first or _mnpdns_iso(item.get("createdTimestamp")), last or updated
+    return {"query": query, "type": rtype.upper(), "answer": answer, "count": count, "first_seen": first, "last_seen": last, "_order": last or updated}
 
 
-def _mnpdns_records(rows: Any) -> List[Dict[str, Any]]:
+def _mnpdns_records(rows: Any, approx: bool = False) -> List[Dict[str, Any]]:
     """Các dòng dùng được, gộp những dòng trùng (cùng tên, loại, câu trả lời) và sắp theo lần thấy cuối mới nhất trước."""
     merged: Dict[tuple, Dict[str, Any]] = {}
     for item in rows if isinstance(rows, list) else []:
-        rec = _mnpdns_record(item)
+        rec = _mnpdns_record(item, approx)
         if rec is None:
             continue
         key = (rec["query"], rec["type"], rec["answer"])
@@ -15329,39 +15339,22 @@ def _mnpdns_records(rows: Any) -> List[Dict[str, Any]]:
     return sorted(merged.values(), key=lambda r: (r["_order"], r["count"]), reverse=True)
 
 
-def query_mnemonic_pdns(indicator: str, kind: str = "domain") -> Dict[str, Any]:
-    """Lịch sử phân giải DNS của một tên miền (`kind` "domain") hoặc IP công khai (`kind` "ip") theo Mnemonic Passive DNS. Chuẩn hóa thành `records` (mới thấy
-    nhất trước, tối đa 100) kèm `total` (số bản ghi API báo; `total_capped` khi chạm mức chặn 1000). Không có bản ghi là found=False chứ không phải lỗi; IP
-    không công khai và tên nội bộ không bao giờ bị gửi đi (skipped=True)."""
-    label = "Mnemonic Passive DNS"
-    raw = indicator.strip() if isinstance(indicator, str) else ""
-    if kind not in ("domain", "ip"):
-        return {"error": f"{label}: only domain names and IP addresses are supported."}
-    if kind == "ip":
-        value = normalize_ip(raw)
-        if not value:
-            return {"error": f"{label}: a valid IP address is required."}
-        base: Dict[str, Any] = {"source": label, "indicator": value, "kind": "ip"}
-        if get_ip_scope(value) != "public":
-            return {**base, "found": False, "skipped": True,
-                    "message": "Only public IP addresses are looked up: private, loopback and reserved addresses are never sent to Mnemonic."}
-    else:
-        value = _rdap_clean_domain(raw[2:] if raw.startswith("*.") else raw)  # IOC dạng *.example.com là cả miền example.com
-        base = {"source": label, "indicator": value or _rdap_text(raw, 253), "kind": "domain"}
-        if not value:
-            return {**base, "found": False, "reason": "not_a_domain",
-                    "message": "Passive DNS covers domain names; this value is not a valid one (an IP address, a single label or a malformed name)."}
-        if value.rsplit(".", 1)[-1] in _MNPDNS_INTERNAL_TLDS:
-            return {**base, "found": False, "skipped": True, "reason": "internal_name",
-                    "message": "Reserved and internal names are never sent to Mnemonic: they do not exist in public DNS."}
-    path = f"{MNEMONIC_PDNS_BASE}{urllib.parse.quote(value, safe=':')}"
-    base["service_url"] = f"{path}?aggregateResult=true&rrClass=in&limit={MNEMONIC_PDNS_SHOW}"
-    cache_key = f"mnpdns:{base['kind']}:{value}"
-    cached = _b3_get(cache_key)
-    if cached is not None:
-        return cached
+def _mnpdns_reduced(rows: Any) -> bool:
+    """Bản rút gọn của máy chủ (xem (7)): có dòng dùng được mà không dòng nào mang ngày thấy đầu hay cuối hợp lệ. Trang rỗng thì không phải."""
+    records = _mnpdns_records(rows)
+    return bool(records) and not any(r["first_seen"] or r["last_seen"] for r in records)
+
+
+def _mnpdns_page_size(tried: set) -> int:
+    """Cỡ trang cho một lần gọi: ngẫu nhiên trong MNEMONIC_PDNS_PAGE và khác các cỡ đã dùng ở lần tra này (xem (7))."""
+    low, high = MNEMONIC_PDNS_PAGE
+    return random.choice([n for n in range(low, high + 1) if n not in tried])
+
+
+def _mnpdns_get(path: str, size: int, label: str) -> Dict[str, Any]:
+    """Một lần gọi API với trang `size` dòng. Trả {"error": ...} hoặc {"rows": [...], "reported": số `count` hợp lệ hoặc None, "code": responseCode}."""
     try:
-        resp = requests.get(path, params={"limit": MNEMONIC_PDNS_FETCH, "aggregateResult": "true", "rrClass": "in"}, timeout=(5, 20),
+        resp = requests.get(path, params={"limit": size, "aggregate": "true", "rrClass": "in"}, timeout=(5, 20),
                             headers={"Accept": "application/json", "User-Agent": "Metis-pDNS/1.0"}, allow_redirects=False)  # máy chủ cố định: 3xx là bất thường, không đi theo
     except requests.exceptions.Timeout:
         return {"error": f"{label}: timed out"}
@@ -15384,7 +15377,64 @@ def query_mnemonic_pdns(indicator: str, kind: str = "domain") -> Dict[str, Any]:
         return {"error": f"{label}: unexpected response shape"}
     reported = raw_json.get("count")
     reported = reported if isinstance(reported, int) and not isinstance(reported, bool) and reported >= 0 else None
-    records = _mnpdns_records(rows)
+    return {"rows": rows, "reported": reported, "code": code}
+
+
+def _mnpdns_fetch(path: str, label: str) -> Dict[str, Any]:
+    """Trang đầy đủ nhất lấy được (xem (7)): gặp bản rút gọn thì thử lại với cỡ trang khác, tối đa MNEMONIC_PDNS_ATTEMPTS lần. Lần đầu hỏng thì trả lỗi; lần thử lại hỏng thì giữ
+    bản rút gọn đã có, còn hơn không có gì."""
+    sizes: set = set()
+    best: Dict[str, Any] = {"error": "Mnemonic Passive DNS: no request was made"}
+    for _ in range(MNEMONIC_PDNS_ATTEMPTS):
+        size = _mnpdns_page_size(sizes)
+        sizes.add(size)
+        page = _mnpdns_get(path, size, label)
+        if "error" in page:
+            return page if "error" in best else best
+        best = page
+        if not _mnpdns_reduced(page["rows"]):
+            break
+    return best
+
+
+def query_mnemonic_pdns(indicator: str, kind: str = "domain") -> Dict[str, Any]:
+    """Lịch sử phân giải DNS của một tên miền (`kind` "domain") hoặc IP công khai (`kind` "ip") theo Mnemonic Passive DNS. Chuẩn hóa thành `records` (mới thấy
+    nhất trước, tối đa 100) kèm `total` (số bản ghi API báo; `total_capped` khi chạm mức chặn 1000), `sampled` (trang đã lấy không phủ hết kết quả) và `degraded`
+    (máy chủ chỉ trả bản rút gọn sau mọi lần thử: ngày là ước lượng, loại bản ghi suy từ dữ liệu). Không có bản ghi là found=False chứ không phải lỗi; IP không
+    công khai và tên nội bộ không bao giờ bị gửi đi (skipped=True)."""
+    label = "Mnemonic Passive DNS"
+    raw = indicator.strip() if isinstance(indicator, str) else ""
+    if kind not in ("domain", "ip"):
+        return {"error": f"{label}: only domain names and IP addresses are supported."}
+    if kind == "ip":
+        value = normalize_ip(raw)
+        if not value:
+            return {"error": f"{label}: a valid IP address is required."}
+        base: Dict[str, Any] = {"source": label, "indicator": value, "kind": "ip"}
+        if get_ip_scope(value) != "public":
+            return {**base, "found": False, "skipped": True,
+                    "message": "Only public IP addresses are looked up: private, loopback and reserved addresses are never sent to Mnemonic."}
+    else:
+        value = _rdap_clean_domain(raw[2:] if raw.startswith("*.") else raw)  # IOC dạng *.example.com là cả miền example.com
+        base = {"source": label, "indicator": value or _rdap_text(raw, 253), "kind": "domain"}
+        if not value:
+            return {**base, "found": False, "reason": "not_a_domain",
+                    "message": "Passive DNS covers domain names; this value is not a valid one (an IP address, a single label or a malformed name)."}
+        if value.rsplit(".", 1)[-1] in _MNPDNS_INTERNAL_TLDS:
+            return {**base, "found": False, "skipped": True, "reason": "internal_name",
+                    "message": "Reserved and internal names are never sent to Mnemonic: they do not exist in public DNS."}
+    path = f"{MNEMONIC_PDNS_BASE}{urllib.parse.quote(value, safe=':')}"
+    base["service_url"] = f"{path}?aggregate=true&rrClass=in&limit={MNEMONIC_PDNS_SHOW}"
+    cache_key = f"mnpdns:{base['kind']}:{value}"
+    cached = _b3_get(cache_key)
+    if cached is not None:
+        return cached
+    page = _mnpdns_fetch(path, label)
+    if "error" in page:
+        return page
+    rows, reported, code = page["rows"], page["reported"], page["code"]
+    degraded = _mnpdns_reduced(rows)  # bản rút gọn sau mọi lần thử: dùng ngày ước lượng và báo cho giao diện (xem (7))
+    records = _mnpdns_records(rows, degraded)
     if not records:
         if rows or reported != 0 or code != 200:
             return {"error": f"{label}: unexpected response"}  # chỉ "responseCode 200 + count 0 + không dòng nào" mới là không có bản ghi; mọi dạng khác là hỏng
@@ -15399,11 +15449,14 @@ def query_mnemonic_pdns(indicator: str, kind: str = "domain") -> Dict[str, Any]:
     total = max(reported or 0, len(records))
     firsts = [r["first_seen"] for r in records if r["first_seen"]]
     lasts = [r["last_seen"] for r in records if r["last_seen"]]
-    out = {**base, "found": True, "total": total, "total_capped": total >= MNEMONIC_PDNS_COUNT_CAP, "truncated": total > len(shown),
+    capped = total >= MNEMONIC_PDNS_COUNT_CAP
+    out = {**base, "found": True, "total": total, "total_capped": capped, "truncated": total > len(shown),
+           "sampled": capped or len(rows) < total,  # trang đã lấy không phủ hết kết quả: các dòng mới nhất có thể nằm ngoài trang
+           "degraded": degraded,
            "types": dict(sorted(types.items(), key=lambda kv: (-kv[1], kv[0]))[:12]),
            "first_seen": min(firsts) if firsts else "", "last_seen": max(lasts) if lasts else "",
            "records": [{k: v for k, v in rec.items() if k != "_order"} for rec in shown]}
-    _b3_set(cache_key, out, B3_TTL["hit"])  # dữ liệu mới vào liên tục (tên mới phân giải về IP), nên không giữ lâu như dữ liệu tĩnh
+    _b3_set(cache_key, out, B3_TTL["transient"] if degraded else B3_TTL["hit"])  # dữ liệu mới vào liên tục (tên mới phân giải về IP) nên không giữ lâu như dữ liệu tĩnh; bản rút gọn thì chỉ giữ rất ngắn để lần tra sau có thể lấy bản đầy đủ
     return out
 
 

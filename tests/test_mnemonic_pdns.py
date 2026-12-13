@@ -1,8 +1,9 @@
 """Mnemonic Passive DNS: lịch sử phân giải tên miền ↔ IP (không cần khóa) cho tra cứu tên miền và IP.
 
-Dạng JSON dưới đây lấy từ câu trả lời thật của api.mnemonic.no/pdns/v3/<tên hoặc IP>?aggregateResult=true (đã rút gọn số dòng): thời gian là mili giây Unix;
-`firstSeenTimestamp`/`lastSeenTimestamp` bằng 0 ở các IP rất đông; `count` dừng ở 1000; thứ tự dòng không theo thời gian; dòng PTR có `query` là tên ngược
-(146.84.166.185.in-addr.arpa); không có bản ghi là HTTP 200 + count 0 + thông điệp INFO `object.not.found` (không phải 404); tham số lạ bị bỏ qua lặng lẽ.
+Dạng JSON dưới đây lấy từ câu trả lời thật của api.mnemonic.no/pdns/v3/<tên hoặc IP>?rrClass=in (đã rút gọn số dòng): thời gian là mili giây Unix;
+`firstSeenTimestamp`/`lastSeenTimestamp` bằng 0 và nhãn "a" cho mọi dòng khi máy chủ trả bản lưu đệm rút gọn của một tập lớn (lần gọi thứ hai trở đi cùng bộ tham số);
+`count` dừng ở 1000 và `limit` tối đa 1000; thứ tự dòng không theo thời gian; dòng PTR có `query` là tên ngược (146.84.166.185.in-addr.arpa); không có bản ghi là
+HTTP 200 + count 0 + thông điệp INFO `object.not.found` (không phải 404); tham số lạ bị bỏ qua lặng lẽ.
 Mọi mốc thời gian dùng ở đây thuộc năm 2024 trở về trước để bài test không phụ thuộc đồng hồ máy chạy (mã từ chối mốc ở tương lai).
 """
 import json
@@ -17,8 +18,8 @@ import intel_query as iq
 SOURCE = "Mnemonic Passive DNS"
 
 
-def row(query, answer, rrtype, times, first, last, updated, flags=("partialResult",), rrclass="in"):
-    return {"createdTimestamp": first + 8000, "lastUpdatedTimestamp": updated, "times": times, "tlp": "white", "query": query, "answer": answer,
+def row(query, answer, rrtype, times, first, last, updated, flags=("partialResult",), rrclass="in", created=None):
+    return {"createdTimestamp": first + 8000 if created is None else created, "lastUpdatedTimestamp": updated, "times": times, "tlp": "white", "query": query, "answer": answer,
             "minTtl": 300, "maxTtl": 300, "customer": None, "flags": list(flags), "lastSeenTimestamp": last, "firstSeenTimestamp": first,
             "rrclass": rrclass, "rrtype": rrtype}
 
@@ -32,12 +33,13 @@ PLATELET = row("platelet.rxrx.io", "93.184.216.34", "a", 37, first=1605713171264
 IMAGE_API = row("image-explorer-api.rxrx.io", "93.184.216.34", "a", 16, first=1678216411608, last=1730021204369, updated=1730110979208)  # 2024-10-27T09:26:44Z
 CATALYST = row("catalyst-auth.rxrx.io", "93.184.216.34", "a", 41, first=1590089869189, last=1729963180241, updated=1729988383535)      # 2024-10-26T17:19:40Z
 BING_CNAME = row("bing.trafficmanager.net", "example.com", "cname", 550, first=1719329358458, last=1719408865103, updated=1719418389564, flags=())
-# Chế độ suy giảm thật của API (example.com, không có rrClass): mọi dòng mang nhãn "a", ngày thấy bằng 0. Mốc "cập nhật" đã dời về 2024 để không phụ thuộc đồng hồ.
-DEGRADED = [row("example.com", "104.20.23.154", "a", 22488, first=0, last=0, updated=1730110000000),
-            row("example.com", "2606:4700:10::ac42:93f3", "a", 1258, first=0, last=0, updated=1730109000000),
-            row("130.251.184.91.in-addr.arpa", "example.com", "a", 2, first=0, last=0, updated=1730108000000),
-            row("62ad.com", "example.com", "a", 4, first=0, last=0, updated=1730107000000),
-            row("host.example.org", "10.1.2.3", "aaaa", 1, first=0, last=0, updated=1730106000000)]
+# Bản lưu đệm rút gọn thật của API (example.com: lần gọi thứ hai trở đi cùng bộ tham số): mọi dòng mang nhãn "a", ngày thấy bằng 0, còn mốc tạo và cập nhật. Các mốc đã dời về 2024
+# trở về trước để không phụ thuộc đồng hồ.
+DEGRADED = [row("example.com", "104.20.23.154", "a", 22488, first=0, last=0, updated=1730110000000, created=1700000000000),
+            row("example.com", "2606:4700:10::ac42:93f3", "a", 1258, first=0, last=0, updated=1730109000000, created=1700000100000),
+            row("130.251.184.91.in-addr.arpa", "example.com", "a", 2, first=0, last=0, updated=1730108000000, created=1690000000000),
+            row("62ad.com", "example.com", "a", 4, first=0, last=0, updated=1730107000000, created=1680000000000),
+            row("host.example.org", "10.1.2.3", "aaaa", 1, first=0, last=0, updated=1730106000000, created=1670000000000)]
 PTR_ROW = row("146.84.166.185.in-addr.arpa", "example.com", "ptr", 50, first=1703805203603, last=1712189167181, updated=1712232861091, flags=())
 UNSEEN = row("111001.xyz", "8.8.8.8", "a", 41, first=0, last=0, updated=1730115650648)  # IP đông: chưa tổng hợp lần thấy đầu và cuối
 NOT_FOUND = {"responseCode": 200, "limit": 0, "offset": 0, "count": 0, "metaData": {},
@@ -66,12 +68,14 @@ def clean_cache():
 
 @pytest.fixture
 def http(monkeypatch):
-    """Ghi lại mọi yêu cầu HTTP; mỗi bài đặt `http.reply` (một Resp hoặc một ngoại lệ sẽ bị ném)."""
+    """Ghi lại mọi yêu cầu HTTP; mỗi bài đặt `http.reply` (một Resp, một ngoại lệ sẽ bị ném, hoặc danh sách các thứ đó trả lần lượt)."""
     state = {"calls": [], "reply": Resp(200, payload([PLATELET]))}
 
     def fake_get(url, **kwargs):
         state["calls"].append({"url": url, **kwargs})
         reply = state["reply"]
+        if isinstance(reply, list):  # nhiều phản hồi lần lượt; phản hồi cuối được giữ cho mọi lần gọi sau
+            reply = reply.pop(0) if len(reply) > 1 else reply[0]
         if isinstance(reply, Exception):
             raise reply
         return reply
@@ -104,14 +108,16 @@ def test_an_ip_lookup_lists_the_names_that_resolved_to_it_newest_first(http):
     assert out["types"] == {"A": 3}
     assert out["first_seen"] == "2020-05-21T19:37:49Z" and out["last_seen"] == "2024-10-27T15:56:51Z"
     assert out["total"] == 1000 and out["total_capped"] is True and out["truncated"] is True     # 3 dòng trong số từ 1000 trở lên
-    assert out["service_url"] == "https://api.mnemonic.no/pdns/v3/93.184.216.34?aggregateResult=true&rrClass=in&limit=100"
+    assert out["service_url"] == "https://api.mnemonic.no/pdns/v3/93.184.216.34?aggregate=true&rrClass=in&limit=100"
 
 
 def test_the_request_is_a_plain_get_with_a_bounded_page_and_a_polite_agent(http):
     iq.query_mnemonic_pdns("93.184.216.34", "ip")
     call = http.calls[0]
     assert call["url"] == "https://api.mnemonic.no/pdns/v3/93.184.216.34"
-    assert call["params"] == {"limit": 200, "aggregateResult": "true", "rrClass": "in"}, "thiếu rrClass=in thì tập kết quả lớn trả dữ liệu suy giảm (xem ghi chú ở backend)"
+    low, high = iq.MNEMONIC_PDNS_PAGE
+    assert set(call["params"]) == {"limit", "aggregate", "rrClass"} and call["params"]["aggregate"] == "true" and call["params"]["rrClass"] == "in"
+    assert low <= call["params"]["limit"] <= high and type(call["params"]["limit"]) is int
     assert call["headers"]["Accept"] == "application/json" and call["headers"]["User-Agent"].startswith("Metis-")
     assert call["timeout"] == (5, 20)
     assert call["allow_redirects"] is False, "máy chủ cố định: không đi theo chuyển hướng tới nơi khác"
@@ -142,7 +148,7 @@ def test_rows_the_degraded_mode_labels_a_get_the_type_their_data_proves(http):
         ("A", "example.com", "104.20.23.154"), ("AAAA", "example.com", "2606:4700:10::ac42:93f3"), ("PTR", "91.184.251.130", "example.com"),
         ("?", "62ad.com", "example.com"), ("A", "host.example.org", "10.1.2.3")]
     assert out["types"] == {"A": 2, "?": 1, "AAAA": 1, "PTR": 1}
-    assert all(r["first_seen"] == "" and r["last_seen"] == "" for r in out["records"]) and out["first_seen"] == "" and out["last_seen"] == ""
+    assert out["degraded"] is True, "không dòng nào có ngày thấy: đây là bản rút gọn"
 
 
 @pytest.mark.parametrize("rtype,query,answer,expected", [
@@ -183,6 +189,156 @@ def test_the_counts_are_never_negative_or_fake(http):
     http.reply = Resp(200, payload(rows))
     out = iq.query_mnemonic_pdns("9.9.9.9", "ip")
     assert sorted(r["count"] for r in out["records"]) == [0, 0, 0, 0, 0, 0, 12]
+
+
+# ── Bản rút gọn của máy chủ: thử lại với cỡ trang khác, ngày ước lượng ──────────────────────
+
+def full_page(rows=None):
+    return Resp(200, payload(rows or [PLATELET, IMAGE_API, CATALYST], count=997))
+
+
+def reduced_page():
+    return Resp(200, payload(DEGRADED, count=997))
+
+
+def limits(http):
+    return [c["params"]["limit"] for c in http.calls]
+
+
+@pytest.fixture
+def first_sizes(monkeypatch):
+    """Chọn cỡ trang theo thứ tự thay vì ngẫu nhiên, để bài test biết chính xác mỗi lần gọi dùng cỡ nào."""
+    monkeypatch.setattr(iq.random, "choice", lambda options: options[0])
+
+
+def test_a_full_page_is_taken_at_once(http):
+    http.reply = full_page()
+    out = iq.query_mnemonic_pdns("93.184.216.34", "ip")
+    assert out["found"] is True and out["degraded"] is False and len(http.calls) == 1
+
+
+def test_a_reduced_page_is_asked_again_with_another_page_size_and_the_full_one_wins(http, first_sizes):
+    http.reply = [reduced_page(), full_page()]
+    out = iq.query_mnemonic_pdns("example.com", "domain")
+    assert limits(http) == [800, 801], "lần thử lại phải dùng cỡ trang khác để không trúng lại bản lưu đệm rút gọn"
+    assert out["found"] is True and out["degraded"] is False
+    assert [r["query"] for r in out["records"]] == ["platelet.rxrx.io", "image-explorer-api.rxrx.io", "catalyst-auth.rxrx.io"]
+    assert out["records"][0]["first_seen"] == "2020-11-18T15:26:11Z" and out["records"][0]["last_seen"] == "2024-10-27T15:56:51Z", "ngày thật, không phải ước lượng"
+    assert iq.B3_CACHE["mnpdns:domain:example.com"][2] == iq.B3_TTL["hit"]
+
+
+def test_a_second_reduced_page_still_gets_a_third_try(http, first_sizes):
+    http.reply = [reduced_page(), reduced_page(), full_page()]
+    out = iq.query_mnemonic_pdns("example.com", "domain")
+    assert limits(http) == [800, 801, 802] and out["degraded"] is False and out["records"][0]["query"] == "platelet.rxrx.io"
+
+
+def test_three_reduced_pages_in_a_row_end_with_an_approximate_but_usable_answer(http, first_sizes):
+    http.reply = reduced_page()
+    out = iq.query_mnemonic_pdns("example.com", "domain")
+    assert iq.MNEMONIC_PDNS_ATTEMPTS == 3 and limits(http) == [800, 801, 802], "đúng ba lần, mỗi lần một cỡ trang khác"
+    assert out["found"] is True and out["degraded"] is True and "error" not in out
+    assert [(r["type"], r["first_seen"], r["last_seen"]) for r in out["records"]] == [
+        ("A", "2023-11-14T22:13:20Z", "2024-10-28T10:06:40Z"), ("AAAA", "2023-11-14T22:15:00Z", "2024-10-28T09:50:00Z"),
+        ("PTR", "2023-07-22T04:26:40Z", "2024-10-28T09:33:20Z"), ("?", "2023-03-28T10:40:00Z", "2024-10-28T09:16:40Z"),
+        ("A", "2022-12-02T16:53:20Z", "2024-10-28T09:00:00Z")], "ngày ước lượng lấy từ lúc tạo và lần cập nhật cuối của bản ghi"
+    assert out["first_seen"] == "2022-12-02T16:53:20Z" and out["last_seen"] == "2024-10-28T10:06:40Z"
+    assert out["total"] == 997 and out["sampled"] is True and out["truncated"] is True
+
+
+def test_a_reduced_answer_is_kept_only_briefly_so_the_next_lookup_can_get_the_full_one(http, first_sizes):
+    http.reply = reduced_page()
+    first = iq.query_mnemonic_pdns("example.com", "domain")
+    assert iq.B3_CACHE["mnpdns:domain:example.com"][2] == iq.B3_TTL["transient"] < iq.B3_TTL["hit"]
+    assert iq.query_mnemonic_pdns("example.com", "domain") == first and len(http.calls) == 3, "trong thời gian giữ, tra lại không gọi thêm"
+    iq.B3_CACHE.clear()
+    http.reply = full_page()
+    again = iq.query_mnemonic_pdns("example.com", "domain")
+    assert again["degraded"] is False and len(http.calls) == 4
+
+
+@pytest.mark.parametrize("failure", [requests.exceptions.Timeout("slow"), requests.exceptions.ConnectionError("boom"), RuntimeError("anything"),
+                                      Resp(500, None), Resp(429, None), Resp(404, None), Resp(200, bad_json=True), Resp(200, ["a"]),
+                                      Resp(200, {"responseCode": 500, "data": []}), Resp(200, {"responseCode": 200, "count": 5, "data": "x"})])
+def test_a_retry_that_fails_keeps_the_reduced_page_instead_of_an_error(http, first_sizes, failure):
+    http.reply = [reduced_page(), failure]
+    out = iq.query_mnemonic_pdns("example.com", "domain")
+    assert out["found"] is True and out["degraded"] is True and "error" not in out and len(out["records"]) == 5
+    assert len(http.calls) == 2, "lần thử lại hỏng thì dừng, không gọi tiếp"
+
+
+def test_a_first_request_that_fails_is_an_error_and_is_not_asked_again(http, first_sizes):
+    http.reply = Resp(500, None)
+    assert "provider error" in iq.query_mnemonic_pdns("example.com", "domain")["error"]
+    assert len(http.calls) == 1
+    http.reply = requests.exceptions.Timeout("slow")
+    assert iq.query_mnemonic_pdns("example.com", "domain") == {"error": f"{SOURCE}: timed out"} and len(http.calls) == 2
+
+
+def test_dates_are_estimated_only_when_the_whole_page_is_reduced(http):
+    no_dates = row("nodates.example.org", "9.9.9.9", "a", 1, first=0, last=0, updated=1700000000000, created=1600000000000)
+    http.reply = Resp(200, payload([PLATELET, no_dates]))
+    out = iq.query_mnemonic_pdns("9.9.9.9", "ip")
+    assert out["degraded"] is False and len(http.calls) == 1, "chỉ một dòng thiếu ngày thì chưa phải bản rút gọn"
+    missing = next(r for r in out["records"] if r["query"] == "nodates.example.org")
+    assert missing["first_seen"] == "" and missing["last_seen"] == "", "dòng thiếu ngày giữa các dòng đủ ngày không bị điền bằng ước lượng"
+
+
+def test_an_empty_or_unusable_page_is_not_retried(http):
+    http.reply = Resp(200, NOT_FOUND)
+    assert iq.query_mnemonic_pdns("brand-new.example.net", "domain")["found"] is False and len(http.calls) == 1
+    http.reply = Resp(200, {"responseCode": 200, "count": 3, "data": [5, None, "x"]})
+    assert "unexpected response" in iq.query_mnemonic_pdns("junk.example.net", "domain")["error"] and len(http.calls) == 2
+
+
+def test_estimated_dates_fill_only_what_is_missing_and_never_replace_real_ones():
+    item = row("a.example.org", "1.2.3.4", "a", 1, first=1600000000000, last=0, updated=1730000000000, created=1500000000000)
+    exact = iq._mnpdns_record(item)
+    assert exact["first_seen"] == "2020-09-13T12:26:40Z" and exact["last_seen"] == "", "mặc định không bao giờ tự đoán ngày"
+    estimated = iq._mnpdns_record(item, approx=True)
+    assert estimated["first_seen"] == "2020-09-13T12:26:40Z", "ngày thật không bị thay bằng lúc tạo"
+    assert estimated["last_seen"] == "2024-10-27T03:33:20Z", "chỉ ngày còn trống mới lấy ước lượng (lần cập nhật cuối)"
+    bare = iq._mnpdns_record(row("b.example.org", "1.2.3.4", "a", 1, first=0, last=0, updated=1730000000000, created=1500000000000), approx=True)
+    assert bare["first_seen"] == "2017-07-14T02:40:00Z" and bare["last_seen"] == "2024-10-27T03:33:20Z", "đầu = lúc tạo, cuối = lần cập nhật cuối"
+    nothing = iq._mnpdns_record(row("c.example.org", "1.2.3.4", "a", 1, first=0, last=0, updated=0, created=0), approx=True)
+    assert nothing["first_seen"] == "" and nothing["last_seen"] == "", "không có gì để ước lượng thì để trống, không bịa"
+
+
+@pytest.mark.parametrize("rows,expected", [
+    ([], False), (None, False), ("x", False), ({"a": 1}, False), ([5, None, "x"], False),                               # không có dòng dùng được
+    ([PLATELET], False), (DEGRADED, True), ([DEGRADED[0]], True), ([PLATELET] + DEGRADED, False),
+    ([row("a.example.org", "1.2.3.4", "a", 1, first=0, last=1700000000000, updated=1700000000000)], False),             # chỉ có lần thấy cuối
+    ([row("a.example.org", "1.2.3.4", "a", 1, first=1600000000000, last=0, updated=1700000000000)], False),             # chỉ có lần thấy đầu
+    ([row("a.example.org", "1.2.3.4", "a", 1, first=1600000000000, last=1700000000000, updated=1700000000000, rrclass="ch")], False),  # dòng loại bỏ không tính
+    (DEGRADED + [{"query": "", "answer": "1.1.1.1", "rrtype": "a"}], True)])
+def test_a_reduced_page_is_one_where_no_usable_row_has_a_seen_date(rows, expected):
+    assert iq._mnpdns_reduced(rows) is expected
+
+
+def test_the_page_size_comes_from_the_allowed_range_and_skips_the_sizes_already_used(monkeypatch):
+    low, high = iq.MNEMONIC_PDNS_PAGE
+    assert 500 <= low <= high <= 1000 and high - low >= 100, "API công khai chỉ cho tới 1000 dòng; trang phải đủ lớn để sắp theo lần thấy cuối có nghĩa và đủ chỗ để mỗi lần thử một cỡ khác"
+    offered = []
+    monkeypatch.setattr(iq.random, "choice", lambda options: offered.append(list(options)) or options[-1])
+    assert iq._mnpdns_page_size(set()) == high and offered[0] == list(range(low, high + 1))
+    assert iq._mnpdns_page_size({high, high - 1}) == high - 2 and offered[1] == list(range(low, high - 1))
+
+
+def test_every_page_size_in_real_requests_is_inside_the_range_and_new_within_a_lookup(http):
+    low, high = iq.MNEMONIC_PDNS_PAGE
+    for host in ("a.example.org", "b.example.org", "c.example.org", "d.example.org"):
+        http.reply = reduced_page()
+        iq.query_mnemonic_pdns(host, "domain")
+    sizes = limits(http)
+    assert len(sizes) == 12 and all(low <= n <= high for n in sizes)
+    assert all(len(set(sizes[i:i + 3])) == 3 for i in range(0, 12, 3))
+
+
+@pytest.mark.parametrize("rows,count,sampled", [(3, None, False), (3, 3, False), (3, 4, True), (3, 997, True), (3, 1000, True), (999, 999, False), (1000, 1000, True)])
+def test_an_answer_is_a_sample_when_the_page_does_not_cover_what_the_api_counts(http, rows, count, sampled):
+    items = [row(f"h{i}.example.org", "9.9.9.9", "a", 1, first=1600000000000, last=1700000000000 + i, updated=1700000000000 + i) for i in range(rows)]
+    http.reply = Resp(200, payload(items, count=count))
+    assert iq.query_mnemonic_pdns("9.9.9.9", "ip")["sampled"] is sampled
 
 
 # ── Không có bản ghi, bộ nhớ đệm ─────────────────────────────────────────────
@@ -366,6 +522,14 @@ def test_rows_last_seen_at_the_same_moment_are_ordered_by_how_often_they_were_se
                                     row("some.example.org", "9.9.9.9", "a", 30, **same)]))
     out = iq.query_mnemonic_pdns("9.9.9.9", "ip")
     assert [r["query"] for r in out["records"]] == ["busy.example.org", "some.example.org", "rare.example.org"]
+
+
+def test_rows_are_ordered_by_the_last_sighting_not_by_the_last_update(http):
+    seen_later = row("seen-later.example.org", "9.9.9.9", "a", 1, first=1600000000000, last=1710000000000, updated=1710000001000)        # thấy 2024-03-09
+    updated_later = row("updated-later.example.org", "9.9.9.9", "a", 1, first=1600000000000, last=1700000000000, updated=1720000000000)  # thấy 2023-11-14, cập nhật 2024-07-03
+    http.reply = Resp(200, payload([updated_later, seen_later]))
+    out = iq.query_mnemonic_pdns("9.9.9.9", "ip")
+    assert [r["query"] for r in out["records"]] == ["seen-later.example.org", "updated-later.example.org"]
 
 
 @pytest.mark.parametrize("newest_first", [True, False])

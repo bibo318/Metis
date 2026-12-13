@@ -6,7 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { searchPage: search, sleep } = require('./_page_harness');
 
-const SERVICE = (value) => `https://api.mnemonic.no/pdns/v3/${value}?aggregateResult=true&rrClass=in&limit=100`;
+const SERVICE = (value) => `https://api.mnemonic.no/pdns/v3/${value}?aggregate=true&rrClass=in&limit=100`;
 const rec = (query, type, answer, count, first, last) => ({ query, type, answer, count, first_seen: first, last_seen: last });
 const HOSTILE = '<img src=x onerror=window.__pwned=1>.evil.test';
 
@@ -211,5 +211,21 @@ test('dữ liệu DNS hỏng hoặc thù địch không làm nổ trang và khô
         assert.strictEqual(card.images, 0);
         assert.strictEqual(card.scripts, 0);
         assert.strictEqual(dom.pwned, false, 'giá trị độc hại đã chạy trong trang');
+    });
+});
+
+test('bản rút gọn của Mnemonic hiện ghi chú cam và ngày ước lượng trên trang thật, tab vẫn là "Có kết quả"', { timeout: 120000 }, async (t) => {
+    const reduced = { ...DOMAIN_ANSWER, degraded: true, sampled: true, total: 997, truncated: true };
+    await scenario(t, { tab: 'domain', value: 'example.com', respond: () => ({ mnemonic_pdns: reduced }) }, (dom) => {
+        assert.deepStrictEqual(dom.placeholders, []);
+        assert.deepStrictEqual(tabsOf(dom), [['Mnemonic Passive DNS', 'findings']], JSON.stringify(dom.tabs));
+        assert.strictEqual(dom.overall, 'Có kết quả');
+        const card = cardOf(dom);
+        assert.strictEqual(card.rows, 5);
+        for (const want of ['Mnemonic chỉ trả bản rút gọn cho lần tra này', 'Tra lại sau ít phút', '~2024-04-10', '~2024-04-04 → ~2024-10-27', '5 trên 997 bản ghi',
+            'chỉ lấy một trang đầu']) {
+            assert.ok(card.text.includes(want), `thiếu "${want}": ${card.text}`);
+        }
+        assert.strictEqual(dom.pwned, false);
     });
 });
