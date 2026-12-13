@@ -36829,7 +36829,7 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-        'Reputation Feeds': 'Nguồn danh tiếng',
+        'Reputation Feeds': 'Nguồn uy tín',
 
 
 
@@ -55717,11 +55717,19 @@ const renderVtExtendedInfo = (data) => {
 
 
 
+            // Backend (_reputation_feed_card): mỗi khớp một khối khóa "<nguồn> (<nhóm>)"; không khớp feed nào thì { matches: [], note } (hai khóa này không phải feed); lỗi thì { error }.
+
+
+
+            const isFeedMiss = Array.isArray(data.reputation_feeds.matches) && !data.reputation_feeds.matches.length;
+
+
+
             for (const [feedName, feedData] of Object.entries(data.reputation_feeds)) {
 
 
 
-                if (feedName === 'error') continue;
+                if (feedName === 'error' || (isFeedMiss && (feedName === 'matches' || feedName === 'note'))) continue;
 
 
 
@@ -55758,6 +55766,10 @@ const renderVtExtendedInfo = (data) => {
 
 
             }
+
+
+
+            if (isFeedMiss) repHtml += renderNoData('Không tìm thấy thông tin feed cục bộ.');
 
 
 

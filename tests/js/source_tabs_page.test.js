@@ -43,7 +43,7 @@ const EXPECT = {
     misp: ['MISP Intelligence', 'MISP Intelligence'],
     tweetfeed: ['TweetFeed', 'TweetFeed'],
     archive: ['Internet Archive', 'Internet Archive'],
-    reputation_feeds: ['Reputation Feeds', 'Nguồn danh tiếng'],
+    reputation_feeds: ['Reputation Feeds', 'Nguồn uy tín'],
     netlas: ['Netlas', 'Netlas'],
     zoomeye: ['ZoomEye', 'ZoomEye'],
 };

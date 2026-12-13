@@ -126,7 +126,7 @@ test('tên hiển thị của khối giữ chỗ là nhãn tab, không phải id
         'tweetfeed', 'misp', 'vulnerability_intel', 'threat_actor_knowledge'].map((id) => [id, format(tabFor(id))]));
     assert.deepStrictEqual(shown, {
         tip: 'Kaspersky TIP', cb: 'CyberBriefing', circl_hashlookup: 'CIRCL hashlookup', cymru_mhr: 'Team Cymru MHR', 'hybrid-analysis': 'Hybrid Analysis',
-        internetdb: 'Shodan InternetDB', reputation_feeds: 'Nguồn danh tiếng', rss_intel: 'RSS cục bộ', crtsh: 'crt.sh', ripe: 'RIPEstat', rdap: 'RDAP',
+        internetdb: 'Shodan InternetDB', reputation_feeds: 'Nguồn uy tín', rss_intel: 'RSS cục bộ', crtsh: 'crt.sh', ripe: 'RIPEstat', rdap: 'RDAP',
         tweetfeed: 'TweetFeed', misp: 'MISP Intelligence', vulnerability_intel: 'Tình báo lỗ hổng', threat_actor_knowledge: 'Threat Actor',
     });
     for (const id of backendIds) {
