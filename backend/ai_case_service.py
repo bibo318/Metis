@@ -978,6 +978,10 @@ def _run_single_source(root_type: str, root_value: str, source_id: str, keys: Di
     )
 
 
+# Khóa siêu dữ liệu của kết quả do_*_intel (không phải dữ liệu của một nguồn): ip_version/ip_scope chỉ có ở tra cứu IP, infra_query_type ở tra cứu hạ tầng, query_type ở từ khóa.
+_RESULT_META_KEYS = frozenset({"indicator", "type", "query_type", "hash_algorithm", "ip_version", "ip_scope", "infra_query_type", "duration_ms", "sources_queried", "error"})
+
+
 def _provider_payload(result: Dict[str, Any], source_id: str) -> Any:
     if not isinstance(result, dict):
         return result
@@ -995,8 +999,9 @@ def _provider_payload(result: Dict[str, Any], source_id: str) -> Any:
         for key in queried:
             if key in result:
                 return result.get(key)
+    # Nguồn không chạy (thiếu khóa API) thì kết quả chỉ còn khóa siêu dữ liệu: trả None để _provider_status báo lỗi thay vì lấy nhầm ip_version (4) làm "dữ liệu nguồn".
     for key, value in result.items():
-        if key not in {"indicator", "type", "query_type", "hash_algorithm", "duration_ms", "sources_queried", "error"}:
+        if key not in _RESULT_META_KEYS:
             return value
     return None
 
