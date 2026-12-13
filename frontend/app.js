@@ -36827,6 +36827,7 @@ const renderVtExtendedInfo = (data) => {
 
         'Common Crawl': 'Common Crawl',
         'Criminal IP': 'Criminal IP',
+        'crt.sh': 'crt.sh',
 
 
 
@@ -36891,6 +36892,7 @@ const renderVtExtendedInfo = (data) => {
 
 
         'MISP Galaxy': 'MISP Galaxy',
+        'MISP Intelligence': 'MISP Intelligence',
 
 
 
@@ -36903,6 +36905,7 @@ const renderVtExtendedInfo = (data) => {
 
 
         'MalwareBazaar': 'MalwareBazaar',
+        'Netlas': 'Netlas',
 
 
 
@@ -36962,6 +36965,7 @@ const renderVtExtendedInfo = (data) => {
 
 
 
+        'ThreatActorUsernames': 'ThreatActorUsernames',
         'ThreatBook': 'ThreatBook Community',
 
 
@@ -36975,6 +36979,7 @@ const renderVtExtendedInfo = (data) => {
 
 
         'Triage Sandbox': 'Triage Sandbox',
+        'TweetFeed': 'TweetFeed',
 
 
 
@@ -36999,10 +37004,12 @@ const renderVtExtendedInfo = (data) => {
 
 
         'VirusTotal': 'VirusTotal',
+        'Vulnerability Intelligence': 'Tình báo lỗ hổng',
 
 
 
-        'YARAify': 'YARAify'
+        'YARAify': 'YARAify',
+        'ZoomEye': 'ZoomEye'
 
 
 
@@ -37221,7 +37228,7 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-        if (titleText.startsWith('Network Intelligence') || titleText.startsWith('RIPEstat') || lower.includes('ripestat') || (lower.includes('network intelligence') && lower.includes('ripe'))) return 'RIPEstat';
+        if (titleText.startsWith('Network Intelligence') || titleText.startsWith('RIPEstat') || lower.includes('ripestat') || (lower.includes('network intelligence') && lower.includes('ripe')) || titleText.startsWith('Tình báo mạng')) return 'RIPEstat';
 
 
 
@@ -37259,7 +37266,7 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-        if (titleText.startsWith('Vulnerability Intelligence') || lower.includes('vulnerability_intel')) return 'Vulnerability Intelligence';
+        if (titleText.startsWith('Vulnerability Intelligence') || lower.includes('vulnerability_intel') || titleText.startsWith('Tình báo lỗ hổng')) return 'Vulnerability Intelligence';
 
 
 
@@ -37275,7 +37282,7 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-        if (titleText.startsWith('Phishing Intelligence') || lower.includes('phishing intelligence')) return 'Phishing Intelligence';
+        if (titleText.startsWith('Phishing Intelligence') || lower.includes('phishing intelligence') || titleText.startsWith('Tình báo Phishing')) return 'Phishing Intelligence';
 
 
 
@@ -37299,6 +37306,8 @@ const renderVtExtendedInfo = (data) => {
 
 
 
+        if (titleText.startsWith('crt.sh') || lower.includes('crt.sh') || lower.includes('crtsh')) return 'crt.sh';
+        if (titleText.startsWith('TweetFeed') || lower.includes('tweetfeed')) return 'TweetFeed';
         if (lower.includes('rss')) return 'Local RSS';
 
 
@@ -37314,6 +37323,80 @@ const renderVtExtendedInfo = (data) => {
 
 
 
+
+    // Id nguồn (khóa gửi lên /api/query/<loại>, cũng là id ô chọn nguồn) → tên tab của thẻ kết quả thật, đúng giá trị getResultSourceName trả về cho tiêu đề thẻ.
+    // Khối giữ chỗ "Đang tải / Lỗi / Không có dữ liệu" mang sẵn tên tab này: nếu suy từ chữ trên khối thì id như "tip", "rdap" hay "crtsh" không khớp luật nào,
+    // và mỗi trạng thái nở thành một tab riêng ("Đang tải tip...", "tip - Lỗi") thay vì nằm chung tab với thẻ thật khi thẻ về. Nhãn ô chọn không dùng được
+    // vì đến từ backend hoặc từ danh sách dự phòng (đã Việt hóa, khác nhau). tests/js/source_tabs.test.js buộc bảng đủ mọi nguồn của backend và khớp thẻ thật.
+    const RESULT_TAB_BY_SOURCE_ID = {
+        'abuseipdb': 'AbuseIPDB',
+        'alienvault': 'AlienVault OTX',
+        'archive': 'Internet Archive',
+        'cb': 'CyberBriefing',
+        'censys': 'Censys',
+        'circl_hashlookup': 'CIRCL hashlookup',
+        'commoncrawl': 'Common Crawl',
+        'criminalip': 'Criminal IP',
+        'crtsh': 'crt.sh',
+        'cti_articles': 'CTI Articles',
+        'cymru_mhr': 'Team Cymru MHR',
+        'dnsdumpster': 'DNSDumpster',
+        'driftnet': 'Driftnet',
+        'etugen': 'Etugen',
+        'feodotracker': 'Feodo Tracker',
+        'fofa': 'FOFA',
+        'github': 'GitHub Code Search',
+        'github_repos': 'GitHub Threat Intel Repos',
+        'greynoise': 'GreyNoise',
+        'hybrid-analysis': 'Hybrid Analysis',
+        'internetdb': 'Shodan InternetDB',
+        'leakix': 'LeakIX',
+        'malshare': 'MalShare',
+        'malware_news': 'Malware.News',
+        'malware_tools_knowledge': 'Malware & Tools',
+        'malwarebazaar': 'MalwareBazaar',
+        'misp': 'MISP Intelligence',
+        'misp_galaxy': 'MISP Galaxy',
+        'netlas': 'Netlas',
+        'openphish': 'OpenPhish',
+        'orkl': 'ORKL CTI',
+        'phishstats': 'PhishStats',
+        'pulsedive': 'Pulsedive',
+        'ransom_yara_explorer': 'Ransomware Monitor YARA',
+        'ransomlook': 'RansomLook.io',
+        'rdap': 'RDAP',
+        'reputation_feeds': 'Reputation Feeds',
+        'ripe': 'RIPEstat',
+        'rss_intel': 'Local RSS',
+        'rwlive': 'Ransomware.live',
+        'sans': 'SANS ISC',
+        'shodan': 'Shodan',
+        'silentpush': 'Silent Push',
+        'threat_actor_knowledge': 'Threat Actor',
+        'threatactorusernames': 'ThreatActorUsernames',
+        'threatbook': 'ThreatBook',
+        'threatfox': 'ThreatFox',
+        'threatminer': 'ThreatMiner',
+        'tip': 'Kaspersky TIP',
+        'triage': 'Triage Sandbox',
+        'tweetfeed': 'TweetFeed',
+        'twitter': 'Twitter',
+        'urlhaus': 'URLhaus',
+        'urlscan': 'URLScan.io',
+        'validin': 'Validin',
+        'virustotal': 'VirusTotal',
+        'vulnerability_intel': 'Vulnerability Intelligence',
+        'x_monitor': 'X Monitor',
+        'yara_forge': 'Local Yara Rules',
+        'yaraify': 'YARAify',
+        'zoomeye': 'ZoomEye'
+    };
+    // hasOwnProperty: id nguồn đến từ /api/meta/sources nên có thể trùng tên thuộc tính của Object (toString, constructor...).
+    const resultTabForSource = (sourceId) => (
+        Object.prototype.hasOwnProperty.call(RESULT_TAB_BY_SOURCE_ID, sourceId)
+            ? RESULT_TAB_BY_SOURCE_ID[sourceId]
+            : getResultSourceName(String(sourceId))
+    );
 
     const getResultStatusRank = (card) => {
 
@@ -37406,11 +37489,11 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-    const getResultSourceRank = (titleText) => {
+    const getResultSourceRank = (titleText, tabName = '') => {
 
 
 
-        const groupName = getResultSourceName(titleText);
+        const groupName = tabName || getResultSourceName(titleText);
 
 
 
@@ -37454,7 +37537,7 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-                || getResultSourceRank(titleA) - getResultSourceRank(titleB)
+                || getResultSourceRank(titleA, a.dataset.tabName) - getResultSourceRank(titleB, b.dataset.tabName)
 
 
 
@@ -37931,7 +38014,7 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-            const sourceName = getResultSourceName(titleText);
+            const sourceName = card.dataset.tabName || getResultSourceName(titleText);
 
 
 
@@ -37963,7 +38046,7 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-                    sourceRank: getResultSourceRank(titleText),
+                    sourceRank: getResultSourceRank(titleText, card.dataset.tabName),
 
 
 
@@ -56463,10 +56546,12 @@ if (data.misp) {
 
 
                     ph.id = `ph-${i}-${source}`;
+                    // Tab và tên hiển thị lấy từ bảng nguồn → tab (xem RESULT_TAB_BY_SOURCE_ID), không phải id thô như "tip" hay "circl_hashlookup".
+                    ph.dataset.tabName = resultTabForSource(source);
 
 
 
-                    ph.innerHTML = `<div class="card-header" style="padding:15px;"><h3 style="color:var(--text-muted); font-size:0.9rem; margin:0;"><i class="fa-solid fa-circle-notch mantis-spin"></i> Đang tải ${source}...</h3></div>`;
+                    ph.innerHTML = `<div class="card-header" style="padding:15px;"><h3 style="color:var(--text-muted); font-size:0.9rem; margin:0;"><i class="fa-solid fa-circle-notch mantis-spin"></i> Đang tải ${esc(formatResultSourceLabel(ph.dataset.tabName))}...</h3></div>`;
 
 
 
@@ -56498,6 +56583,7 @@ if (data.misp) {
 
 
 
+                    const sourceTitle = esc(formatResultSourceLabel(sourcePlaceholders[source].dataset.tabName));
                     const srcPayload = { ...payload, sources: [source] };
 
 
@@ -56542,7 +56628,7 @@ if (data.misp) {
 
 
 
-                            sourcePlaceholders[source].innerHTML = `<div class="card-header" style="padding:15px;"><h3 style="color:var(--danger); font-size:0.9rem; margin:0;"><i class="fa-solid fa-triangle-exclamation"></i> ${source} - Lỗi</h3></div><div class="card-body" style="color:var(--danger); font-size:0.8rem; padding:0 15px 15px 15px;">${esc(errorText)}</div>`;
+                            sourcePlaceholders[source].innerHTML = `<div class="card-header" style="padding:15px;"><h3 style="color:var(--danger); font-size:0.9rem; margin:0;"><i class="fa-solid fa-triangle-exclamation"></i> ${sourceTitle} - Lỗi</h3></div><div class="card-body" style="color:var(--danger); font-size:0.8rem; padding:0 15px 15px 15px;">${esc(errorText)}</div>`;
 
 
 
@@ -56603,7 +56689,7 @@ if (data.misp) {
 
 
 
-                            sourcePlaceholders[source].innerHTML = `<div class="card-header" style="padding:15px;"><h3 style="color:var(--text-muted); font-size:0.9rem; margin:0;"><i class="fa-solid fa-minus"></i> ${source} - Không có dữ liệu</h3></div>`;
+                            sourcePlaceholders[source].innerHTML = `<div class="card-header" style="padding:15px;"><h3 style="color:var(--text-muted); font-size:0.9rem; margin:0;"><i class="fa-solid fa-minus"></i> ${sourceTitle} - Không có dữ liệu</h3></div>`;
 
 
 
@@ -56627,7 +56713,7 @@ if (data.misp) {
 
 
 
-                        sourcePlaceholders[source].innerHTML = `<div class="card-header" style="padding:15px;"><h3 style="color:var(--danger); font-size:0.9rem; margin:0;"><i class="fa-solid fa-triangle-exclamation"></i> ${source} - Lỗi</h3></div><div class="card-body" style="color:var(--danger); font-size:0.8rem; padding:0 15px 15px 15px;">${esc(e.message)}</div>`;
+                        sourcePlaceholders[source].innerHTML = `<div class="card-header" style="padding:15px;"><h3 style="color:var(--danger); font-size:0.9rem; margin:0;"><i class="fa-solid fa-triangle-exclamation"></i> ${sourceTitle} - Lỗi</h3></div><div class="card-body" style="color:var(--danger); font-size:0.8rem; padding:0 15px 15px 15px;">${esc(e.message)}</div>`;
 
 
 
