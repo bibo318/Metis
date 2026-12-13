@@ -155,6 +155,8 @@ It combines **PoC availability, trending exploit repositories, CISA KEV data, se
 
 This makes it easier to answer practical triage questions such as whether public exploit code exists, whether exploitation has been observed, and what technical references are available for further analysis.
 
+Every result with a score from the local EPSS index also carries an **EPSS** chip: the probability, from FIRST.org's EPSS model, that the CVE will be exploited in the next 30 days. Its tooltip gives the percentile, the share of scored CVEs at or below this one (*phân vị 99* in the Vietnamese interface). A CVE the index has no score for shows no chip, rather than a zero. The same two numbers are returned as `epss` and `epss_percentile` (fractions between 0 and 1, or `null`) on every row of `/api/poc/search`.
+
 ### Exploitation signals: zero-day or n-day
 
 Every result in the PoC search that has a CVE number carries an **Exploitation signals** button (*Tín hiệu khai thác* in the Vietnamese interface). It answers a question the rest of the page cannot: was the flaw exploited before a fix existed (a *zero-day*), after it (an *n-day*, called a *1-day* in its first days), or is there only public exploit code? Nothing is requested until the button is pressed. The panel then opens under the result; pressing the button again hides or shows the same answer without asking again, and a lookup that failed is repeated on the next press.

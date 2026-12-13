@@ -1348,10 +1348,30 @@ def search_poc(query: str, severity_filter: list = None, source_filter: list = N
     elif sort_by == "POCS":
         results.sort(key=lambda x: (len(x.get("_allLinks", [])), x.get("_year", 0), x.get("_num", 0)), reverse=True)
 
+    page = []
+    for entry in results[offset : offset + limit]:
+        row = dict(entry)  # bản sao của riêng trang này: EPSS không được ghi ngược vào dòng dùng chung của chỉ mục
+        row["epss"], row["epss_percentile"] = epss_for(entry["cve"])
+        page.append(row)
     return {
         "total": len(results),
-        "results": results[offset : offset + limit]
+        "results": page
     }
+
+
+def epss_for(cve: str):
+    """(điểm, phân vị) EPSS của một CVE theo chỉ mục cục bộ ({cve: [điểm, phân vị]}); mỗi phần là số trong [0, 1] hoặc None khi chưa có hoặc dữ liệu hỏng."""
+    raw = (state.get("epss") or {}).get(cve)
+    if not isinstance(raw, (list, tuple)):
+        return None, None
+
+    def number(index: int):
+        value = raw[index] if index < len(raw) else None
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:
+            return None
+        return float(value)
+
+    return number(0), number(1)
 
 
 def get_trending(limit: int = 20):

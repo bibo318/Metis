@@ -78244,7 +78244,7 @@ if (data.misp) {
 
 
 
-        const epssChip = item.epss ? `<span class="poc-chip is-epss">EPSS ${parseFloat(item.epss).toFixed(2)}</span>` : '';
+        const epssChip = pocEpssChipHtml(item);
 
 
 
@@ -78438,6 +78438,14 @@ if (data.misp) {
     function cveSignalPercent(value) {
         if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1) return '';
         return `${(value * 100).toFixed(3).replace(/\.?0+$/, '')}%`;
+    }
+
+    // Chip EPSS của một dòng kết quả PoC. `epss` và `epss_percentile` là số trong [0, 1] do backend gắn từ chỉ mục EPSS cục bộ; thiếu hoặc ngoài khoảng thì không hiện chip (không bịa số).
+    function pocEpssChipHtml(item) {
+        const score = cveSignalPercent(item && item.epss);
+        if (!score) return '';
+        const percentile = cveSignalPercent(item.epss_percentile) ? `; phân vị ${Math.round(item.epss_percentile * 100)}` : '';
+        return `<span class="poc-chip is-epss" title="Xác suất bị khai thác trong 30 ngày tới theo EPSS (FIRST.org)${percentile}">EPSS ${score}</span>`;
     }
 
     // Chỉ liên kết https (địa chỉ do backend dựng từ mẫu cố định); gì khác thì bỏ liên kết chứ không đưa vào href.

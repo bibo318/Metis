@@ -308,3 +308,38 @@ test('nút bị sửa data-cve thành giá trị lạ thì không gửi yêu c�
         await env.browser.close();
     }
 });
+
+test('chip EPSS ở dòng kết quả hiện điểm và phân vị backend gửi, bỏ qua giá trị hỏng', { timeout: 90000 }, async (t) => {
+    const base = { desc: 'Mô tả', severity: 'HIGH', kev: false, poc: [], nuclei: [], msf: [], edb: [], vulhub: [] };
+    const title = 'Xác suất bị khai thác trong 30 ngày tới theo EPSS (FIRST.org)';
+    const rows = [
+        { ...base, cve: 'CVE-2024-3400', epss: 0.97321, epss_percentile: 0.9871 },
+        { ...base, cve: 'CVE-2099-0001', epss: 0.00043, epss_percentile: 0.05 },
+        { ...base, cve: 'CVE-2099-0002', epss: 0.25 },
+        { ...base, cve: 'CVE-2099-0003', epss: null, epss_percentile: null },
+        { ...base, cve: 'CVE-2099-0004' },
+        { ...base, cve: 'CVE-2099-0005', epss: '0.5', epss_percentile: 7 },
+        { ...base, cve: 'CVE-2099-0006', epss: 0.5, epss_percentile: '"><img src=x onerror="window.__pwned=1">' },
+    ];
+    const env = await openPoc(t, { rows, signals: () => ({ body: SIGNALS_NONE }) });
+    if (!env) return;
+    try {
+        const chips = await env.page.evaluate(() => Object.fromEntries(Array.from(document.querySelectorAll('#poc-search-rows .poc-result-row')).map((row) => [
+            row.querySelector('.poc-cve-id').dataset.cve,
+            Array.from(row.querySelectorAll('.poc-chip.is-epss')).map((chip) => [chip.textContent.trim(), chip.title]),
+        ])));
+        assert.deepStrictEqual(chips, {
+            'CVE-2024-3400': [['EPSS 97.321%', `${title}; phân vị 99`]],
+            'CVE-2099-0001': [['EPSS 0.043%', `${title}; phân vị 5`]],
+            'CVE-2099-0002': [['EPSS 25%', title]],
+            'CVE-2099-0003': [],
+            'CVE-2099-0004': [],
+            'CVE-2099-0005': [],
+            'CVE-2099-0006': [['EPSS 50%', title]],
+        });
+        assert.deepStrictEqual(await env.page.evaluate(() => ({ pwned: window.__pwned === 1, images: document.querySelectorAll('#poc-search-rows img').length })), { pwned: false, images: 0 });
+        assert.deepStrictEqual(env.errors, []);
+    } finally {
+        await env.browser.close();
+    }
+});
