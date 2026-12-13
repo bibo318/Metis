@@ -22511,7 +22511,7 @@ const KEY_STORE = {
 
 
 
-        return `<div class="hash-intel-empty" style="color:var(--danger);">Lỗi tra cứu: ${esc(message || 'Lỗi không xác định')}</div>`;
+        return `<div class="hash-intel-empty provider-error" style="color:var(--danger);">Lỗi tra cứu: ${esc(message || 'Lỗi không xác định')}</div>`;
 
 
 
@@ -23239,7 +23239,7 @@ const KEY_STORE = {
 
 
 
-                <div class="hash-intel-empty" style="color:${isQuota ? '#f59e0b' : 'var(--danger)'}; text-align:left;">
+                <div class="hash-intel-empty${isQuota ? '' : ' provider-error'}" style="color:${isQuota ? '#f59e0b' : 'var(--danger)'}; text-align:left;">
 
 
 
@@ -37410,7 +37410,11 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-        const hasError = card.classList.contains('error-placeholder') || text.includes('lookup error:') || text.includes('failed to fetch:') || text.includes(' error:');
+        const hasStructuredFindings = !!card.querySelector('table tbody tr, .mb-card, .pivot-link, .tag-list a, .vt-table tr, pre.json-view');
+        // Khối lỗi của nguồn mang lớp provider-error (renderError và lỗi theo điểm cuối): dò theo lớp chứ không theo chữ vì chữ đã Việt hóa ("Lỗi tra cứu:") và còn có thể đổi.
+        // Thẻ có cả dữ liệu lẫn một điểm cuối lỗi vẫn là "có kết quả": lỗi từng phần không được che phần dữ liệu đã lấy được (khối lỗi vẫn hiện ngay trong thẻ).
+        const hasProviderError = !!card.querySelector('.provider-error') && !hasStructuredFindings;
+        const hasError = card.classList.contains('error-placeholder') || hasProviderError || text.includes('lookup error:') || text.includes('failed to fetch:') || text.includes(' error:');
 
 
 
@@ -37418,7 +37422,6 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-        const hasStructuredFindings = !!card.querySelector('table tbody tr, .mb-card, .pivot-link, .tag-list a, .vt-table tr, pre.json-view');
 
 
 

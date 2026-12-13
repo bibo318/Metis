@@ -4,21 +4,7 @@
 // "<nguồn> - Không có dữ liệu" và dữ liệu bị bỏ rơi. Tự bỏ qua khi thiếu Playwright hoặc Chromium.
 const test = require('node:test');
 const assert = require('node:assert');
-const fs = require('node:fs');
-const path = require('node:path');
-
-const ROOT = path.join(__dirname, '..', '..');
-const FRONTEND = path.join(ROOT, 'frontend');
-const ORIGIN = 'http://metis.test';
-const TYPES = {
-    '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-    '.json': 'application/json', '.png': 'image/png', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json',
-};
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-function loadPlaywright() {
-    try { return require('playwright'); } catch (_) { return null; }
-}
+const { searchPage: search } = require('./_page_harness');
 
 const NETLAS = {
     raw: {},
@@ -38,92 +24,6 @@ const TAU = {
     source: 'ThreatActorUsernames', query: 'lockbit', found: true, count: 11,
     results: [{ username: 'LockBit', forum: 'Xss' }, { username: 'LOCKBIT', forum: 'Bf St Forum' }, { username: 'lockbit', forum: 'Darkforums' }, { username: '<script>window.__pwned=1</script>', forum: 'Altenens' }],
 };
-
-// Mở trang, vào tab `tab`, chọn đúng các nguồn `sources`, tra `value`, đợi mọi nguồn trả lời rồi đọc DOM kết quả.
-async function search(t, { tab, sources, value, respond, keys = {} }) {
-    const pw = loadPlaywright();
-    if (!pw) { t.skip('chưa có Playwright (đặt NODE_PATH tới thư mục node_modules có playwright)'); return null; }
-    let browser;
-    try {
-        browser = await pw.chromium.launch({ args: ['--no-sandbox'] });
-    } catch (err) {
-        t.skip(`không khởi chạy được Chromium: ${String(err.message).split('\n')[0]}`);
-        return null;
-    }
-    try {
-        const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-        await context.addInitScript((stored) => {
-            try { for (const [name, v] of Object.entries(stored)) localStorage.setItem(name, v); } catch (_) { /* không có localStorage */ }
-        }, { ioc_netlas_key: 'k', ioc_zoomeye_key: 'k', ...keys });
-        const page = await context.newPage();
-        const errors = [];
-        const asked = [];
-        page.on('pageerror', (e) => errors.push(String(e).split('\n')[0]));
-        await page.route('**/*', async (route) => {
-            const request = route.request();
-            const url = new URL(request.url());
-            if (url.origin !== ORIGIN) return route.abort();
-            if (url.pathname.startsWith('/api/')) {
-                let body = {};
-                if (url.pathname === `/api/query/${tab}`) {
-                    const sent = JSON.parse(request.postData() || '{}');
-                    const id = (sent.sources || [])[0];
-                    asked.push(id);
-                    body = { indicator: sent.indicator, type: tab, ...respond(id, sent) };
-                } else if (url.pathname === '/api/auth/me') {
-                    body = { id: 'workstation_user', username: 'local_analyst', role: 'admin' };
-                } else if (url.pathname === '/api/meta/tags' || url.pathname === '/api/meta/malware') {
-                    body = [];
-                }
-                return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
-            }
-            const file = path.join(FRONTEND, url.pathname === '/' ? 'index.html' : url.pathname.slice(1));
-            if (!file.startsWith(FRONTEND) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) return route.fulfill({ status: 404, body: 'not found' });
-            return route.fulfill({ status: 200, contentType: TYPES[path.extname(file)] || 'application/octet-stream', body: fs.readFileSync(file) });
-        });
-        await page.goto(`${ORIGIN}/`);
-        await page.waitForLoadState('networkidle');
-        await sleep(500);
-        const click = (selector) => page.evaluate((sel) => { const el = document.querySelector(sel); if (el) el.click(); return !!el; }, selector);
-        await click('.nav-item[data-tab="ioc-search"]');
-        await page.waitForFunction((id) => document.getElementById(id), `ioc-tab-${tab}`, { timeout: 15000 });
-        await click(`#ioc-tab-${tab}`);
-        await sleep(400);
-        const offered = await page.evaluate(() => Array.from(document.querySelectorAll('#source-checkboxes input[type=checkbox]')).map((cb) => cb.dataset.source));
-        for (const id of sources) assert.ok(offered.includes(id), `thiếu nguồn ở tab ${tab}: ${id} (có: ${offered})`);
-        await page.evaluate((want) => {
-            document.querySelectorAll('#source-checkboxes input[type=checkbox]').forEach((cb) => {
-                const on = want.includes(cb.dataset.source);
-                if (cb.checked !== on) { cb.checked = on; cb.dispatchEvent(new Event('change', { bubbles: true })); }
-            });
-        }, sources);
-        await page.evaluate((v) => { document.getElementById('ioc-input').value = v; }, value);
-        await click('#btn-search');
-        await page.waitForFunction(() => document.querySelector('#results-container .result-block'), null, { timeout: 15000 });
-        const t0 = Date.now();
-        while (asked.length < sources.length && Date.now() - t0 < 15000) await sleep(50);
-        await page.waitForFunction(() => !document.querySelector('#results-container .pending-intel-card:not(.no-data-placeholder):not(.error-placeholder)'), null, { timeout: 15000 });
-        await sleep(600);
-        const dom = await page.evaluate(() => {
-            const entry = document.querySelector('#results-container .result-block');
-            const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
-            return {
-                tabs: Array.from(entry.querySelectorAll('.result-source-tab')).map((b) => ({ source: b.dataset.source, status: b.dataset.status, label: clean(b.textContent) })),
-                placeholders: Array.from(entry.querySelectorAll('.pending-intel-card')).map((el) => ({ id: el.id, title: clean(el.querySelector('h3')?.textContent), classes: el.className })),
-                cards: Array.from(entry.querySelectorAll('.intel-card:not(.pending-intel-card)')).map((el) => ({
-                    title: clean(el.querySelector('h3')?.textContent), source: el.dataset.source, text: clean(el.innerText), html: el.querySelector('.intel-card-body')?.innerHTML || '',
-                    rows: el.querySelectorAll('table tbody tr').length, images: el.querySelectorAll('img').length, scripts: el.querySelectorAll('script').length,
-                    headers: Array.from(el.querySelectorAll('th')).map((th) => clean(th.textContent)),
-                })),
-                pwned: window.__pwned === 1,
-            };
-        });
-        return { dom, errors, asked, browser };
-    } catch (err) {
-        await browser.close();
-        throw err;
-    }
-}
 
 test('tab tên miền: Netlas và ZoomEye có dữ liệu thành thẻ thật nằm đúng tab (không còn "Không có dữ liệu"), giá trị độc hại không chạy', { timeout: 120000 }, async (t) => {
     const res = await search(t, {
