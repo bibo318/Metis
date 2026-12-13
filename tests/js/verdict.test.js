@@ -1094,8 +1094,8 @@ test('tên trường đọc ở verdict.js có thật trong backend (chống l�
 test('khóa nhà cung cấp trong verdict.js trùng với khóa mà do_*_intel đặt trong kết quả', () => {
     const py = read('backend', 'intel_query.py');
     const expected = {
-        ip: ['feodotracker', 'threatfox', 'virustotal', 'abuseipdb', 'greynoise', 'criminalip', 'ransomlook'],
-        domain: ['threatfox', 'virustotal', 'criminalip', 'protective_dns', 'rdap'],
+        ip: ['feodotracker', 'threatfox', 'virustotal', 'abuseipdb', 'greynoise', 'criminalip', 'reputation_feeds', 'ransomlook'],
+        domain: ['threatfox', 'virustotal', 'criminalip', 'protective_dns', 'reputation_feeds', 'rdap'],
         url: ['urlhaus', 'threatfox', 'virustotal'],
         hash: ['malwarebazaar', 'threatfox', 'virustotal', 'circl_hashlookup', 'cymru_mhr'],
     };
@@ -1111,8 +1111,8 @@ test('providers: bảng nhà cung cấp công khai khớp với những gì comp
     // Tra cứu hàng loạt chỉ hỏi các nguồn này; lệch bảng thì nó hỏi thừa hoặc bỏ sót nguồn mà banner sẽ đọc.
     assert.ok(Array.isArray(V.providers) || Object.isFrozen(V.providers));
     const expected = {
-        ip: ['feodotracker', 'threatfox', 'virustotal', 'abuseipdb', 'greynoise', 'criminalip', 'ransomlook'],
-        domain: ['threatfox', 'virustotal', 'criminalip', 'protective_dns', 'rdap'],
+        ip: ['feodotracker', 'threatfox', 'virustotal', 'abuseipdb', 'greynoise', 'criminalip', 'reputation_feeds', 'ransomlook'],
+        domain: ['threatfox', 'virustotal', 'criminalip', 'protective_dns', 'reputation_feeds', 'rdap'],
         url: ['urlhaus', 'threatfox', 'virustotal'],
         hash: ['malwarebazaar', 'threatfox', 'virustotal', 'circl_hashlookup', 'cymru_mhr'],
     };
@@ -1132,7 +1132,7 @@ test('providers: bảng nhà cung cấp công khai khớp với những gì comp
     assert.deepStrictEqual(Object.fromEntries(table.map((p) => [p.id, p.label])), {
         feodotracker: 'Feodo Tracker', malwarebazaar: 'MalwareBazaar', urlhaus: 'URLhaus', threatfox: 'ThreatFox',
         virustotal: 'VirusTotal', abuseipdb: 'AbuseIPDB', greynoise: 'GreyNoise', criminalip: 'Criminal IP',
-        circl_hashlookup: 'CIRCL hashlookup', cymru_mhr: 'Team Cymru MHR', rdap: 'RDAP', ransomlook: 'RansomLook.io', protective_dns: 'Protective DNS',
+        circl_hashlookup: 'CIRCL hashlookup', cymru_mhr: 'Team Cymru MHR', rdap: 'RDAP', ransomlook: 'RansomLook.io', protective_dns: 'Protective DNS', reputation_feeds: 'Nguồn uy tín',
     }, 'nhãn hiển thị là tên nguồn, không phải mã nội bộ');
 });
 
@@ -1186,6 +1186,226 @@ test('Protective DNS: bị chặn là tín hiệu vừa phải (0,6, không cứ
         assert.strictEqual(V.compute({ type, indicator: 'x', protective_dns: blocked() }), null, `${type}: Protective DNS chỉ cho tên miền`);
         assert.ok(!ids(V.compute({ type, indicator: 'x', protective_dns: blocked(), virustotal: vt(0) })).includes('protective_dns'), `${type}: không đọc khóa protective_dns`);
     }
+});
+
+// ── Nguồn uy tín (feed cục bộ) ────────────────────────────────────────────────
+
+// Đúng hình dạng _reputation_feed_card trả về (backend/intel_query.py): mỗi khớp một khối, khóa là "<nguồn> (<nhóm>)", không khớp thì { matches: [], note }.
+const feedRow = (extra = {}) => Object.assign({ Value: '203.0.113.9', Network: null, ASN: null, Confidence: 'high', 'First Seen': '', 'Last Seen': '' }, extra);
+const feedMiss = { matches: [], note: 'No local feed intelligence found.' };
+const feeds = (...entries) => Object.fromEntries(entries.map((e) => (Array.isArray(e) ? e : [e, feedRow()])));
+const feedResult = (card, type = 'ip', extra = {}) => V.compute(Object.assign({ type, indicator: 'x', reputation_feeds: card }, extra));
+const feedSignal = (card, type = 'ip') => signalOf(feedResult(card, type), 'reputation_feeds');
+
+test('Nguồn uy tín: mỗi lớp feed có trọng số riêng và không lớp nào là tín hiệu cứng', () => {
+    const table = [
+        // C2 / botnet
+        ['c2intel (c2)', 0.65], ['threatbook_artex (c2)', 0.65], ['threatbook_csai (c2)', 0.65],
+        ['et_open (emerging-botcc)', 0.65], ['et_open (emerging-botcc.portgrouped)', 0.65],
+        // mạng bị chiếm dụng
+        ['spamhaus (drop_v4)', 0.6], ['spamhaus (drop_v6)', 0.6], ['spamhaus (asndrop)', 0.6], ['et_open (emerging-drop)', 0.6],
+        // phishing
+        ['destroylist (phishing)', 0.55], ['et_open (emerging-phishing)', 0.55],
+        // mã độc / máy bị xâm nhập
+        ['et_open (emerging-compromised)', 0.5], ['et_open (emerging-malware)', 0.5], ['et_open (emerging-mobile_malware)', 0.5],
+        ['et_open (emerging-exploit_kit)', 0.5], ['et_open (emerging-coinminer)', 0.5],
+        // nguồn tấn công
+        ['cins (CINS Army)', 0.4], ['blocklist (ssh)', 0.4], ['blocklist (mail)', 0.4], ['blocklist (apache)', 0.4],
+        ['et_open (emerging-dshield)', 0.4], ['et_open (emerging-ciarmy)', 0.4],
+        // luật IDS chung chỉ ngầm chỉ ra một địa chỉ, và quảng cáo / theo dõi không phải mã độc
+        ['et_open (emerging-scan)', 0.2], ['et_open (emerging-info)', 0.2], ['et_open (emerging-policy)', 0.2], ['et_open (emerging-exploit)', 0.2],
+        ['et_open (emerging-dns)', 0.2], ['et_open', 0.2], ['stevenblack (adware/malware aggregate)', 0.2],
+        // feed lấy từ danh mục cộng đồng (id dạng dyn_<hãng>_<loại>, không có nhóm): xếp theo từ khóa trong tên, không nhận ra thì 0,3
+        ['dyn_openphish_url', 0.55], ['dyn_phishing.database_domain', 0.55], ['dyn_somebotnet_ip', 0.65], ['dyn_ransomwaretracker_domain', 0.5],
+        ['dyn_bambenekconsulting_domain', 0.3], ['my_feed (whatever)', 0.3], ['my_feed', 0.3], ['my_feed (Spam sources)', 0.3], ['my_feed (Botnet C2)', 0.65], ['my_feed (Malware)', 0.5],
+        // từ khóa của từng lớp trong tên nhóm (feed người dùng tự thêm), không phân biệt hoa thường và dấu phân cách
+        ['my_feed (CnC servers)', 0.65], ['my_feed (Command and Control)', 0.65], ['my_feed (C2-IPs)', 0.65], ['my_feed (c2)', 0.65],
+        ['my_feed (hijacked netblocks)', 0.6], ['my_feed (ASNDROP)', 0.6], ['my_feed (DROP list)', 0.6],
+        ['my_feed (scam sites)', 0.55], ['my_feed (fraud)', 0.55], ['my_feed (Phishing URLs)', 0.55],
+        ['my_feed (trojan)', 0.5], ['my_feed (info stealer)', 0.5], ['my_feed (malware loader)', 0.5], ['my_feed (worm)', 0.5], ['my_feed (backdoor)', 0.5],
+        ['my_feed (ransomware)', 0.5], ['my_feed (exploit kit)', 0.5], ['my_feed (coinminer)', 0.5], ['my_feed (compromised hosts)', 0.5],
+        ['my_feed (attackers)', 0.4], ['my_feed (brute force)', 0.4], ['my_feed (honeypot hits)', 0.4], ['my_feed (ciarmy)', 0.4], ['my_feed (dshield)', 0.4],
+        ['my_feed (adware)', 0.2], ['my_feed (trackers)', 0.2], ['my_feed (advertising)', 0.2],
+        ['my_feed (loader)', 0.5], ['my_feed (Bazar loader)', 0.5],
+        // từ khóa chồng nhau: lớp mạnh hơn thắng (c2 > mạng bị chiếm dụng > phishing > mã độc > nguồn tấn công > quảng cáo), đúng thứ tự trọng số
+        ['my_feed (botnet drop)', 0.65], ['my_feed (drop phishing)', 0.6], ['my_feed (phishing malware)', 0.55], ['my_feed (malware attack)', 0.5], ['my_feed (attack adware)', 0.4],
+    ];
+    for (const [key, expected] of table) {
+        const signal = feedSignal(feeds(key));
+        assert.strictEqual(signal.state, 'hit', key);
+        near(signal.p, expected, key);
+        assert.strictEqual(signal.hard, false, `${key}: feed công khai có thể báo nhầm nên không bao giờ cứng`);
+        assert.ok(signal.text.includes(key.trim()), `${key}: văn bản phải nêu tên feed (${signal.text})`);
+        assert.strictEqual(signal.label, 'Nguồn uy tín');
+    }
+    // một mình lớp mạnh nhất cũng chỉ "Đáng ngờ"; lớp yếu chỉ là "Tín hiệu yếu"
+    assert.strictEqual(feedResult(feeds('c2intel (c2)')).level, 'suspicious');
+    assert.strictEqual(feedResult(feeds('spamhaus (drop_v4)')).level, 'suspicious');
+    assert.strictEqual(feedResult(feeds('blocklist (ssh)')).level, 'suspicious');
+    assert.strictEqual(feedResult(feeds('stevenblack (adware/malware aggregate)'), 'domain').level, 'weak');
+    assert.strictEqual(feedResult(feeds('et_open (emerging-info)')).level, 'weak');
+    assert.strictEqual(feedResult(feeds('my_feed')).level, 'weak');
+    assert.strictEqual(feedResult(feeds('c2intel (c2)')).hard, false);
+});
+
+test('Nguồn uy tín: nhiều nguồn độc lập cùng báo thì điểm tăng, cùng một nguồn nhiều nhóm chỉ tính một lần, có trần', () => {
+    // hai nguồn khác nhau: 1 - (1 - 0,65)(1 - 0,6) = 0,86 → Độc hại nhưng không cứng
+    const two = feedResult(feeds('c2intel (c2)', 'spamhaus (drop_v4)'));
+    near(feedSignal(feeds('c2intel (c2)', 'spamhaus (drop_v4)')).p, 0.86);
+    assert.strictEqual(two.level, 'malicious');
+    assert.strictEqual(two.hard, false);
+    assert.strictEqual(feedSignal(feeds('c2intel (c2)', 'spamhaus (drop_v4)')).text, 'Khớp 2 feed cục bộ: c2intel (c2), spamhaus (drop_v4)');
+    // cùng một nguồn nhiều nhóm = cùng một quan sát: lấy khớp mạnh nhất, không nhân dồn
+    const same = feedSignal(feeds('blocklist (ssh)', 'blocklist (mail)', 'blocklist (apache)', 'blocklist (imap)'));
+    near(same.p, 0.4);
+    assert.strictEqual(same.text, 'Khớp 1 feed cục bộ: blocklist (ssh)');
+    // id nguồn không phân biệt hoa thường: cùng một nguồn viết khác hoa thường vẫn chỉ tính một lần và vẫn theo bảng nguồn dựng sẵn
+    const mixedCase = feedSignal(feeds('blocklist (ssh)', 'Blocklist (mail)'));
+    near(mixedCase.p, 0.4);
+    assert.strictEqual(mixedCase.text, 'Khớp 1 feed cục bộ: blocklist (ssh)');
+    near(feedSignal(feeds('STEVENBLACK (adware/malware aggregate)')).p, 0.2, 'bảng nguồn dựng sẵn thắng từ khóa "malware" trong tên nhóm');
+    // ET Open có nhiều tệp luật cùng một nguồn: cũng chỉ một lần, lấy tệp mạnh nhất
+    const et = feedSignal(feeds('et_open (emerging-info)', 'et_open (emerging-botcc)', 'et_open (emerging-scan)'));
+    near(et.p, 0.65);
+    assert.strictEqual(et.text, 'Khớp 1 feed cục bộ: et_open (emerging-botcc)');
+    // trần 0,9 và chỉ nêu ba feed đầu (mạnh nhất trước), phần còn lại gộp thành "và N feed khác"
+    const many = feedSignal(feeds('c2intel (c2)', 'spamhaus (drop_v4)', 'destroylist (phishing)', 'et_open (emerging-botcc)', 'blocklist (ssh)', 'cins (CINS Army)'));
+    near(many.p, 0.9, 'trần của feed cục bộ');
+    assert.strictEqual(many.text, 'Khớp 6 feed cục bộ: c2intel (c2), et_open (emerging-botcc), spamhaus (drop_v4) và 3 feed khác');
+    // nguồn khác im lặng không kéo điểm xuống; nguồn khác đồng tình thì cộng dồn
+    assert.strictEqual(feedResult(feeds('c2intel (c2)'), 'ip', { virustotal: vt(0) }).level, 'suspicious');
+    assert.strictEqual(feedResult(feeds('c2intel (c2)'), 'ip', { virustotal: vt(8) }).level, 'malicious');
+    assert.strictEqual(feedResult(feeds('c2intel (c2)'), 'domain', { threatfox: tf(40) }).level, 'malicious', 'domain: 1 - 0,35 * 0,64 = 0,78');
+    // chỉ áp dụng cho IP và tên miền: loại khác thì khóa bị bỏ qua
+    for (const type of ['url', 'hash']) {
+        assert.strictEqual(V.compute({ type, indicator: 'x', reputation_feeds: feeds('c2intel (c2)') }), null, `${type}: không có nhà cung cấp nào đọc khóa này`);
+        assert.ok(!ids(feedResult(feeds('c2intel (c2)'), type, { virustotal: vt(0) })).includes('reputation_feeds'), type);
+    }
+});
+
+test('Nguồn uy tín: suy giảm theo thời gian và dữ liệu quá hạn làm giảm trọng số nhưng không xóa tín hiệu', () => {
+    const card = (extra) => feeds(['c2intel (c2)', feedRow(extra)]);
+    const p = (extra) => feedSignal(card(extra)).p;
+    near(p({}), 0.65, 'thiếu cả hai dòng: không suy giảm');
+    near(p({ 'Effective Confidence': '70/100' }), 0.65, 'chưa suy giảm');
+    near(p({ 'Effective Confidence': '40/100 (base 80, decayed over 7 days, half-life 7 days)' }), 0.325, 'một nửa đời: nhân 0,5');
+    near(p({ 'Effective Confidence': '60/100 (base 80, decayed over 3 days, half-life 7 days)' }), 0.65 * 0.75);
+    near(p({ 'Effective Confidence': '20/100 (base 80, decayed over 14 days, half-life 7 days)' }), 0.65 * 0.25, 'hai nửa đời đúng bằng sàn');
+    near(p({ 'Effective Confidence': '0/100 (base 80, decayed over 400 days, half-life 7 days)' }), 0.65 * 0.25, 'sàn 0,25: lịch sử không về 0');
+    near(p({ 'Effective Confidence': '80/100 (base 80)' }), 0.65, 'bằng mức gốc: không giảm');
+    near(p({ 'Effective Confidence': '90/100 (base 80)' }), 0.65, 'cao hơn mức gốc cũng không tăng');
+    for (const junk of ['', 'abc', '/100', '40 (base 80)', '40/100 (base 0, decayed over 5 days)', null, 5, ['40/100 (base 80)']]) {
+        near(p({ 'Effective Confidence': junk }), 0.65, `giá trị lạ ${JSON.stringify(junk)}: không suy giảm`);
+    }
+    // dữ liệu quá hạn: nhân 0,5; không phải "Stale" thì bỏ qua
+    near(p({ 'Data Freshness': 'Stale: this local feed was not refreshed before its expiry 3 days ago. The listing may be outdated.' }), 0.325);
+    near(p({ 'Data Freshness': 'stale' }), 0.325, 'không phân biệt hoa thường');
+    near(p({ 'Data Freshness': 'Fresh' }), 0.65);
+    near(p({ 'Data Freshness': 'Not stale' }), 0.65, 'chỉ khi mở đầu bằng "Stale"');
+    near(p({ 'Data Freshness': true }), 0.65);
+    near(p({ 'Data Freshness': 'Stalemate' }), 0.65, 'phải là từ "Stale" trọn vẹn');
+    near(p({ 'Data Freshness': '  Stale: x  ' }), 0.325, 'khoảng trắng thừa không che cờ quá hạn');
+    near(p({ 'Effective Confidence': '  40/100 (base 80, decayed over 7 days, half-life 7 days)  ' }), 0.325, 'khoảng trắng thừa không che mức suy giảm');
+    near(p({ 'Effective Confidence': '40/100 (base 80, decayed over 7 days, half-life 7 days)', 'Data Freshness': 'Stale: x' }), 0.1625, 'suy giảm và quá hạn nhân với nhau');
+    // văn bản nói rõ vì sao điểm thấp
+    assert.strictEqual(feedSignal(card({ 'Effective Confidence': '40/100 (base 80, decayed over 7 days, half-life 7 days)' })).text, 'Khớp 1 feed cục bộ: c2intel (c2) (đã suy giảm theo thời gian)');
+    assert.strictEqual(feedSignal(card({ 'Data Freshness': 'Stale: x' })).text, 'Khớp 1 feed cục bộ: c2intel (c2) (dữ liệu cục bộ đã quá hạn)');
+    assert.strictEqual(feedSignal(card({ 'Effective Confidence': '40/100 (base 80, decayed over 7 days, half-life 7 days)', 'Data Freshness': 'Stale: x' })).text,
+        'Khớp 1 feed cục bộ: c2intel (c2) (đã suy giảm theo thời gian; dữ liệu cục bộ đã quá hạn)');
+    // một feed cũ không che mất feed còn mới: mỗi nguồn tự giảm riêng
+    const mixed = feeds(['c2intel (c2)', feedRow({ 'Effective Confidence': '0/100 (base 80, decayed over 400 days, half-life 7 days)' })], 'spamhaus (drop_v4)');
+    near(feedSignal(mixed).p, 1 - (1 - 0.1625) * (1 - 0.6));
+    // đã suy giảm nhiều thì tụt khỏi "Đáng ngờ" nhưng vẫn là tín hiệu yếu
+    assert.strictEqual(feedResult(card({ 'Effective Confidence': '20/100 (base 80, decayed over 14 days, half-life 7 days)' })).level, 'weak');
+});
+
+test('Nguồn uy tín: không khớp, nút thoát Tor và dữ liệu lạ không phải bằng chứng và không đưa nhãn tới "Chưa thấy dấu hiệu"', () => {
+    // không khớp: bản sao cục bộ có thể chưa đồng bộ, nên là 'unknown' chứ không phải 'nohit'
+    const miss = feedSignal(feedMiss);
+    assert.strictEqual(miss.state, 'unknown');
+    assert.match(miss.text, /chưa đồng bộ nên không coi là sạch/);
+    assert.strictEqual(feedResult(feedMiss).level, 'insufficient');
+    assert.strictEqual(feedResult(feedMiss, 'ip', { virustotal: vt(0) }).level, 'insufficient', 'một nguồn trả lời + feed không khớp vẫn chưa đủ');
+    assert.strictEqual(feedResult(feedMiss, 'ip', { virustotal: vt(0), feodotracker: feodoMiss }).level, 'clear', 'feed không khớp không được tính vào số nguồn đã quan sát');
+    assert.strictEqual(feedResult(feedMiss, 'ip', { virustotal: vt(0), feodotracker: feodoMiss }).observed, 2);
+    // Tor chỉ là ngữ cảnh: ghi nhận nhưng không có trọng số
+    const tor = feedSignal(feeds('tor (tor_exit)'));
+    assert.strictEqual(tor.state, 'unknown');
+    assert.match(tor.text, /không phải chỉ báo độc hại/);
+    assert.ok(tor.text.includes('tor (tor_exit)'));
+    assert.strictEqual(feedResult(feeds('tor (tor_exit)')).level, 'insufficient');
+    assert.strictEqual(feedResult(feeds('my_feed (Tor exit nodes)')).level, 'insufficient', 'feed tự thêm cũng được nhận ra qua tên nhóm');
+    assert.strictEqual(feedResult(feeds('my_feed (VPN)')).level, 'insufficient');
+    for (const category of ['Tor', 'TOR relays', 'tor-nodes', 'Exit Nodes', 'vpn providers', 'Anonymizers', 'anonymiser proxies']) {
+        const contextSignal = feedSignal(feeds(`my_feed (${category})`));
+        assert.strictEqual(contextSignal.state, 'unknown', category);
+        assert.match(contextSignal.text, /không phải chỉ báo độc hại/, category);
+    }
+    // từ khóa ngữ cảnh chỉ tính khi đứng trọn từ: "operator", "history", "mentors" chứa "tor" nhưng không phải Tor
+    for (const category of ['operator list', 'history', 'mentors', 'divpn']) near(feedSignal(feeds(`my_feed (${category})`)).p, 0.3, category);
+    // Tor đi cùng một feed thật: chỉ feed thật có trọng số, Tor không được nêu như một khớp
+    const withTor = feedSignal(feeds('tor (tor_exit)', 'c2intel (c2)'));
+    near(withTor.p, 0.65);
+    assert.strictEqual(withTor.text, 'Khớp 1 feed cục bộ: c2intel (c2)');
+    // một mục ngữ cảnh cùng nguồn không được che khớp thật, kể cả khi khớp thật đã suy giảm và quá hạn tới mức thấp nhất
+    const hidden = feedSignal(feeds(['my_feed (Tor exit nodes)', feedRow()],
+        ['my_feed (adware)', feedRow({ 'Effective Confidence': '0/100 (base 80, decayed over 400 days, half-life 7 days)', 'Data Freshness': 'Stale: x' })]));
+    assert.strictEqual(hidden.state, 'hit');
+    near(hidden.p, 0.2 * 0.25 * 0.5);
+    // lỗi của nguồn là 'error', không phải "không khớp"
+    assert.strictEqual(feedSignal({ error: 'Local feed query failed: database is locked' }).state, 'error');
+    // dữ liệu lạ không làm hỏng và không tạo ra khớp
+    const garbage = { x: 5, y: 'chuỗi', z: null, w: [], matches: [{ feed: 'dạng cũ' }], note: 'ghi chú', '': feedRow() };
+    assert.strictEqual(feedSignal(garbage).state, 'unknown');
+    // cạnh một khớp thật, giá trị không phải đối tượng bị bỏ qua (không thành feed "chưa phân loại" và không làm hỏng cả thẻ)
+    const withJunk = feedSignal(Object.assign({ x: 5, y: 'chuỗi', z: null, w: [], v: true }, feeds('c2intel (c2)')));
+    assert.strictEqual(withJunk.state, 'hit');
+    near(withJunk.p, 0.65);
+    assert.strictEqual(withJunk.text, 'Khớp 1 feed cục bộ: c2intel (c2)');
+    for (const odd of [[], 'chuỗi', 42, true]) {
+        const signal = feedSignal(odd);
+        assert.strictEqual(signal.state, 'unknown', JSON.stringify(odd));
+    }
+    // khóa đặc biệt của đối tượng không được đọc nhầm từ nguyên mẫu
+    const proto = JSON.parse('{"__proto__": {"Value": "x"}, "constructor": {"Value": "x"}, "toString (c2)": {"Value": "x"}, "hasOwnProperty": {"Value": "x"}}');
+    const protoSignal = feedSignal(proto);
+    assert.strictEqual(protoSignal.state, 'hit');
+    near(protoSignal.p, 1 - (1 - 0.65) * (1 - 0.3) * (1 - 0.3) * (1 - 0.3), 'toString (c2) là C2, ba khóa còn lại là feed chưa phân loại');
+    // tên feed dài hoặc chứa HTML bị cắt (banner chỉ dùng textContent)
+    const long = feedSignal(feeds(`<img src=x onerror=alert(1)>${'a'.repeat(400)} (c2)`));
+    assert.strictEqual(long.state, 'hit');
+    assert.ok(long.text.length <= 140, `văn bản tóm tắt phải ngắn: ${long.text.length}`);
+    // tên dài vừa phải (chưa chạm giới hạn 140 của cả dòng) vẫn bị cắt ở 48 ký tự: 47 ký tự + dấu "…"
+    assert.strictEqual(feedSignal(feeds(`${'a'.repeat(60)} (c2)`)).text, `Khớp 1 feed cục bộ: ${'a'.repeat(47)}…`);
+    // chuỗi bidi trong tên feed chỉ là dữ liệu, không làm đổi lớp
+    near(feedSignal(feeds(`c2intel${String.fromCharCode(0x202e)} (c2)`)).p, 0.65);
+});
+
+test('Nguồn uy tín: bảng lớp phủ mọi feed dựng sẵn của feed_intel.py và khớp định dạng khóa của thẻ', () => {
+    const feedPy = read('backend', 'feed_intel.py');
+    const jobs = feedPy.match(/jobs = \[([\s\S]*?)\n    \]/);
+    assert.ok(jobs, 'không thấy danh sách jobs trong refresh_due');
+    const builtIn = [...jobs[1].matchAll(/\("(\w+)", lambda/g)].map((m) => m[1]);
+    // Mỗi feed dựng sẵn phải được quyết định trọng số một cách có chủ ý; thêm feed mới mà quên bảng này sẽ làm bài test đỏ.
+    const decided = {
+        et_open: ['emerging-botcc', 0.65], spamhaus: ['drop_v4', 0.6], cins: ['CINS Army', 0.4], blocklist: ['ssh', 0.4], tor: ['tor_exit', 0],
+        stevenblack: ['adware/malware aggregate', 0.2], destroylist: ['phishing', 0.55], c2intel: ['c2', 0.65],
+        threatbook_artex: ['c2', 0.65], threatbook_csai: ['c2', 0.65],
+    };
+    assert.deepStrictEqual([...builtIn].sort(), Object.keys(decided).sort(), 'feed dựng sẵn và bảng trọng số lệch nhau');
+    for (const [id, [category, expected]] of Object.entries(decided)) {
+        const signal = feedSignal(feeds(`${id} (${category})`));
+        if (expected === 0) assert.strictEqual(signal.state, 'unknown', id);
+        else { assert.strictEqual(signal.state, 'hit', id); near(signal.p, expected, id); }
+    }
+    // định dạng khóa và tên các dòng mà verdict.js đọc đúng là thứ backend sinh ra
+    const query = read('backend', 'intel_query.py');
+    assert.ok(query.includes('src = f"{src} ({cat})"'), 'khóa thẻ phải là "<nguồn> (<nhóm>)"');
+    assert.ok(feedPy.includes('rows["Effective Confidence"]') && feedPy.includes('rows["Data Freshness"]'), 'tên dòng Effective Confidence / Data Freshness');
+    assert.ok(feedPy.includes('f"{effective}/100 (base {base}, decayed over {age:g} days, half-life {half:g} days)"'), 'định dạng dòng suy giảm');
+    assert.ok(feedPy.includes('"Stale: this local feed was not refreshed'), 'dòng quá hạn bắt đầu bằng "Stale"');
+    assert.ok(query.includes('return {"matches": [], "note": "No local feed intelligence found."}'), 'dạng không khớp');
+    for (const type of ['ip', 'domain']) assert.ok(query.includes(`futures["reputation_feeds"] = executor.submit(_query_reputation_feeds_${type}`), `backend phải đặt khóa reputation_feeds cho ${type}`);
 });
 
 test('app.js ghi nhận kết quả vào banner và index.html nạp verdict.js trước app.js', () => {

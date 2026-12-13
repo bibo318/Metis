@@ -43,6 +43,11 @@
     const RDAP_NEW_DOMAIN = [[7, 0.3], [30, 0.2], [90, 0.1]]; // [số ngày tối đa, p]: tên miền càng mới càng đáng chú ý, nhưng đều chỉ là tín hiệu yếu
     const RANSOMLOOK_SEEDING_P = 0.3; // đang là seeder của torrent rò rỉ ở lần quét gần nhất: đáng chú ý nhưng một mình chỉ là tín hiệu yếu (seedbox thuê, VPN dùng chung)
     const RANSOMLOOK_PAST_SEEDER_P = 0.15; // từng là seeder nhưng lần quét gần nhất không còn chia sẻ torrent nào
+    const FEEDS_MAX_P = 0.9; // nhiều feed cùng báo cũng không vượt trần: các danh sách hay chung đầu vào và đều có thể báo nhầm
+    const FEED_DECAY_FLOOR = 0.25; // một khớp đã suy giảm nhiều vẫn là lịch sử đáng ghi nhận nên không về 0
+    const FEED_STALE_FACTOR = 0.5; // bản sao cục bộ đã quá hạn mà chưa được làm mới
+    // Trọng số của MỘT khớp còn mới theo lớp feed. Không lớp nào "hard": feed công khai có thể báo nhầm, và lớp mạnh nhất (C2) một mình cũng chỉ ra "Đáng ngờ".
+    const FEED_CLASS_P = { c2: 0.65, network: 0.6, phishing: 0.55, malware: 0.5, attack: 0.4, generic: 0.3, low: 0.2, context: 0 };
 
     const SUPPORTED_TYPES = ['ip', 'domain', 'url', 'hash'];
 
@@ -301,6 +306,82 @@
         return { state: 'unknown', text: `Thấy trong swarm của ${count(raw.torrent_total)} torrent rò rỉ (${groupTotal} nhóm ransomware), chỉ ở vai trò tải xuống` };
     }
 
+    // Nguồn dựng sẵn của backend/feed_intel.py → lớp. Nguồn khác (luật ET Open, feed lấy từ danh mục cộng đồng) được xếp theo từ khóa trong tên nguồn và nhóm.
+    const FEED_SOURCE_CLASS = {
+        tor: 'context', spamhaus: 'network', c2intel: 'c2', threatbook_artex: 'c2', threatbook_csai: 'c2',
+        destroylist: 'phishing', stevenblack: 'low', cins: 'attack', blocklist: 'attack',
+    };
+    // Áp lên chuỗi đã hạ chữ thường, chỉ còn chữ-số cách nhau bằng một dấu cách (ví dụ "et open emerging botcc"); thứ tự quan trọng, lớp đầu tiên khớp thắng.
+    const FEED_CATEGORY_RULES = [
+        ['context', /\btor\b|exit node|\bvpn\b|anonymi[sz]er/],
+        ['c2', /botcc|botnet|\bc2\b|\bcnc\b|command and control/],
+        ['network', /\bdrop\b|asndrop|hijack/],
+        ['phishing', /phish|scam|fraud/],
+        ['malware', /malware|ransom|trojan|stealer|loader|exploit kit|coinminer|worm|backdoor|compromised/],
+        ['attack', /ciarmy|dshield|attack|brute|honeypot/],
+        ['low', /adware|tracker|advert/],
+    ];
+
+    function feedClassOf(source, category) {
+        if (Object.prototype.hasOwnProperty.call(FEED_SOURCE_CLASS, source)) return FEED_SOURCE_CLASS[source];
+        const words = ` ${source} ${category}`.toLowerCase().replace(/[^a-z0-9]+/g, ' ');
+        for (const [cls, pattern] of FEED_CATEGORY_RULES) {
+            if (pattern.test(words)) return cls;
+        }
+        return source === 'et_open' ? 'low' : 'generic'; // luật IDS chung chỉ ngầm chỉ ra một địa chỉ (và quảng cáo/theo dõi không phải mã độc); feed chưa phân loại thì không rõ
+    }
+
+    // Hệ số suy giảm theo thời gian đọc từ dòng "Effective Confidence" ("NN/100" khi chưa giảm, "NN/100 (base MM, decayed over ...)" khi đã giảm) và cờ quá hạn từ "Data Freshness".
+    function feedFreshness(row) {
+        const text = typeof row['Effective Confidence'] === 'string' ? row['Effective Confidence'].trim() : '';
+        const m = /^(\d{1,3})\/100 \(base (\d{1,3})\b/.exec(text);
+        let decay = 1;
+        if (m) {
+            const effective = Number(m[1]);
+            const base = Number(m[2]);
+            if (base > 0 && effective < base) decay = clamp(effective / base, FEED_DECAY_FLOOR, 1);
+        }
+        const stale = typeof row['Data Freshness'] === 'string' && /^stale\b/i.test(row['Data Freshness'].trim());
+        return { decay, stale };
+    }
+
+    // Nguồn uy tín = các feed cục bộ (backend/feed_intel.py): danh sách C2, mạng bị chiếm dụng (Spamhaus DROP), phishing, nguồn tấn công... Backend trả một khối cho mỗi khớp,
+    // khóa là "<nguồn> (<nhóm>)" và thân gồm Value/Network/ASN/Confidence, "Effective Confidence" (độ tin cậy sau suy giảm theo tuổi) và "Data Freshness" (chỉ khi quá hạn);
+    // không khớp thì { matches: [], note }. Trọng số theo lớp feed (FEED_CLASS_P), nhân hệ số suy giảm (sàn FEED_DECAY_FLOOR) và nhân đôi giảm khi dữ liệu quá hạn.
+    // Mỗi NGUỒN chỉ tính một lần (khớp mạnh nhất), vì nhiều nhóm của cùng một nguồn (blocklist.de: ssh, mail, apache...) là cùng một quan sát; các nguồn khác nhau gộp theo
+    // noisy-OR và bị chặn ở FEEDS_MAX_P. Không bao giờ "hard". Nút thoát Tor và ngữ cảnh tương tự chỉ được ghi nhận, không có trọng số. KHÔNG khớp feed nào là 'unknown', không phải
+    // 'nohit': bản sao cục bộ có thể chưa đồng bộ (cài đặt mới) hoặc không phủ IOC này, nên nó không bao giờ góp vào số nguồn đã quan sát và không đưa nhãn tới "Chưa thấy dấu hiệu".
+    function readReputationFeeds(raw) {
+        const best = new Map(); // id nguồn → khớp mạnh nhất của nguồn đó
+        for (const key of Object.keys(raw)) {
+            if (key === 'matches' || key === 'note' || key === 'error' || !isObject(raw[key])) continue;
+            const parts = /^(.+?)(?:\s*\(([^)]*)\))?$/.exec(key.trim());
+            if (!parts) continue;
+            const source = parts[1].trim().toLowerCase();
+            const cls = feedClassOf(source, parts[2] || '');
+            const { decay, stale } = feedFreshness(raw[key]);
+            const entry = { name: short(key, 48), cls, p: FEED_CLASS_P[cls] * decay * (stale ? FEED_STALE_FACTOR : 1), decayed: decay < 1, stale };
+            const current = best.get(source);
+            if (!current || entry.p > current.p) best.set(source, entry);
+        }
+        const entries = Array.from(best.values());
+        const scored = entries.filter((e) => e.cls !== 'context').sort((a, b) => b.p - a.p);
+        if (!scored.length) {
+            if (entries.length) return { state: 'unknown', text: `Khớp danh sách ngữ cảnh (${entries.slice(0, 3).map((e) => e.name).join(', ')}): không phải chỉ báo độc hại` };
+            return { state: 'unknown', text: 'Không khớp feed cục bộ nào (bản sao cục bộ có thể chưa đồng bộ nên không coi là sạch)' };
+        }
+        let miss = 1;
+        for (const e of scored) miss *= 1 - e.p;
+        const notes = [scored.some((e) => e.decayed) ? 'đã suy giảm theo thời gian' : '', scored.some((e) => e.stale) ? 'dữ liệu cục bộ đã quá hạn' : ''].filter(Boolean);
+        const names = scored.slice(0, 3).map((e) => e.name).join(', ');
+        const more = scored.length > 3 ? ` và ${scored.length - 3} feed khác` : '';
+        return {
+            state: 'hit',
+            p: Math.min(FEEDS_MAX_P, 1 - miss),
+            text: `Khớp ${scored.length} feed cục bộ: ${names}${more}${notes.length ? ` (${notes.join('; ')})` : ''}`,
+        };
+    }
+
     // Thứ tự ở đây là thứ tự tie-break khi hiển thị.
     const PROVIDERS = [
         { id: 'feodotracker', label: 'Feodo Tracker', types: ['ip'], read: readFeodo },
@@ -314,6 +395,7 @@
         { id: 'greynoise', label: 'GreyNoise', types: ['ip'], read: readGreyNoise },
         { id: 'criminalip', label: 'Criminal IP', types: ['ip', 'domain'], read: readCriminalIp },
         { id: 'protective_dns', label: 'Protective DNS', types: ['domain'], read: readProtectiveDns },
+        { id: 'reputation_feeds', label: 'Nguồn uy tín', types: ['ip', 'domain'], read: readReputationFeeds },
         { id: 'ransomlook', label: 'RansomLook.io', types: ['ip'], read: readRansomLook },
         { id: 'rdap', label: 'RDAP', types: ['domain'], read: readRdap },
     ];
