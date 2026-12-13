@@ -44016,7 +44016,9 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-        if (!data.url && !(data.urls || []).length && !(data.payloads || []).length) return `<div class="hash-intel-empty">${esc(data.note || 'Không có bản ghi URLhaus. Không khớp không có nghĩa là an toàn.')}</div>`;
+        // Chưa có bản ghi: backend trả {url|sha256, data: [], note}; bản ghi thật không có khóa data. url/sha256 vẫn là chỉ báo được hỏi nên không dò theo "không có url". Cùng dấu hiệu với banner verdict (readUrlhaus).
+        const noUrlhausRecord = Array.isArray(data.data) && data.data.length === 0;
+        if (noUrlhausRecord || (!data.url && !(data.urls || []).length && !(data.payloads || []).length)) return `<div class="hash-intel-empty">Không có bản ghi URLhaus. Không khớp không có nghĩa là an toàn.</div>`;
 
 
 
@@ -44152,7 +44154,8 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-        if (!data.ip && !(data.data || []).length && !data.classification && !data.noise && !data.riot && !data.name) return `<div class="hash-intel-empty">${esc(data.note || 'Không có bản ghi GreyNoise Community. Không rõ không có nghĩa là an toàn.')}</div>`;
+        // Chưa có bản ghi (GreyNoise trả 404 cho IP chưa từng thấy): backend trả {ip, data: [], note}; ip vẫn là chỉ báo được hỏi. Cùng dấu hiệu với banner verdict (readGreyNoise).
+        if (!data.classification && !data.noise && !data.riot && !data.name && (!data.ip || Array.isArray(data.data))) return `<div class="hash-intel-empty">Không có bản ghi GreyNoise Community. Không rõ không có nghĩa là an toàn.</div>`;
 
 
 
@@ -45746,7 +45749,7 @@ const renderVtExtendedInfo = (data) => {
         }
 
         if (isIp && !data.risk_level && !sections) {
-            html += `<div style="font-size:0.82rem;color:var(--text-muted);">Criminal IP chưa có đánh giá rủi ro cho IP này. Chưa có dữ liệu không có nghĩa là an toàn.</div>`;
+            html += `<div class="hash-intel-empty" style="font-size:0.82rem;color:var(--text-muted);">Criminal IP chưa có đánh giá rủi ro cho IP này. Chưa có dữ liệu không có nghĩa là an toàn.</div>`;
         }
 
         html += `<div style="font-size:0.72rem;color:var(--text-muted);margin-top:2px;">Nguồn: <a href="https://www.criminalip.io/" target="_blank" rel="noopener" style="color:var(--accent);">Criminal IP (AI SPERA)</a> — thang 5 mức: Safe, Low, Moderate, Dangerous, Critical.${isIp ? ' Huy hiệu lớn lấy mức cao hơn giữa Inbound và Outbound.' : ''}</div>
