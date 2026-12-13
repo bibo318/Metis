@@ -1301,6 +1301,14 @@ def _merge_db_keys(req_dict: dict, user: Optional[dict]) -> dict:
     return req_dict
 
 
+def _merge_case_keys(payload: dict, user: Optional[dict]) -> dict:
+    """AI case: các khóa nằm trong payload["keys"] (không ở gốc như request tra cứu). Khóa rỗng được lấp bằng khóa đã lưu trong DB của người dùng, giống các route
+    tra cứu, để trình duyệt mới hoặc đã xóa localStorage vẫn chạy được các nguồn cần khóa. Khóa trình duyệt gửi lên luôn được ưu tiên."""
+    keys = payload.get("keys") if isinstance(payload.get("keys"), dict) else {}
+    payload["keys"] = _merge_db_keys(dict(keys), user)
+    return payload
+
+
 class IntelRequest(BaseModel):
     indicator: str
     vt_key: str = ""
@@ -2083,7 +2091,7 @@ def ai_case_step(req: AiCaseStepRequest, _user: dict = Depends(require_role("ana
 @app.post("/api/ai/case/run-next")
 def ai_case_run_next(req: AiCaseRunNextRequest, _user: dict = Depends(require_role("analyst"))):
     try:
-        return ai_case_mod.run_case_next_source(req.model_dump())
+        return ai_case_mod.run_case_next_source(_merge_case_keys(req.model_dump(), _user))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception:
@@ -2094,7 +2102,7 @@ def ai_case_run_next(req: AiCaseRunNextRequest, _user: dict = Depends(require_ro
 @app.post("/api/ai/case/run-auto")
 def ai_case_run_auto(req: AiCaseAutoRunRequest, _user: dict = Depends(require_role("analyst"))):
     try:
-        return ai_case_mod.run_case_auto(req.model_dump())
+        return ai_case_mod.run_case_auto(_merge_case_keys(req.model_dump(), _user))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception:
