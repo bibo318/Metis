@@ -16067,6 +16067,7 @@ def query_criminalip_ip(ip: str, api_key: str = "") -> Dict[str, Any]:
     result = _cip_normalize_ip(ip, payload)
     has_data = bool(result["risk_level"] or result["issues"] or result["categories"] or result["ids_count"]
                     or result["open_ports"]["count"] or result["vulnerability"]["count"] or result["country"])
+    result["found"] = has_data  # báo cáo rỗng (Criminal IP chưa biết IP này) không được tính là "có kết quả" ở AI case và các bộ đếm chung
     _cip_cache_set(cache_key, result, _CIP_TTL["hit"] if has_data else _CIP_TTL["miss"])
     return result
 
@@ -16089,5 +16090,6 @@ def query_criminalip_domain(domain: str, api_key: str = "") -> Dict[str, Any]:
         _cip_cache_set(cache_key, result, error_ttl)
         return result
     result = _cip_normalize_domain(domain, payload)
+    result["found"] = bool(result["report_count"])  # như nhánh IP: chưa có lần quét nào thì không có kết quả
     _cip_cache_set(cache_key, result, _CIP_TTL["hit"] if result["report_count"] else _CIP_TTL["miss"])
     return result

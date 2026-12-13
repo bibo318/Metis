@@ -12,8 +12,8 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from ai_case_agent import analyze_case_hypotheses, discover_candidate_pivots, generate_case_assessment
 from ai_pivot_policy import classify_action, filter_actions as filter_pivot_actions, validate_candidate_pivot
 from ai_pivot_registry import resolve_sources_for_pivot
-from ai_provider_normalizers import normalize_case_findings, normalize_provider
-from ai_source_router import plan_next_step, source_skill_inventory
+from ai_provider_normalizers import PROVIDER_ENDPOINT_KEYS, normalize_case_findings, normalize_provider
+from ai_source_router import CONTEXT_ONLY_SOURCES, plan_next_step, source_skill_inventory
 from intel_query import is_domain, is_hash, is_ip, is_url, normalize_domain, normalize_ip, normalize_url
 
 
@@ -627,14 +627,17 @@ def assess_case(case: Dict[str, Any]) -> Dict[str, Any]:
     
     source_errors = len([s for s in sources if s.get("status") == "error"])
     sources_with_findings = len([s for s in sources if s.get("status") == "findings_or_context"])
+    # Nguồn chỉ cho BỐI CẢNH (tệp đã biết, đăng ký tên miền, cổng mở, lịch sử DNS) gần như luôn trả dữ liệu, kể cả cho chỉ báo lành tính, và không phải bằng chứng độc
+    # hại độc lập: không được dùng để nâng mức tin cậy tự suy ra (ba nguồn "có kết quả" kèm một quan hệ là đủ để nhãn "Well-Founded Malicious Finding" hiện lên).
+    corroborating_sources = len([s for s in sources if s.get("status") == "findings_or_context" and str(s.get("source") or "").strip().lower() not in CONTEXT_ONLY_SOURCES])
     obs_by_type: Dict[str, int] = {}
     for obs in observations:
         typ = str(obs.get("obs_type") or "unknown")
         obs_by_type[typ] = obs_by_type.get(typ, 0) + 1
     confidence = "insufficient_evidence"
-    if sources_with_findings >= 2 and (sum(obs_by_type.values()) + len(claims)) >= 3:
+    if corroborating_sources >= 2 and (sum(obs_by_type.values()) + len(claims)) >= 3:
         confidence = "reported_association"
-    if sources_with_findings >= 3 and relationships and any(obs_by_type.get(t, 0) for t in ("hash", "url", "domain", "ip")):
+    if corroborating_sources >= 3 and relationships and any(obs_by_type.get(t, 0) for t in ("hash", "url", "domain", "ip")):
         confidence = "corroborated_context"
     if ai_assessment.get("confidence_level"):
         confidence = ai_assessment.get("confidence_level")
@@ -943,9 +946,9 @@ def _run_single_source(root_type: str, root_value: str, source_id: str, keys: Di
             github_repos=github_repos,
         )
     if root_type == "domain":
-        return do_domain_intel(root_value, common["vt_key"], common["abusech_key"], common["otx_key"], tip_key=common["tip_key"], cb_key=common["cb_key"], rwlive_key=common["rwlive_key"], triage_key=common["triage_key"], ha_key=common["ha_key"], silentpush_key=common["silentpush_key"], driftnet_key=common["driftnet_key"], urlscan_key=common["urlscan_key"], shodan_key=common["shodan_key"], censys_key=common["censys_key"], etugen_key=common["etugen_key"], pulsedive_key=common["pulsedive_key"], fofa_key=common["fofa_key"], validin_key=common["validin_key"], netlas_key=common["netlas_key"], zoomeye_key=common["zoomeye_key"], twitter_key=common["twitter_key"], github_key=common["github_key"], dnsdumpster_key=common["dnsdumpster_key"], leakix_key=common["leakix_key"], phishstats_key=common["phishstats_key"], sources=source_list)
+        return do_domain_intel(root_value, common["vt_key"], common["abusech_key"], common["otx_key"], tip_key=common["tip_key"], cb_key=common["cb_key"], rwlive_key=common["rwlive_key"], triage_key=common["triage_key"], ha_key=common["ha_key"], silentpush_key=common["silentpush_key"], driftnet_key=common["driftnet_key"], urlscan_key=common["urlscan_key"], shodan_key=common["shodan_key"], censys_key=common["censys_key"], etugen_key=common["etugen_key"], pulsedive_key=common["pulsedive_key"], fofa_key=common["fofa_key"], validin_key=common["validin_key"], netlas_key=common["netlas_key"], zoomeye_key=common["zoomeye_key"], twitter_key=common["twitter_key"], github_key=common["github_key"], dnsdumpster_key=common["dnsdumpster_key"], leakix_key=common["leakix_key"], phishstats_key=common["phishstats_key"], criminalip_key=key("criminalip_key"), sources=source_list)
     if root_type == "ip":
-        return do_ip_intel(root_value, common["vt_key"], common["abusech_key"], common["otx_key"], tip_key=common["tip_key"], cb_key=common["cb_key"], threatbook_key=key("threatbook_key"), triage_key=common["triage_key"], ha_key=common["ha_key"], silentpush_key=common["silentpush_key"], driftnet_key=common["driftnet_key"], urlscan_key=common["urlscan_key"], shodan_key=common["shodan_key"], censys_key=common["censys_key"], etugen_key=common["etugen_key"], pulsedive_key=common["pulsedive_key"], fofa_key=common["fofa_key"], validin_key=common["validin_key"], netlas_key=common["netlas_key"], zoomeye_key=common["zoomeye_key"], twitter_key=common["twitter_key"], github_key=common["github_key"], abuseipdb_key=key("abuseipdb_key"), greynoise_key=key("greynoise_key"), leakix_key=common["leakix_key"], phishstats_key=common["phishstats_key"], sources=source_list)
+        return do_ip_intel(root_value, common["vt_key"], common["abusech_key"], common["otx_key"], tip_key=common["tip_key"], cb_key=common["cb_key"], threatbook_key=key("threatbook_key"), triage_key=common["triage_key"], ha_key=common["ha_key"], silentpush_key=common["silentpush_key"], driftnet_key=common["driftnet_key"], urlscan_key=common["urlscan_key"], shodan_key=common["shodan_key"], censys_key=common["censys_key"], etugen_key=common["etugen_key"], pulsedive_key=common["pulsedive_key"], fofa_key=common["fofa_key"], validin_key=common["validin_key"], netlas_key=common["netlas_key"], zoomeye_key=common["zoomeye_key"], twitter_key=common["twitter_key"], github_key=common["github_key"], abuseipdb_key=key("abuseipdb_key"), greynoise_key=key("greynoise_key"), leakix_key=common["leakix_key"], phishstats_key=common["phishstats_key"], criminalip_key=key("criminalip_key"), sources=source_list)
     if root_type == "url":
         return do_url_intel(root_value, common["vt_key"], common["abusech_key"], common["otx_key"], tip_key=common["tip_key"], cb_key=common["cb_key"], triage_key=common["triage_key"], ha_key=common["ha_key"], silentpush_key=common["silentpush_key"], urlscan_key=common["urlscan_key"], pulsedive_key=common["pulsedive_key"], github_key=common["github_key"], phishstats_key=common["phishstats_key"], sources=source_list)
     if root_type == "infra":
@@ -1023,14 +1026,54 @@ def _count_result(value: Any) -> int:
     if isinstance(value, list):
         return len(value)
     if isinstance(value, dict):
-        for key in ("data", "results", "items", "matches", "articles", "tweets", "posts", "victims", "pulses", "detections", "relationships", "normalized_relations"):
+        for key in ("data", "results", "items", "matches", "articles", "tweets", "posts", "victims", "pulses", "detections", "relationships", "normalized_relations", "records"):
             item = value.get(key)
             if isinstance(item, list):
                 return len(item)
             if isinstance(item, dict):
                 return len(item)
+        # Nguồn tự báo "không có bản ghi" (found=False) hoặc "bỏ qua, không gửi đi" (skipped=True): các khóa còn lại chỉ là siêu dữ liệu (tên nguồn, giá trị đã tra,
+        # địa chỉ dịch vụ, thông điệp) chứ không phải kết quả, nên không được đếm thành "có kết quả" (kéo theo mức tin cậy tự suy ra của vụ việc).
+        if value.get("found") is False or value.get("skipped") is True:
+            return 0
         return len([key for key, item in value.items() if key not in {"error", "message", "raw", "normalized", "meta"} and item not in (None, "", [], {})])
     return 1 if str(value or "").strip() else 0
+
+
+# Quan sát dùng để dò mâu thuẫn "bối cảnh lành tính" và "tín hiệu xấu" (xem _case_contradictions).
+_BENIGN_FLAG_TYPES = {"internet_noise", "benign_service"}  # GreyNoise: chỉ tính khi giá trị là "true"
+_BENIGN_PRESENCE_TYPES = {"known_file"}  # CIRCL hashlookup: sự có mặt của quan sát đã là tín hiệu "tệp đã biết"
+_ALWAYS_BAD_TYPES = {"threat_type", "botnet_c2_listing"}  # ThreatFox/URLhaus phân loại mối đe dọa; Feodo Tracker liệt kê máy chủ C2
+_BENIGN_REPUTATION_LABELS = {"", "0", "none", "low", "safe", "unknown", "clean", "benign", "retired"}
+_DANGEROUS_RISK_LEVELS = {"dangerous", "critical"}  # Criminal IP: Safe < Low < Moderate < Dangerous < Critical
+
+
+def _is_benign_context(obs: Dict[str, Any]) -> bool:
+    typ = obs.get("obs_type")
+    if typ in _BENIGN_PRESENCE_TYPES:
+        return True
+    return typ in _BENIGN_FLAG_TYPES and str(obs.get("value")).strip().lower() == "true"
+
+
+def _is_malicious_signal(obs: Dict[str, Any]) -> bool:
+    """Một quan sát có thật sự là tín hiệu xấu không. Loại quan sát một mình chưa đủ: VirusTotal "0/70" hay AbuseIPDB 0 là KHÔNG ai báo gì, nếu tính là tín hiệu xấu thì
+    mọi IP lành tính nằm trong danh sách RIOT của GreyNoise đều bị báo mâu thuẫn giả."""
+    typ = obs.get("obs_type")
+    value = str(obs.get("value") or "").strip().lower()
+    if typ in _ALWAYS_BAD_TYPES:
+        return True
+    if typ == "detection_summary":
+        flagged = value.split("/", 1)[0].strip()  # "độc hại/tổng" của VirusTotal
+        return flagged.isdigit() and int(flagged) > 0
+    if typ == "reputation_score":
+        if re.fullmatch(r"\d+(?:\.\d+)?", value):  # AbuseIPDB: số 0-100
+            return float(value) > 0
+        return value not in _BENIGN_REPUTATION_LABELS  # Pulsedive: nhãn chữ (none, low, medium, high, critical, retired...)
+    if typ == "av_detection_percent":  # Team Cymru MHR
+        return bool(re.fullmatch(r"\d+(?:\.\d+)?", value)) and float(value) > 0
+    if typ == "risk_level":
+        return value in _DANGEROUS_RISK_LEVELS
+    return False
 
 
 def _case_contradictions(claims: List[Dict[str, Any]], observations: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -1053,8 +1096,8 @@ def _case_contradictions(claims: List[Dict[str, Any]], observations: List[Dict[s
             "values": sorted(malware)[:12],
             "guidance": "Compare sample behavior, config, and rule matches before collapsing labels.",
         })
-    benign_noise = [obs for obs in observations if obs.get("obs_type") in {"internet_noise", "benign_service"} and str(obs.get("value")).lower() == "true"]
-    malicious_scores = [obs for obs in observations if obs.get("obs_type") in {"detection_summary", "reputation_score", "threat_type"}]
+    benign_noise = [obs for obs in observations if _is_benign_context(obs)]
+    malicious_scores = [obs for obs in observations if _is_malicious_signal(obs)]
     if benign_noise and malicious_scores:
         out.append({
             "type": "benign_noise_vs_malicious_signal",
@@ -1472,6 +1515,8 @@ def _extract_artifacts(context: Any, source: str = "context", out: Optional[Dict
                 if isinstance(artifact, dict):
                     _add_artifact(out, artifact.get("type"), artifact.get("value"), ",".join(str(x) for x in artifact.get("sources", [])[:4]) if isinstance(artifact.get("sources"), list) else source)
         for key, value in list(context.items())[:180]:
+            if str(key).lower() in PROVIDER_ENDPOINT_KEYS:
+                continue
             _extract_artifacts(value, str(key or source), out, budget)
     elif isinstance(context, list):
         for item in context[:160]:
@@ -1807,6 +1852,13 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
         "pulsedive": ("Pulsedive", "fa-database"),
         "threatactorusernames": ("Threat Actor Profiler", "fa-user-secret"),
         "yara_forge": ("YARA Rulesets", "fa-file-shield"),
+        "circl_hashlookup": ("CIRCL Hashlookup", "fa-file-circle-check"),
+        "cymru_mhr": ("Team Cymru MHR", "fa-biohazard"),
+        "rdap": ("RDAP Registration", "fa-id-card"),
+        "internetdb": ("Shodan InternetDB", "fa-door-open"),
+        "mnemonic_pdns": ("Mnemonic Passive DNS", "fa-clock-rotate-left"),
+        "feodotracker": ("Feodo Tracker", "fa-spider"),
+        "criminalip": ("Criminal IP", "fa-fingerprint"),
     }
 
     rows = []
@@ -2876,6 +2928,13 @@ def _clean_obs_source(raw_source: str, value: str, obs_type: str, stmt: str) -> 
         "commoncrawl": "Common Crawl",
         "archive": "Wayback Machine",
         "orkl": "ORKL CTI",
+        "circl_hashlookup": "CIRCL Hashlookup",
+        "cymru_mhr": "Team Cymru MHR",
+        "rdap": "RDAP Registration",
+        "internetdb": "Shodan InternetDB",
+        "mnemonic_pdns": "Mnemonic Passive DNS",
+        "feodotracker": "Feodo Tracker",
+        "criminalip": "Criminal IP",
     }
     if s in clean_map:
         return clean_map[s]

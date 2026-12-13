@@ -24,6 +24,8 @@ CVE_RE = re.compile(r"\bCVE-\d{4}-\d{4,7}\b", re.I)
 ACTOR_KEYS = {"actor", "actors", "adversary", "adversaries", "threat_actor", "threat_actors", "apt", "group", "groups"}
 MALWARE_KEYS = {"malware", "malware_family", "malware_families", "family", "families", "signature", "suggested_threat_label"}
 REPORT_KEYS = {"pulse", "pulses", "report", "reports", "article", "articles", "title", "name"}
+# Địa chỉ dịch vụ của CHÍNH nguồn (trang tra cứu, máy chủ RDAP, trang máy chủ trên Shodan): không bao giờ là chỉ báo của vụ việc nên các bước quét văn bản tự do bỏ qua.
+PROVIDER_ENDPOINT_KEYS = frozenset({"service_url", "host_url", "rdap_server"})
 
 
 def normalize_case_findings(context: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
@@ -44,8 +46,12 @@ def normalize_provider(source: str, data: Any, root: Optional[Dict[str, str]] = 
     source = str(source or "source").strip() or "source"
     root = root or {}
     out = {"observations": [], "claims": [], "relationships": []}
-    _extract_artifacts(data, source, out)
     lowered = source.lower()
+    structured = _STRUCTURED_NORMALIZERS.get(re.sub(r"[^a-z0-9]+", "", lowered))
+    if structured is not None:
+        structured(source, data, root, out)
+        return _dedupe(out)
+    _extract_artifacts(data, source, out)
     if lowered in {"alienvault", "alienvault_otx", "otx"}:
         _normalize_otx(source, data, root, out)
     elif lowered in {"threatfox"}:
@@ -373,6 +379,338 @@ def _normalize_binary_lab(source: str, data: Any, root: Dict[str, str], out: Dic
         _add_claim(out, "threat_attribution", summary, source, f"Threat attribution finding: {summary}", "static_analysis", attribution_text[:2000])
 
 
+# ---------------------------------------------------------------------------
+# Bảy nguồn mà Metis đã chuẩn hóa sẵn ở backend (intel_query.query_*): CIRCL hashlookup, Team Cymru MHR, RDAP, Shodan InternetDB, Mnemonic Passive DNS,
+# Feodo Tracker và Criminal IP. Dạng dữ liệu đã biết nên chỉ đọc đúng các trường cần và KHÔNG quét văn bản tự do tìm IOC: quét như vậy sẽ biến địa chỉ
+# dịch vụ của chính nguồn (service_url), tên tệp mẫu như "kernel32.dll", tên MIME ("application/vnd.ms-excel") hay tên máy chủ phân giải thành "tên miền"
+# có thể pivot. Mỗi nguồn chỉ phát ra một ít bằng chứng có giá trị vì tác tử AI chỉ thấy 40-60 quan sát đầu của một vụ việc.
+# Bằng chứng ÂM TÍNH (found=False, bỏ qua, lỗi) không bao giờ thành quan sát: "không thấy" không phải một sự thật về chỉ báo.
+# ---------------------------------------------------------------------------
+_CVE_ID_RE = re.compile(r"^CVE-\d{4}-\d{4,9}$")
+# Trạng thái EPP của RDAP đáng ghi lại: tên miền bị tạm ngưng, đang bị xóa hoặc đang trong thời gian chuộc. Các trạng thái "... prohibited" là mặc định của
+# mọi tên miền đang yên và không nói lên điều gì.
+_RDAP_NOTABLE_STATUS = ("hold", "pending delete", "redemption", "pending restore", "revoked", "inactive")
+_PDNS_ADDRESS_TYPES = {"a": "ip", "aaaa": "ip", "cname": "domain"}
+_CIP_DANGEROUS_LEVELS = {"dangerous", "critical"}
+
+
+def _structured_row(data: Any) -> Dict[str, Any]:
+    """Bản ghi dạng dict của một nguồn đã chuẩn hóa, hoặc {} khi nguồn báo lỗi. Thẻ "tập trung" của giao diện gói dữ liệu trong `provider_data`."""
+    if isinstance(data, dict) and isinstance(data.get("provider_data"), dict):
+        data = data["provider_data"]
+    if not isinstance(data, dict) or data.get("error"):
+        return {}
+    return data
+
+
+def _bounded_int(value: Any, low: int, high: Optional[int]) -> Optional[int]:
+    """Số nguyên trong [low, high] từ số hoặc chuỗi số; None khi thiếu, sai kiểu (bool, danh sách...) hoặc ngoài khoảng."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        number = int(float(str(value).strip()))
+    except (ValueError, OverflowError):
+        return None
+    if number < low or (high is not None and number > high):
+        return None
+    return number
+
+
+def _short(value: Any, limit: int) -> str:
+    return _clean(value)[:limit]
+
+
+def _safe_ip(value: str) -> str:
+    """IP chuẩn hóa hoặc chuỗi rỗng; chuỗi lạ (ví dụ "[::1") không làm đổ cả bộ chuẩn hóa."""
+    try:
+        return normalize_ip(value)
+    except ValueError:
+        return ""
+
+
+def _normalize_circl_hashlookup(source: str, data: Any, root: Dict[str, str], out: Dict[str, List[Dict[str, Any]]]) -> None:
+    """CIRCL hashlookup: hash có trong CSDL tệp đã biết (NSRL, bản phân phối hệ điều hành...). Đó là NGỮ CẢNH, không phải kết luận: tệp bị lạm dụng cũng nằm ở đó.
+    FileName/ProductName chỉ là MỘT bản ghi ví dụ trong hàng trăm nghìn gói nên cố ý không dùng làm danh tính của tệp; KnownMalicious chỉ cho biết hash có trong
+    một danh sách bên thứ ba (kể cả với tệp lành tính phổ biến) nên chỉ ghi vào lời giải thích, không thành tín hiệu độc hại."""
+    row = _structured_row(data)
+    if row.get("found") is not True:
+        return
+    known_in = [name for name in (_short(item, 40) for item in _as_list(row.get("known_in"))[:6]) if name][:4]
+    trust = _bounded_int(row.get("trust"), 0, 100)
+    packages = _bounded_int(row.get("package_count"), 1, None)
+    parts = []
+    if known_in:
+        parts.append("in " + ", ".join(known_in))
+    if trust is not None:
+        parts.append(f"trust {trust}/100")
+    if packages:
+        parts.append(f"{packages} packages")
+    value = "known file" + (f" ({'; '.join(parts)})" if parts else "")
+    statement = ("CIRCL hashlookup lists this hash in known-file datasets. That is context about a file that exists in the wild, not a verdict: "
+                 "legitimate software appears here, and so do tools that attackers abuse.")
+    flagged = _short(row.get("known_malicious"), 80)
+    if flagged:
+        statement += f" A third-party list ({flagged}) also carries the hash; presence in such a list is not proof of malicious use."
+    _add_observation(out, "known_file", value, source, statement, "known_file_context", {"trust": trust, "known_in": known_in, "package_count": packages})
+
+
+def _normalize_cymru_mhr(source: str, data: Any, root: Dict[str, str], out: Dict[str, List[Dict[str, Any]]]) -> None:
+    """Team Cymru MHR: tỷ lệ phần trăm công cụ chống virus nhận ra hash. found=False nghĩa là "chưa thấy" chứ không phải "sạch" nên không sinh bằng chứng."""
+    row = _structured_row(data)
+    if row.get("found") is not True:
+        return
+    percent = _bounded_int(row.get("detection_percent"), 0, 100)
+    if percent is None:
+        return
+    last_seen = _short(row.get("last_seen"), 25)
+    seen = f"; last seen {last_seen[:10]}" if last_seen else ""
+    _add_observation(out, "av_detection_percent", str(percent), source,
+                     f"Team Cymru Malware Hash Registry reports that {percent}% of the antivirus engines it tracks detect this hash{seen}.",
+                     "provider_summary", {"detection_percent": percent, "last_seen": last_seen})
+
+
+def _normalize_rdap(source: str, data: Any, root: Dict[str, str], out: Dict[str, List[Dict[str, Any]]]) -> None:
+    """RDAP: tuổi tên miền, nhà đăng ký, trạng thái đáng chú ý (hold, pending delete...) và máy chủ tên khác thường. Chủ sở hữu và liên hệ cá nhân không có trong
+    dữ liệu. found=False chỉ có nghĩa khi `reason` là not_registered (kèm lời nhắc rằng tên đăng ký có thể là tên khác tên đã tra); TLD không có dịch vụ RDAP
+    hay giá trị không phải tên miền không nói lên điều gì về chỉ báo."""
+    row = _structured_row(data)
+    registered = _short(row.get("registered_domain") or row.get("domain"), 253)
+    if row.get("found") is False:
+        if row.get("reason") == "not_registered":
+            _add_observation(out, "domain_status", "no RDAP record (possibly unregistered)", source,
+                             f"RDAP has no registration record for {registered or 'the queried name'}. It may be unregistered or expired, or the registered name "
+                             "may differ from the name that was queried.", "registration_context", {"reason": "not_registered", "registered_domain": registered})
+        return
+    if row.get("found") is not True:
+        return
+    subject = registered or "the domain"
+    age = _bounded_int(row.get("age_days"), 0, None)
+    created = _short(row.get("created"), 25)[:10]
+    if age is not None:
+        _add_observation(out, "domain_age_days", str(age), source,
+                         f"RDAP shows {subject} was registered on {created or 'an unknown date'} ({age} days ago).",
+                         "registration_context", {"created": created, "age_days": age})
+    registrar = _short(row.get("registrar"), 120)
+    if registrar:
+        _add_observation(out, "registrar", registrar, source, f"RDAP names {registrar} as the registrar of {subject}.", "registration_context", {"registrar": registrar})
+    notable: List[str] = []
+    for item in _as_list(row.get("status"))[:30]:
+        text = _short(item, 64).lower()
+        if text and text not in notable and any(mark in text for mark in _RDAP_NOTABLE_STATUS):
+            notable.append(text)
+    for text in notable[:3]:
+        _add_observation(out, "domain_status", text, source, f"RDAP lists the status '{text}' for {subject}.", "registration_context", {"status": text})
+    subject_ref = {"type": "domain", "value": registered or _clean(root.get("value"))}
+    kept = 0
+    for item in _as_list(row.get("nameservers"))[:13]:
+        host = normalize_domain(_short(item, 253))
+        if not host or not is_domain(host) or not classify_noise("domain", host)[0]:
+            continue  # máy chủ tên của nền tảng dùng chung (Cloudflare, AWS...) không phân biệt được tên miền này với hàng triệu tên khác
+        _add_observation(out, "nameserver", host, source, f"RDAP lists {host} as a nameserver of {subject}.", "registration_context", {"nameserver": host})
+        _add_relation(out, subject_ref, "uses_nameserver", {"type": "nameserver", "value": host}, source, {"nameserver": host})
+        kept += 1
+        if kept >= 6:
+            break
+
+
+def _internetdb_vuln_rows(value: Any) -> List[Dict[str, Any]]:
+    """CVE do InternetDB suy ra. Backend trả danh sách {id, kev, ransomware, epss} đã xếp hạng; chuỗi trần (bản cũ hoặc đã bị giao diện rút gọn) vẫn đọc được."""
+    rows: List[Dict[str, Any]] = []
+    seen = set()
+    for item in _as_list(value)[:300]:
+        raw_id = item.get("id") if isinstance(item, dict) else item
+        cve = _short(raw_id, 40).upper()
+        if not _CVE_ID_RE.match(cve) or cve in seen:
+            continue
+        seen.add(cve)
+        epss = item.get("epss") if isinstance(item, dict) else None
+        rows.append({
+            "id": cve,
+            "kev": isinstance(item, dict) and item.get("kev") is True,
+            "ransomware": isinstance(item, dict) and item.get("ransomware") is True,
+            "epss": float(epss) if isinstance(epss, (int, float)) and not isinstance(epss, bool) and 0.0 <= float(epss) <= 1.0 else None,
+        })
+    rows.sort(key=lambda r: (not r["kev"], -(r["epss"] or 0.0)))  # sắp xếp ổn định: giữ thứ tự "CVE mới hơn trước" mà backend đã xếp
+    return rows
+
+
+def _normalize_internetdb(source: str, data: Any, root: Dict[str, str], out: Dict[str, List[Dict[str, Any]]]) -> None:
+    """Shodan InternetDB: cổng mở, CVE SUY RA từ phiên bản dịch vụ (không xác nhận khai thác được), thẻ và tên máy chủ của một IP công khai. Dữ liệu là ảnh chụp cũ
+    (cập nhật mỗi tuần). CVE thuộc danh mục CISA KEV (đối chiếu cục bộ ở backend) mang loại riêng `known_exploited_cve` vì AI chỉ thấy loại và giá trị."""
+    row = _structured_row(data)
+    if row.get("found") is not True:
+        return
+    ip = _short(row.get("ip"), 64) or _clean(root.get("value"))
+    ports_total = _bounded_int(row.get("ports_total"), 0, None) or 0
+    ports = [p for p in _as_list(row.get("ports"))[:200] if isinstance(p, int) and not isinstance(p, bool) and 1 <= p <= 65535][:12]
+    for port in ports:
+        more = f" ({ports_total} open ports in total)" if ports_total > len(ports) else ""
+        _add_observation(out, "open_port", str(port), source, f"Shodan InternetDB lists open port {port}{more}.", "infra_context", {"port": port, "ports_total": ports_total})
+    vulns = _internetdb_vuln_rows(row.get("vulns"))
+    vulns_total = max(_bounded_int(row.get("vulns_total"), 0, None) or 0, len(vulns))
+    for vuln in vulns[:8]:
+        note = "; CISA KEV lists it as exploited in the wild (matched against the local catalog)" if vuln["kev"] else ""
+        if vuln["ransomware"]:
+            note += "; known ransomware campaign use"
+        if vuln["epss"] is not None:
+            note += f"; EPSS {vuln['epss']:.3f}"
+        more = f" ({vulns_total} inferred CVEs in total)" if vulns_total > min(len(vulns), 8) else ""
+        _add_observation(out, "known_exploited_cve" if vuln["kev"] else "cve", vuln["id"], source,
+                         f"Shodan InternetDB infers {vuln['id']} for {ip} from a service version; this is not confirmed to be exploitable{note}{more}.",
+                         "inferred_from_banner", {"cve": vuln["id"], "kev": vuln["kev"], "epss": vuln["epss"]})
+    for tag in _as_list(row.get("tags"))[:6]:
+        label = _short(tag, 40)
+        if label:
+            _add_observation(out, "tag", label, source, f"Shodan InternetDB tag: {label}.", "provider_tag", {"tag": label})
+    ip_ref = {"type": "ip", "value": ip}
+    for item in _as_list(row.get("hostnames"))[:5]:
+        host = normalize_domain(_short(item, 253))
+        if host and is_domain(host):
+            _add_observation(out, "domain", host, source, f"Shodan InternetDB lists the hostname {host} for {ip}.", "infra_context", {"hostname": host})
+            _add_relation(out, ip_ref, "has_hostname", {"type": "domain", "value": host}, source, {"hostname": host})
+
+
+def _normalize_mnemonic_pdns(source: str, data: Any, root: Dict[str, str], out: Dict[str, List[Dict[str, Any]]]) -> None:
+    """Mnemonic Passive DNS: lịch sử phân giải mới thấy nhất trước. Một quan sát tóm tắt (kèm cảnh báo bị chặn trần, lấy mẫu hay ngày ước lượng) và tối đa vài địa chỉ
+    hoặc tên đáng pivot. Với IP chung (hosting dùng chung) danh sách tên có thể không liên quan nhau nên chỉ lấy vài bản ghi mới nhất."""
+    row = _structured_row(data)
+    if row.get("found") is not True:
+        return
+    records = [r for r in _as_list(row.get("records"))[:100] if isinstance(r, dict)]
+    if not records:
+        return
+    kind = "ip" if row.get("kind") == "ip" else "domain"
+    indicator = _short(row.get("indicator"), 253) or _clean(root.get("value"))
+    total = max(_bounded_int(row.get("total"), 0, None) or 0, len(records))
+    caveats = []
+    if row.get("total_capped") is True:
+        caveats.append("count capped")
+    if row.get("sampled") is True:
+        caveats.append("sampled")
+    if row.get("degraded") is True:
+        caveats.append("dates estimated")
+    first, last = _short(row.get("first_seen"), 25)[:10], _short(row.get("last_seen"), 25)[:10]
+    span = f", {first} to {last}" if first and last else ""
+    value = f"{total}{'+' if row.get('total_capped') is True else ''} records{span}" + (f" ({', '.join(caveats)})" if caveats else "")
+    _add_observation(out, "passive_dns_summary", value, source,
+                     f"Mnemonic passive DNS holds {total} resolution record(s) for {indicator}. Its sensors cover only part of the Internet, so a short history "
+                     "does not make the name new and an empty one does not make it safe.", "passive_dns", {"total": total, "first_seen": first, "last_seen": last})
+    seen = set()
+    shown = 0
+    for rec in records:
+        record_type = _short(rec.get("type"), 10).lower()
+        answer_type = _PDNS_ADDRESS_TYPES.get(record_type)
+        query = normalize_domain(_short(rec.get("query"), 253))
+        answer = _short(rec.get("answer"), 253).lower().rstrip(".")
+        if not answer_type or not query or not is_domain(query):
+            continue
+        answer = _safe_ip(answer) if answer_type == "ip" else normalize_domain(answer)
+        if not answer or (answer_type == "domain" and not is_domain(answer)) or (query, answer) in seen:
+            continue
+        seen.add((query, answer))
+        raw = {"type": record_type, "query": query, "answer": answer, "count": _bounded_int(rec.get("count"), 0, None),
+               "first_seen": _short(rec.get("first_seen"), 25)[:10], "last_seen": _short(rec.get("last_seen"), 25)[:10]}
+        _add_relation(out, {"type": "domain", "value": query}, "resolves_to" if answer_type == "ip" else "cname_to", {"type": answer_type, "value": answer}, source, raw)
+        # Tên miền gốc: pivot sang địa chỉ/tên đích. IP gốc: pivot sang tên miền đã từng phân giải về nó (CNAME không có nghĩa với IP).
+        if shown < 8 and (kind == "domain" or answer_type == "ip"):
+            typ, value = (answer_type, answer) if kind == "domain" else ("domain", query)
+            _add_observation(out, typ, value, source, f"Mnemonic passive DNS: {query} {record_type.upper()} {answer}.", "passive_dns", raw)
+            shown += 1
+        if len(seen) >= 10:
+            break
+
+
+def _normalize_feodotracker(source: str, data: Any, root: Dict[str, str], out: Dict[str, List[Dict[str, Any]]]) -> None:
+    """Feodo Tracker (abuse.ch): danh sách chặn máy chủ điều khiển (C2) của botnet. Có trong danh sách là tín hiệu mạnh; KHÔNG có trong danh sách chỉ là "chưa thấy"."""
+    row = _structured_row(data)
+    if row.get("found") is not True:
+        return
+    ip = _short(row.get("ip"), 64) or _clean(root.get("value"))
+    malware = _short(row.get("malware"), 80)
+    status = _short(row.get("status"), 20).lower()
+    port = _bounded_int(row.get("port"), 1, 65535)
+    first, last = _short(row.get("first_seen"), 25)[:10], _short(row.get("last_online"), 25)[:10]
+    value = f"{malware or 'botnet'} C2" + (f" on port {port}" if port else "") + (f" ({status})" if status else "")
+    when = (f" First seen {first}." if first else "") + (f" Last online {last}." if last else "")
+    _add_observation(out, "botnet_c2_listing", value, source,
+                     f"Feodo Tracker (abuse.ch) lists {ip} as a botnet command-and-control server{f' for {malware}' if malware else ''}.{when}",
+                     "curated_ioc", {"malware": malware, "status": status, "port": port, "first_seen": first, "last_online": last})
+    if malware:
+        _add_claim(out, "malware", malware, source, f"Feodo Tracker associates {ip} with the botnet malware {malware}.", "curated_ioc", {"malware": malware})
+        _add_relation(out, {"type": "ip", "value": ip}, "associated_malware_claim", {"type": "malware", "value": malware}, source, {"malware": malware})
+    as_name = _short(row.get("as_name"), 120)
+    if as_name:
+        _add_observation(out, "hosting_org", as_name, source, f"Feodo Tracker reports hosting context {as_name}.", "infra_context", {"as_name": as_name})
+    as_number = _bounded_int(row.get("as_number"), 1, 4294967295)
+    if as_number:
+        _add_observation(out, "asn", f"AS{as_number}", source, f"Feodo Tracker reports ASN AS{as_number}.", "infra_context", {"as_number": as_number})
+
+
+def _normalize_criminalip(source: str, data: Any, root: Dict[str, str], out: Dict[str, List[Dict[str, Any]]]) -> None:
+    """Criminal IP (cần khóa API): mức rủi ro (Safe/Low/Moderate/Dangerous/Critical), cờ như VPN/Tor/Scanner, cổng mở và CVE của một IP, hoặc mức rủi ro và nhãn
+    vấn đề của các lần quét đã có cho một tên miền. Báo cáo rỗng (found=False) không phát ra gì."""
+    row = _structured_row(data)
+    if not row or row.get("found") is False:
+        return
+    is_ip = bool(_clean(row.get("ip")))
+    subject = _short(row.get("ip") or row.get("domain"), 253) or _clean(root.get("value"))
+    level = _short(row.get("risk_level"), 20)
+    if level:
+        directions = ""
+        if is_ip:
+            inbound, outbound = _short(row.get("risk_level_inbound"), 20), _short(row.get("risk_level_outbound"), 20)
+            directions = f" (inbound {inbound or 'unknown'}, outbound {outbound or 'unknown'})" if inbound or outbound else ""
+        _add_observation(out, "risk_level", level, source, f"Criminal IP rates {subject} as {level}{directions}.", "reputation", {"risk_level": level})
+    labels: List[str] = []
+    for item in _as_list(row.get("issues"))[:12] + _as_list(row.get("categories"))[:8]:
+        label = _short(item, 60)
+        if label and label not in labels:
+            labels.append(label)
+    for label in labels[:6]:
+        _add_observation(out, "tag", label, source, f"Criminal IP flags {subject}: {label}.", "provider_tag", {"tag": label})
+    if not is_ip:
+        return
+    ports = _first_dict(row, ["open_ports"])
+    for item in [p for p in _as_list(ports.get("items"))[:50] if isinstance(p, dict)][:10]:
+        number = _bounded_int(item.get("port"), 1, 65535)
+        if number is None:
+            continue
+        service = " ".join(part for part in (_short(item.get("service"), 60), _short(item.get("version"), 40)) if part)
+        flag = "; flagged as vulnerable" if item.get("vulnerable") is True else ""
+        _add_observation(out, "open_port", str(number), source, f"Criminal IP lists open port {number}{f' ({service})' if service else ''}{flag}.", "infra_context", {"port": number, "service": service})
+    vulns = _first_dict(row, ["vulnerability"])
+    for item in [v for v in _as_list(vulns.get("items"))[:50] if isinstance(v, dict)][:8]:
+        cve = _short(item.get("cve_id"), 40).upper()
+        if not _CVE_ID_RE.match(cve):
+            continue
+        cvss = item.get("cvss")
+        score = f"; CVSS {cvss}" if isinstance(cvss, (int, float)) and not isinstance(cvss, bool) else ""
+        _add_observation(out, "cve", cve, source, f"Criminal IP associates {cve} with {subject}{score}.", "inferred_from_banner", {"cve": cve, "cvss": cvss})
+    org = _short(row.get("organization") or row.get("as_name"), 120)
+    if org:
+        _add_observation(out, "hosting_org", org, source, f"Criminal IP reports hosting context {org}.", "infra_context", {"organization": org})
+    as_number = _bounded_int(row.get("as_number"), 1, 4294967295)
+    if as_number:
+        _add_observation(out, "asn", f"AS{as_number}", source, f"Criminal IP reports ASN AS{as_number}.", "infra_context", {"as_number": as_number})
+
+
+# Khóa là tên nguồn đã bỏ mọi ký tự không phải chữ-số ("criminal-ip", "Criminal_IP" đều thành "criminalip"): thẻ "tập trung" của giao diện đặt tên theo nhãn hiển thị
+# ("Team Cymru MHR" -> "team-cymru-mhr") chứ không theo mã nguồn.
+_STRUCTURED_NORMALIZERS = {
+    "circlhashlookup": _normalize_circl_hashlookup,
+    "cymrumhr": _normalize_cymru_mhr,
+    "teamcymrumhr": _normalize_cymru_mhr,
+    "rdap": _normalize_rdap,
+    "rdapdomainregistration": _normalize_rdap,
+    "internetdb": _normalize_internetdb,
+    "shodaninternetdb": _normalize_internetdb,
+    "mnemonicpdns": _normalize_mnemonic_pdns,
+    "mnemonicpassivedns": _normalize_mnemonic_pdns,
+    "feodotracker": _normalize_feodotracker,
+    "criminalip": _normalize_criminalip,
+}
+
+
 def _normalize_generic_claims(source: str, data: Any, root: Dict[str, str], out: Dict[str, List[Dict[str, Any]]], parent_key: str = "", budget: Optional[Dict[str, int]] = None) -> None:
     if budget is None:
         budget = {"nodes": 0}
@@ -431,6 +769,8 @@ def _extract_artifacts(data: Any, source: str, out: Dict[str, List[Dict[str, Any
     budget["nodes"] += 1
     if isinstance(data, dict):
         for key, value in list(data.items())[:140]:
+            if str(key).lower() in PROVIDER_ENDPOINT_KEYS:
+                continue
             sub_field = f"{field_context}.{key}" if field_context else str(key)
             _extract_artifacts(value, source, out, budget, sub_field)
     elif isinstance(data, list):

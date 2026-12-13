@@ -15,18 +15,18 @@ LOOKUP_TOOL_BY_TYPE = {
 
 SOURCE_PRIORITY = {
     "hash": [
-        "virustotal", "malwarebazaar", "threatfox", "yaraify", "triage", "hybrid-analysis",
-        "alienvault", "malshare", "tip", "urlscan", "github_repos", "malware_news", "rss_intel",
+        "virustotal", "malwarebazaar", "threatfox", "circl_hashlookup", "cymru_mhr", "yaraify", "triage",
+        "hybrid-analysis", "alienvault", "malshare", "tip", "urlscan", "github_repos", "malware_news", "rss_intel",
     ],
     "domain": [
-        "virustotal", "threatfox", "urlhaus", "urlscan", "alienvault", "pulsedive",
+        "virustotal", "threatfox", "urlhaus", "urlscan", "alienvault", "rdap", "mnemonic_pdns", "pulsedive",
         "reputation_feeds", "greynoise", "silentpush", "validin", "crtsh", "dnsdumpster",
-        "shodan", "censys", "fofa", "malware_news", "rss_intel",
+        "shodan", "censys", "fofa", "criminalip", "malware_news", "rss_intel",
     ],
     "ip": [
-        "virustotal", "threatfox", "urlhaus", "urlscan", "alienvault", "abuseipdb",
-        "greynoise", "pulsedive", "reputation_feeds", "shodan", "censys", "ripe",
-        "sans", "validin", "silentpush", "fofa",
+        "virustotal", "threatfox", "feodotracker", "urlhaus", "urlscan", "alienvault", "abuseipdb",
+        "greynoise", "internetdb", "mnemonic_pdns", "pulsedive", "reputation_feeds", "shodan", "censys", "ripe",
+        "sans", "validin", "silentpush", "fofa", "criminalip",
     ],
     "url": [
         "urlhaus", "urlscan", "virustotal", "threatfox", "alienvault", "pulsedive",
@@ -64,6 +64,13 @@ SOURCE_ROLE = {
     "threat_actor_knowledge": "actor profile context",
     "malware_tools_knowledge": "malware/tool profile context",
     "misp_galaxy": "taxonomy and alias context",
+    "circl_hashlookup": "known-good file context (NSRL and vendor datasets); a hit is context, never a verdict",
+    "cymru_mhr": "antivirus detection-rate corroboration for a hash",
+    "rdap": "domain registration age, registrar, status, and nameserver context",
+    "internetdb": "passive open-port, vulnerability, and tag context for an IP",
+    "mnemonic_pdns": "passive DNS resolution history",
+    "feodotracker": "botnet command-and-control listing corroboration",
+    "criminalip": "IP and domain risk rating, exposed ports, and vulnerability context",
 }
 
 SOURCE_SAFETY_CLASS = {
@@ -87,6 +94,9 @@ SOURCE_SAFETY_CLASS = {
     "silentpush": "PASSIVE_INFRA",
     "crtsh": "PASSIVE_INFRA",
     "dnsdumpster": "PASSIVE_INFRA",
+    "internetdb": "PASSIVE_INFRA",
+    "mnemonic_pdns": "PASSIVE_INFRA",
+    "criminalip": "PASSIVE_INFRA",
     "urlscan": "PASSIVE_REMOTE",
     "archive": "PASSIVE_ARCHIVE",
     "commoncrawl": "PASSIVE_ARCHIVE",
@@ -97,6 +107,17 @@ SOURCE_SAFETY_CLASS = {
     "malware_news": "REPORTING_CONTEXT",
     "rss_intel": "REPORTING_CONTEXT",
     "orkl": "REPORTING_CONTEXT",
+}
+
+# Nguồn chỉ cho BỐI CẢNH: gần như luôn trả dữ liệu, kể cả cho chỉ báo hoàn toàn lành tính (tệp hệ điều hành, tên miền phổ biến, IP của CDN), và tự nó không chứng minh điều gì
+# là độc hại. Có dữ liệu từ các nguồn này không được tính là "nguồn có phát hiện" khi tự suy ra mức tin cậy của vụ việc (ai_case_service.assess_case).
+CONTEXT_ONLY_SOURCES = frozenset({"circl_hashlookup", "rdap", "internetdb", "mnemonic_pdns"})
+
+# Nguồn chỉ nhận một số loại hash (độ dài chuỗi hex). do_hash_intel âm thầm bỏ qua nguồn khi loại hash không hợp, và bước đó của tác tử bị lãng phí kèm báo "lỗi":
+# không đề xuất nguồn không thể trả lời cho hash này.
+SOURCE_HASH_LENGTHS = {
+    "circl_hashlookup": frozenset({32, 40, 64}),  # MD5, SHA-1, SHA-256
+    "cymru_mhr": frozenset({32, 40}),  # MD5, SHA-1: SHA-256 không vừa một nhãn DNS
 }
 
 
@@ -117,7 +138,13 @@ def source_skill_inventory() -> List[Dict[str, Any]]:
     return rows
 
 
-def route_sources(lookup_type: str, already_queried: Iterable[str], selected_sources: Optional[Iterable[str]] = None, limit: int = 4) -> List[Dict[str, Any]]:
+def _hash_supported(source_id: str, value: str) -> bool:
+    lengths = SOURCE_HASH_LENGTHS.get(source_id)
+    text = str(value or "").strip()
+    return lengths is None or not text or len(text) in lengths
+
+
+def route_sources(lookup_type: str, already_queried: Iterable[str], selected_sources: Optional[Iterable[str]] = None, limit: int = 4, value: str = "") -> List[Dict[str, Any]]:
     lookup_type = str(lookup_type or "keyword").lower()
     done = {str(x or "").lower() for x in (already_queried or [])}
     selected = {str(x or "").lower() for x in (selected_sources or []) if x}
@@ -130,6 +157,8 @@ def route_sources(lookup_type: str, already_queried: Iterable[str], selected_sou
         if selected and source_id not in selected:
             continue
         if source_id.lower() in done:
+            continue
+        if lookup_type == "hash" and not _hash_supported(source_id, value):
             continue
         candidates.append({
             "source_id": source_id,
@@ -148,7 +177,7 @@ def plan_next_step(case: Dict[str, Any], selected_sources: Optional[Iterable[str
     lookup_type = str(root.get("type") or "keyword").lower()
     value = str(root.get("value") or "").strip()
     already = [item.get("source") for item in case.get("source_health", []) if isinstance(item, dict)]
-    sources = route_sources(lookup_type, already, selected_sources=selected_sources, limit=4)
+    sources = route_sources(lookup_type, already, selected_sources=selected_sources, limit=4, value=value)
     tool, arg_name = LOOKUP_TOOL_BY_TYPE.get(lookup_type, LOOKUP_TOOL_BY_TYPE["keyword"])
     args = {"type": "auto", "value": value} if tool == "infra_search" else {arg_name: value}
     action = {"tool": tool, "arguments": args, "reason": "Continue case enrichment from the next prioritized passive source set."}

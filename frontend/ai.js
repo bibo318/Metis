@@ -1422,7 +1422,9 @@
 
             leakix_key: local('ioc_leakix_key'),
 
-            phishstats_key: local('ioc_phishstats_key')
+            phishstats_key: local('ioc_phishstats_key'),
+
+            criminalip_key: local('ioc_criminalip_key')
 
         };
 

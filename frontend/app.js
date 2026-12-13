@@ -57330,6 +57330,12 @@ if (data.misp) {
 
 
 
+        // Nguồn tự báo "không có bản ghi" (found: false) hoặc "bỏ qua, không gửi đi" (skipped: true): các khóa còn lại chỉ là siêu dữ liệu (tên nguồn, giá trị đã tra,
+        // địa chỉ dịch vụ, thông điệp), không phải kết quả. Khớp _count_result ở backend để trạng thái của nguồn trong AI case không nói "có kết quả" cho một lần tra không thấy gì.
+        if (value.found === false || value.skipped === true) return 0;
+
+
+
         return Object.keys(value).filter(key => !['raw', 'normalized', 'meta'].includes(key)).length;
 
 

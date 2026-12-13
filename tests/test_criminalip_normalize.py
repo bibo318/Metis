@@ -139,6 +139,7 @@ def test_ip_query_sends_key_and_full_flag_and_caches(monkeypatch):
     first = iq.query_criminalip_ip("198.51.100.7", "my-key")
     second = iq.query_criminalip_ip("198.51.100.7", "my-key")
     assert first["risk_level"] == "Dangerous" and second is first
+    assert first["found"] is True
     assert len(calls) == 1
     url, params, headers = calls[0]
     assert url == "https://api.criminalip.io/v1/ip/data"
@@ -152,7 +153,7 @@ def test_ip_query_falls_back_to_asset_report_on_404(monkeypatch):
 
     calls = _route(monkeypatch, handler)
     out = iq.query_criminalip_ip("203.0.113.50", "k")
-    assert out["risk_level"] == "Critical"
+    assert out["risk_level"] == "Critical" and out["found"] is True
     assert [c[0].rsplit("/v1", 1)[1] for c in calls] == ["/ip/data", "/asset/ip/report"]
 
 
@@ -208,6 +209,7 @@ def test_empty_report_is_cached_briefly(monkeypatch):
     _route(monkeypatch, lambda url, params: _Resp(200, {"status": 200, "ip": "203.0.113.9"}))
     out = iq.query_criminalip_ip("203.0.113.9", "k")
     assert out["risk_level"] == ""
+    assert out["found"] is False  # báo cáo rỗng không được tính là "có kết quả" ở AI case
     _, _, ttl = iq._CIP_CACHE["cip:ip:203.0.113.9"]
     assert ttl == iq._CIP_TTL["miss"] < iq._CIP_TTL["hit"]
 
@@ -249,7 +251,7 @@ def test_domain_reports_are_normalised(monkeypatch):
     assert params == {"query": "bad.example", "offset": 0}
     assert headers == {"x-api-key": "k"}
     assert out["domain"] == "bad.example"
-    assert out["report_count"] == 3
+    assert out["report_count"] == 3 and out["found"] is True
     # một lần quét sạch mới hơn không được che lần quét nguy hiểm trước đó
     assert out["risk_level"] == "Dangerous"
     assert [r["scan_id"] for r in out["reports"]] == ["new", "old"]
@@ -266,6 +268,7 @@ def test_domain_with_no_reports_is_a_miss_not_an_error(monkeypatch):
     out = iq.query_criminalip_domain("fresh.example", "k")
     assert "error" not in out
     assert out["report_count"] == 0 and out["risk_level"] == "" and out["reports"] == []
+    assert out["found"] is False
     _, _, ttl = iq._CIP_CACHE["cip:domain:fresh.example"]
     assert ttl == iq._CIP_TTL["miss"]
 

@@ -7,6 +7,7 @@ Metis AI is the assistant panel and the set of AI services behind it: chat over 
 - [AI capabilities](#ai-capabilities)
 - [AEAD workflow](#aead-workflow)
 - [AI case report](#ai-case-report)
+- [What a case records from each source](#what-a-case-records-from-each-source)
 - [AI workspace export](#ai-workspace-export)
 - [Passive pivot registry](#passive-pivot-registry)
 
@@ -76,6 +77,24 @@ flowchart TD
 4. Use **Next Step** or **Run Next** for bounded source expansion.
 5. Use **Assess** for contradiction and attribution support.
 6. Use **Report**, **Export AI Workspace**, **Export MD**, **Export JSON**, or saved HTML report generation.
+
+## What a case records from each source
+
+**Run Next** asks the next few passive sources that fit the indicator, in a fixed priority order, and keeps only a handful of evidence rows from each one, because the agent sees just the first few dozen. A negative answer ("not found", skipped, or an error) is shown in the source table but never becomes evidence, and a source that could not run (no API key) is reported as an error rather than as a result.
+
+| Source | Looks up | Evidence it adds |
+| --- | --- | --- |
+| CIRCL hashlookup | MD5, SHA-1, SHA-256 | `known_file`: which known-file sets list the hash and how much they trust it. |
+| Team Cymru MHR | MD5, SHA-1 | `av_detection_percent`. |
+| RDAP | domain | `domain_age_days`, `registrar`, `domain_status` (only hold, pending delete and similar), unusual `nameserver`. |
+| Shodan InternetDB | public IP | `open_port`, `cve` or `known_exploited_cve` (inferred from service banners, matched against the local CISA KEV catalog), `tag`, hostnames. |
+| Mnemonic Passive DNS | domain, IP | `passive_dns_summary` plus a few `resolves_to` and `cname_to` links. |
+| Feodo Tracker | IP | `botnet_c2_listing` and the botnet family as a claim. |
+| Criminal IP (needs a key) | IP, domain | `risk_level`, flags, open ports and CVEs. Skipped until a key is saved. |
+
+- **Context only.** CIRCL, RDAP, InternetDB and Mnemonic answer for almost every indicator, harmless ones included, and a known file is not a clean file. They are shown as sources with data but do not count towards the case's own confidence, so several of them agreeing never produces a "Well-Founded Malicious Finding". That label needs three of the other sources plus a relationship; two of them give only "50-50 Result / Suspicious".
+- **Contradictions.** A known-file hit or a GreyNoise benign flag next to a real bad signal (VirusTotal detections, a non-zero AbuseIPDB score, a Cymru detection rate, a Feodo listing, a Dangerous or Critical Criminal IP rating) is reported. A clean score such as VirusTotal 0/70 or AbuseIPDB 0 is not a bad signal.
+- **Evidence ids.** Ids look like `ev-3fa91c0b` and come from the source, the type and the value, so the same fact keeps its id between runs and two sources never share one. The agent cites them in hypotheses and pivots, and the report resolves them back to the evidence.
 
 ## AI workspace export
 
