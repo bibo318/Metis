@@ -48,7 +48,7 @@ const fallbackIds = [...new Set(Object.values(fallback).flat().map((s) => s.id))
 // đổi tên thẻ mà không cập nhật đây thì bài đỏ, để bảng tab không lệch âm thầm.
 const REAL_CARD_TITLES = {
     abuseipdb: ['AbuseIPDB'], alienvault: ['AlienVault OTX'], archive: ['Internet Archive'], cb: ['CyberBriefing'], censys: ['Censys'], circl_hashlookup: ['CIRCL hashlookup'],
-    commoncrawl: ['Common Crawl'], criminalip: ['Criminal IP'], crtsh: ['crt.sh Certificates'], cti_articles: ['CTI Articles'], cymru_mhr: ['Team Cymru MHR'], dnsdumpster: ['DNSDumpster'],
+    commoncrawl: ['Common Crawl'], criminalip: ['Criminal IP'], crtsh: ['crt.sh Certificates'], cti_articles: ['CTI Articles'], cymru_mhr: ['Team Cymru MHR'], dns_email: ['DNS & Email Auth'], dnsdumpster: ['DNSDumpster'],
     driftnet: ['Tình báo Driftnet'], etugen: ['Etugen'], feodotracker: ['Feodo Tracker'], fofa: ['FOFA Results'], github: ['GitHub Code Search'], github_repos: ['GitHub Threat Intel Repos'],
     greynoise: ['GreyNoise'], 'hybrid-analysis': ['Hybrid Analysis'], internetdb: ['Shodan InternetDB'], leakix: ['LeakIX'], malshare: ['MalShare'], malware_news: ['Malware.News Mentions'],
     malware_tools_knowledge: ['Malware & Tools'], malwarebazaar: ['MalwareBazaar Details'], misp: ['MISP Intelligence'], misp_galaxy: ['MISP Galaxy'], mnemonic_pdns: ['Mnemonic Passive DNS'], openphish: ['OpenPhish'],

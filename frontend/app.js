@@ -3706,6 +3706,7 @@ document.addEventListener('DOMContentLoaded', () => {
             { id: 'crtsh', label: 'crt.sh', icon: 'fa-solid fa-certificate', key: null },
             { id: 'rdap', label: 'RDAP (domain registration)', icon: 'fa-solid fa-id-card', key: null },
             { id: 'mnemonic_pdns', label: 'Mnemonic Passive DNS', icon: 'fa-solid fa-clock-rotate-left', key: null },
+            { id: 'dns_email', label: 'DNS & Email Auth (SPF/DMARC)', icon: 'fa-solid fa-at', key: null },
 
 
 
@@ -4535,6 +4536,7 @@ document.addEventListener('DOMContentLoaded', () => {
         dnsdumpster: 'infrastructure',
         rdap: 'infrastructure',
         mnemonic_pdns: 'infrastructure',
+        dns_email: 'infrastructure',
 
 
 
@@ -36660,7 +36662,7 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-        'DNSDumpster', 'RDAP', 'Mnemonic Passive DNS', 'URLScan.io', 'GreyNoise', 'LeakIX',
+        'DNSDumpster', 'RDAP', 'Mnemonic Passive DNS', 'DNS & Email Auth', 'URLScan.io', 'GreyNoise', 'LeakIX',
 
 
 
@@ -36731,6 +36733,7 @@ const renderVtExtendedInfo = (data) => {
 
 
 
+        'DNS & Email Auth': 'DNS & Email Auth',
         'DNSDumpster': 'DNSDumpster',
 
 
@@ -37062,6 +37065,7 @@ const renderVtExtendedInfo = (data) => {
         if (titleText.startsWith('Team Cymru MHR') || lower.includes('cymru')) return 'Team Cymru MHR';
         if (titleText.startsWith('RDAP')) return 'RDAP';
         if (titleText.startsWith('Mnemonic Passive DNS')) return 'Mnemonic Passive DNS';
+        if (titleText.startsWith('DNS & Email Auth')) return 'DNS & Email Auth';
 
 
 
@@ -37241,6 +37245,7 @@ const renderVtExtendedInfo = (data) => {
         'crtsh': 'crt.sh',
         'cti_articles': 'CTI Articles',
         'cymru_mhr': 'Team Cymru MHR',
+        'dns_email': 'DNS & Email Auth',
         'dnsdumpster': 'DNSDumpster',
         'driftnet': 'Driftnet',
         'etugen': 'Etugen',
@@ -38281,6 +38286,7 @@ const renderVtExtendedInfo = (data) => {
         'DNSDumpster': ['dnsdumpster'],
         'RDAP': ['rdap'],
         'Mnemonic Passive DNS': ['mnemonic_pdns'],
+        'DNS & Email Auth': ['dns_email'],
 
 
 
@@ -48568,6 +48574,272 @@ const renderVtExtendedInfo = (data) => {
         </div>`;
     };
 
+    // ── DNS & Email Auth ──
+    // Bản ghi DNS HIỆN TẠI của một tên miền (hỏi DNS-over-HTTPS của Cloudflare, Google dự phòng) cùng tư thế xác thực email (SPF, DMARC, MTA-STS). Backend trả
+    // {found, domain, registered_domain, resolver, dnssec, records: {A, AAAA, CNAME, NS, MX, CAA, SOA, TXT}, truncated, incomplete, email: {mail_flow, spf, dmarc, mta_sts}},
+    // hoặc {found: false, nxdomain | reason: 'no_records' | 'not_a_domain' | skipped}, hoặc {error}. Mọi chuỗi là dữ liệu DNS của bên thứ ba (một bản ghi TXT chứa được chữ bất kỳ)
+    // nên đi qua scanText trước khi vào HTML; liên kết pivot chỉ dựng cho giá trị đúng dạng IP hoặc tên máy chủ chặt và chỉ NẠP chỉ báo vào ô tìm kiếm (không tự tra).
+    // Đây là bối cảnh, không phải kết luận: tên miền lành tính cũng có đủ các bản ghi này, "không có SPF/DMARC" là chuyện thường của tên miền không gửi thư, và phần "unknown"
+    // (truy vấn lỗi) tuyệt đối không được hiện như "không có".
+    const DNS_TONES = { ok: '#34d399', info: '#94a3b8', warn: '#eab308', bad: '#ef4444', mute: '#64748b' };
+    const DNS_TYPE_HINTS = {
+        A: 'Địa chỉ IPv4', AAAA: 'Địa chỉ IPv6', CNAME: 'Tên bí danh: tên này trỏ sang tên ở cột Giá trị', NS: 'Máy chủ tên có thẩm quyền của tên miền',
+        MX: 'Máy chủ nhận thư; số ưu tiên nhỏ được thử trước', CAA: 'CA được phép cấp chứng chỉ cho tên miền', SOA: 'Khởi đầu thẩm quyền của vùng DNS', TXT: 'Văn bản tự do: SPF, xác minh dịch vụ...',
+    };
+    const DNS_SCOPE_LABELS = { loopback: 'loopback', private: 'nội bộ', link_local: 'link-local', multicast: 'multicast', reserved: 'dành riêng', unspecified: 'chưa xác định', special: 'đặc biệt' };
+    // Chính sách SPF: [mức, nhãn ngắn, giải thích].
+    const DNS_SPF_POLICY = {
+        '-all': ['ok', 'Từ chối', 'Thư từ máy chủ không được liệt kê bị yêu cầu từ chối (hard fail).'],
+        '~all': ['info', 'Soft fail', 'Thư từ máy chủ không được liệt kê thường vẫn được nhận nhưng bị đánh dấu đáng ngờ. Rất phổ biến ở tên miền lành tính.'],
+        '?all': ['warn', 'Trung lập', 'Không có lập trường với máy chủ không được liệt kê.'],
+        '+all': ['bad', 'Cho phép tất cả', 'Mọi máy chủ đều được gửi thư thay tên miền: bản ghi không bảo vệ gì.'],
+        redirect: ['info', 'Ủy quyền', 'Chính sách nằm ở bản ghi SPF của một tên miền khác.'],
+        none: ['warn', 'Không có "all"', 'Bản ghi không có mệnh đề all nên máy chủ không được liệt kê không có kết quả xác định.'],
+    };
+    const DNS_DMARC_POLICY = {
+        reject: ['ok', 'Từ chối', 'Thư không qua được xác thực bị yêu cầu từ chối.'],
+        quarantine: ['ok', 'Cách ly', 'Thư không qua được xác thực bị yêu cầu cách ly (thường vào thư rác).'],
+        none: ['warn', 'Chỉ giám sát', 'Thư không qua được xác thực vẫn được chuyển đi; chính sách chỉ yêu cầu gửi báo cáo.'],
+    };
+    const DNS_ISSUE_TEXT = {
+        plus_all: 'Bản ghi cho phép mọi máy chủ gửi thư (+all).',
+        neutral_all: 'Bản ghi trung lập với máy chủ không được liệt kê (?all).',
+        no_all: 'Bản ghi không có mệnh đề all hay redirect nên không có kết quả mặc định.',
+        ptr_mechanism: 'Dùng cơ chế ptr, bị khuyến cáo không nên dùng (chậm và không đáng tin).',
+        too_many_lookups: 'Cần hơn 10 lần tra DNS: SPF sẽ lỗi vĩnh viễn (permerror) và người nhận bỏ qua bản ghi.',
+        invalid_syntax: 'Có mệnh đề không hợp lệ theo RFC 7208.',
+        multiple_records: 'Có nhiều bản ghi: đây là lỗi vĩnh viễn, người nhận bỏ qua hết.',
+        policy_none: 'Chính sách p=none chỉ giám sát, không chặn thư giả mạo.',
+        partial_pct: 'Chính sách chỉ áp dụng cho một phần thư (pct dưới 100).',
+        no_aggregate_reports: 'Không yêu cầu báo cáo tổng hợp (không có rua) nên chủ tên miền không biết ai đang gửi thư thay tên miền.',
+        subdomain_weaker: 'Chính sách cho tên miền con (sp) yếu hơn chính sách của tên miền.',
+        invalid_policy: 'Không có chính sách p= hợp lệ.',
+    };
+    const renderDnsEmail = (data) => {
+        if (!data) return renderNoData('Không có dữ liệu DNS & Email Auth');
+        if (data.error) return renderSourceFailure(data, 'Không có dữ liệu DNS & Email Auth');
+        const attr = (v) => esc(v).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        const mono = 'font-family:var(--font-mono);';
+        const cellStyle = 'background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:6px;padding:8px 10px;';
+        const labelStyle = 'font-size:0.7rem;color:var(--text-muted);text-transform:uppercase;';
+        const noteStyle = 'font-size:0.78rem;color:var(--text-muted);';
+        const smallChip = 'background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);border-radius:10px;padding:1px 8px;font-size:0.72rem;';
+        const creditFor = (sent) => `<div style="font-size:0.72rem;color:var(--text-muted);margin-top:2px;">Nguồn: DNS-over-HTTPS của Cloudflare (Google dự phòng), không cần khóa. ${sent ? 'Tên miền đang tra được gửi tới các bộ phân giải công cộng này; Metis không gửi tên nội bộ. Bản ghi là trạng thái HIỆN TẠI của DNS, không phải lịch sử.' : 'Giá trị này không được gửi đi.'}</div>`;
+        const credit = creditFor(true);
+        const info = (message, sent = true) => `<div style="display:flex;flex-direction:column;gap:8px;">
+                <div class="hash-intel-empty" style="display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-circle-info" style="color:#94a3b8;"></i><span>${message}</span></div>
+                ${creditFor(sent)}
+            </div>`;
+        const domain = scanText(data.domain, 253);
+        const nameHtml = domain ? `<b>${esc(domain)}</b>` : 'Tên này';
+        if (data.skipped === true) return info('Không tra tên nội bộ hay dành riêng (.local, .corp, .internal, .lan, .onion...): những tên này không có trong DNS công cộng nên Metis không gửi chúng tới bộ phân giải công cộng.', false);
+        if (data.found === false) {
+            if (data.reason === 'not_a_domain') return info('DNS và xác thực email chỉ áp dụng cho tên miền; giá trị này không phải tên miền (địa chỉ IP, tên chỉ có một nhãn hoặc tên không hợp lệ).', false);
+            if (data.nxdomain === true) return info(`${nameHtml} không tồn tại trong DNS (NXDOMAIN): chưa đăng ký, đã hết hạn hoặc đã bị gỡ. Điều đó không có nghĩa là an toàn: tên có thể từng được dùng vào việc xấu, và tên do thuật toán sinh tự động (DGA) thường rơi vào trường hợp này.`);
+            if (data.reason === 'no_records') return info(`${nameHtml} tồn tại trong DNS nhưng không có bản ghi địa chỉ, máy chủ tên, thư, văn bản hay CAA.`);
+            return renderNoData('Không có dữ liệu DNS & Email Auth');
+        }
+        if (data.found !== true) return renderNoData('Không có dữ liệu DNS & Email Auth');
+        const isIp4 = (v) => /^\d{1,3}(?:\.\d{1,3}){3}$/.test(v) && v.split('.').every((n) => Number(n) <= 255);
+        // IPv6 đủ hoặc rút gọn bằng "::" (một lần), mỗi nhóm 1-4 chữ số hex; đuôi IPv4 (::ffff:1.2.3.4) chiếm hai nhóm. Không nhận ":::", "1:2:3" hay vùng "%eth0".
+        const isIp6 = (v) => {
+            if (v.length > 45 || !v.includes(':') || !/^[0-9a-f:.]+$/i.test(v)) return false;
+            let head = v;
+            const tail = v.match(/:([0-9.]+)$/);
+            if (tail && tail[1].includes('.')) {
+                if (!isIp4(tail[1])) return false;
+                head = `${v.slice(0, v.length - tail[1].length)}0:0`;
+            }
+            const sides = head.split('::');
+            if (sides.length > 2) return false;
+            const groups = sides.flatMap((side) => (side === '' ? [] : side.split(':')));
+            if (!groups.every((g) => /^[0-9a-f]{1,4}$/i.test(g))) return false;
+            return sides.length === 2 ? groups.length <= 7 : groups.length === 8;
+        };
+        const isHost = (v) => v.length <= 253 && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$/i.test(v);
+        // Giá trị đúng dạng IP hoặc tên máy chủ chặt thì thành liên kết pivot (chỉ nạp vào ô tìm kiếm), còn lại là chữ thường. Chính tên đang tra không bao giờ là liên kết.
+        const pivot = (raw) => {
+            const value = scanText(raw, 253);
+            if (!value) return '';
+            // scanText cắt ở 253 ký tự: một tên dài hơn mức tối đa của DNS sẽ thành một tên KHÁC sau khi cắt, nên không bao giờ là liên kết.
+            const whole = typeof raw === 'string' && scanText(raw, 100000) === value;
+            const type = !whole || value.toLowerCase() === domain.toLowerCase() ? '' : ((isIp4(value) || isIp6(value)) ? 'ip' : (isHost(value) ? 'domain' : ''));
+            if (!type) return `<span style="${mono}word-break:break-all;">${esc(value)}</span>`;
+            return `<a href="#" class="pivot-link" data-type="${type}" data-indicator="${attr(value)}" title="Nạp vào ô tìm kiếm" style="${mono}color:var(--accent);text-decoration:none;border-bottom:1px dashed var(--accent);word-break:break-all;">${esc(value)}</a>`;
+        };
+        const object = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+        const known = (table, key) => (typeof key === 'string' && Object.prototype.hasOwnProperty.call(table, key) ? table[key] : null);
+        const tone = (name) => DNS_TONES[known(DNS_TONES, name) ? name : 'info'];
+        const chip = (name, html, title = '') => {
+            const color = tone(name);
+            return `<span${title ? ` title="${attr(title)}"` : ''} style="color:${color};background:${color}1a;border:1px solid ${color}55;border-radius:20px;padding:2px 10px;font-size:0.76rem;font-weight:700;">${html}</span>`;
+        };
+        const note = (html) => `<div style="${noteStyle}">${html}</div>`;
+        const block = (title, chipsHtml, ...parts) => `<div style="${cellStyle}display:flex;flex-direction:column;gap:6px;">
+                <div style="${labelStyle}">${title}</div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">${chipsHtml}</div>
+                ${parts.filter(Boolean).join('')}
+            </div>`;
+        const issues = (list) => (Array.isArray(list) ? list : []).filter((code) => known(DNS_ISSUE_TEXT, code))
+            .map((code) => `<div style="${noteStyle}color:${tone('warn')};"><i class="fa-solid fa-triangle-exclamation" style="margin-right:6px;"></i>${esc(DNS_ISSUE_TEXT[code])}</div>`).join('');
+        const rawRecord = (text) => (text ? `<div style="${mono}font-size:0.72rem;color:var(--text-muted);word-break:break-all;max-height:5.5em;overflow:auto;">${esc(text)}</div>` : '');
+        const email = object(data.email);
+        // SPF
+        const spf = object(email.spf);
+        let spfHtml;
+        if (spf.state === 'absent') {
+            spfHtml = block('SPF', chip('warn', 'Chưa có SPF'), note('Tên miền không công bố SPF nên người nhận không kiểm tra được máy chủ nào được gửi thư thay nó. Phổ biến ở tên miền không gửi thư, tên miền mới đăng ký và tên miền dùng một lần.'));
+        } else if (spf.state === 'present' || spf.state === 'multiple') {
+            const policy = scanText(spf.policy, 12);
+            const meta = known(DNS_SPF_POLICY, policy);
+            const copies = Number.isInteger(spf.record_count) && spf.record_count > 1 ? spf.record_count : 0;
+            const head = spf.state === 'multiple'
+                ? chip('bad', `Nhiều bản ghi${copies ? ` (${copies})` : ''}`, 'RFC 7208 mục 4.5: nhiều bản ghi SPF là lỗi vĩnh viễn (permerror), người nhận bỏ qua SPF')
+                : (meta ? chip(meta[0], `<b>${esc(policy)}</b> · ${esc(meta[1])}`) : chip('mute', esc(policy || 'không rõ')));
+            const lookups = Number.isInteger(spf.lookups) && spf.lookups >= 0 ? spf.lookups : null;
+            const stats = [
+                Number.isInteger(spf.include_count) && spf.include_count >= 0 ? `${spf.include_count} include` : '',
+                lookups !== null ? `<span${lookups > 10 ? ' style="color:#ef4444;"' : ''}>${lookups}/10 lần tra DNS</span>` : '',
+                Number.isInteger(spf.networks) && spf.networks >= 0 ? `${spf.networks} dải hoặc địa chỉ IP` : '',
+            ].filter(Boolean).join(' · ');
+            const includes = (Array.isArray(spf.includes) ? spf.includes : []).slice(0, 10).map((v) => scanText(v, 100)).filter(Boolean);
+            const senders = (Array.isArray(spf.ips) ? spf.ips : []).slice(0, 10).map(pivot).filter(Boolean);
+            const redirect = policy === 'redirect' ? pivot(spf.redirect) : '';
+            spfHtml = block('SPF', head,
+                meta && spf.state === 'present' && !redirect ? note(esc(meta[2])) : '',
+                redirect ? note(`Chính sách nằm ở bản ghi SPF của ${redirect}.`) : '',
+                stats ? note(stats) : '',
+                includes.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;">${includes.map((v) => `<span title="Tên miền được include" style="${smallChip}${mono}">${esc(v)}</span>`).join('')}</div>` : '',
+                senders.length ? note(`Máy được phép gửi thư (theo địa chỉ): ${senders.join(', ')}`) : '',
+                issues(spf.issues),
+                rawRecord(scanText(spf.record, 1024)));
+        } else {
+            spfHtml = block('SPF', chip('mute', 'Không xác định'), note('Truy vấn TXT bị lỗi nên Metis không biết tên miền có SPF hay không. Đây KHÔNG phải "không có".'));
+        }
+        // DMARC
+        const dmarc = object(email.dmarc);
+        let dmarcHtml;
+        if (dmarc.state === 'absent') {
+            const also = scanText(dmarc.also_checked, 253);
+            dmarcHtml = block('DMARC', chip('warn', 'Chưa có DMARC'), note(`Không tìm thấy bản ghi DMARC${also ? ` ở tên này và ở tên miền tổ chức <b>${esc(also)}</b>` : ''}, nên người nhận không có chỉ dẫn công bố cho thư không qua được xác thực: thư giả mạo tên miền này khó bị chặn hơn. Phổ biến ở tên miền không gửi thư.`));
+        } else if (dmarc.state === 'present') {
+            const policy = scanText(dmarc.policy, 12).toLowerCase();
+            const meta = known(DNS_DMARC_POLICY, policy);
+            const pct = Number.isInteger(dmarc.pct) && dmarc.pct >= 0 && dmarc.pct < 100 ? dmarc.pct : null;
+            const sub = scanText(dmarc.subdomain_policy, 12).toLowerCase();
+            const inherited = scanText(dmarc.inherited_from, 253);
+            const uris = (list) => (Array.isArray(list) ? list : []).slice(0, 5).map((v) => scanText(v, 200)).filter(Boolean);
+            const rua = uris(dmarc.rua);
+            const ruf = uris(dmarc.ruf);
+            const align = (v) => (v === 's' ? 'chặt (s)' : (v === 'r' ? 'lỏng (r)' : ''));
+            const details = [
+                known(DNS_DMARC_POLICY, sub) ? `chính sách tên miền con: ${esc(sub)}` : '',
+                align(dmarc.adkim) ? `căn chỉnh DKIM: ${align(dmarc.adkim)}` : '',
+                align(dmarc.aspf) ? `căn chỉnh SPF: ${align(dmarc.aspf)}` : '',
+            ].filter(Boolean).join(' · ');
+            const spans = (list) => list.map((v) => `<span style="${mono}word-break:break-all;">${esc(v)}</span>`).join(', ');
+            dmarcHtml = block('DMARC',
+                `${meta ? chip(meta[0], `<b>p=${esc(policy)}</b> · ${esc(meta[1])}`) : chip('mute', esc(policy || 'không rõ'))}${pct !== null ? chip('warn', `chỉ ${pct}% thư`, 'pct dưới 100: chính sách chỉ áp dụng cho một phần thư') : ''}`,
+                meta ? note(esc(meta[2])) : '',
+                inherited ? note(`Kế thừa từ tên miền tổ chức <b>${esc(inherited)}</b>: tên này không có bản ghi DMARC riêng.`) : '',
+                details ? note(details) : '',
+                rua.length ? note(`Báo cáo tổng hợp (rua): ${spans(rua)}`) : '',
+                ruf.length ? note(`Báo cáo pháp y (ruf): ${spans(ruf)}`) : '',
+                issues(dmarc.issues),
+                rawRecord(scanText(dmarc.record, 1024)));
+        } else if (dmarc.state === 'multiple') {
+            dmarcHtml = block('DMARC', chip('bad', 'Nhiều bản ghi'), note('RFC 7489 mục 6.6.3: khi có nhiều bản ghi DMARC, người nhận bỏ qua tất cả nên tên miền coi như không có DMARC.'));
+        } else if (dmarc.state === 'invalid') {
+            dmarcHtml = block('DMARC', chip('bad', 'Không hợp lệ'), note('Có bản ghi DMARC nhưng không có chính sách p= hợp lệ nên người nhận bỏ qua nó.'), rawRecord(scanText(dmarc.record, 1024)));
+        } else {
+            dmarcHtml = block('DMARC', chip('mute', 'Không xác định'), note('Truy vấn DNS cho DMARC bị lỗi nên Metis không biết tên miền có DMARC hay không. Đây KHÔNG phải "không có".'));
+        }
+        // MTA-STS
+        const sts = object(email.mta_sts);
+        const stsId = scanText(sts.id, 32);
+        let stsHtml;
+        if (sts.state === 'present') {
+            stsHtml = block('MTA-STS', chip('ok', 'Có'), note(`Có bản ghi _mta-sts${stsId ? ` (id <span style="${mono}">${esc(stsId)}</span>)` : ''}: máy chủ gửi thư tới tên miền này được yêu cầu dùng TLS. Metis không tải tệp chính sách.`));
+        } else if (sts.state === 'absent') {
+            stsHtml = block('MTA-STS', chip('mute', 'Không có'), note('Không có bản ghi _mta-sts: thư tới tên miền này không bị ép dùng TLS. Rất phổ biến, không phải lỗi.'));
+        } else {
+            stsHtml = block('MTA-STS', chip('mute', 'Không xác định'), note('Truy vấn DNS bị lỗi nên Metis không biết tên miền có MTA-STS hay không.'));
+        }
+        // Bản ghi
+        const records = object(data.records);
+        const list = (type) => (Array.isArray(records[type]) ? records[type] : []).filter((r) => r && typeof r === 'object' && !Array.isArray(r));
+        const ttlCell = (ttl) => (Number.isInteger(ttl) && ttl >= 0 ? `<span style="${mono}">${ttl}s</span>` : '');
+        const typeCell = (type) => `<span title="${attr(DNS_TYPE_HINTS[type])}" style="${smallChip}${mono}">${esc(type)}</span>`;
+        const addressCell = (r) => {
+            const link = pivot(r.value);
+            const scope = known(DNS_SCOPE_LABELS, r.scope);
+            return link && scope ? `${link} <span title="Địa chỉ không định tuyến được trên Internet công cộng" style="color:${tone('bad')};${smallChip}">${esc(scope)}</span>` : link;
+        };
+        const mxCell = (r) => {
+            if (r.null === true) return `<span style="${mono}">0 .</span> <span style="${noteStyle}">Null MX (RFC 7505): tên miền khai báo không nhận thư</span>`;
+            const host = pivot(r.host);
+            const priority = Number.isInteger(r.priority) && r.priority >= 0 && r.priority <= 65535 ? `<span title="Số ưu tiên: nhỏ hơn được thử trước" style="${mono}">${r.priority}</span> ` : '';
+            return host ? `${priority}${host}` : '';
+        };
+        const caaCell = (r) => {
+            const tag = typeof r.tag === 'string' && /^[A-Za-z0-9]{1,20}$/.test(r.tag) ? r.tag : '';
+            const value = scanText(r.value, 200);
+            return tag ? `<span style="${mono}word-break:break-all;">${Number.isInteger(r.flag) ? `${r.flag} ` : ''}${esc(tag)} "${esc(value)}"</span>` : '';
+        };
+        const soaCell = (soa) => {
+            const num = (v) => (Number.isInteger(v) && v >= 0 ? String(v) : '?');
+            const secs = (v) => (num(v) === '?' ? '?' : `${v}s`);
+            const contact = scanText(soa.contact, 253);
+            return `${pivot(soa.mname)}${contact ? ` <span style="${noteStyle}">${esc(contact)}</span>` : ''} <span style="${mono}font-size:0.74rem;color:var(--text-muted);">serial ${num(soa.serial)} · làm mới ${secs(soa.refresh)} · thử lại ${secs(soa.retry)} · hết hạn ${secs(soa.expire)} · tối thiểu ${secs(soa.minimum)}</span>`;
+        };
+        const txtCell = (r) => {
+            const text = scanText(r.value, 600);
+            if (!text) return '';
+            const service = scanText(r.service, 60);
+            const cut = typeof r.value === 'string' && r.value.length > 600 ? '…' : '';
+            return `<span style="${mono}word-break:break-all;">${esc(text)}${cut}</span>${service ? ` <span style="${smallChip}">${esc(service)}</span>` : ''}`;
+        };
+        const rows = [];
+        const add = (type, value, ttl) => { if (value) rows.push([typeCell(type), value, ttlCell(ttl)]); };
+        list('A').forEach((r) => add('A', addressCell(r), r.ttl));
+        list('AAAA').forEach((r) => add('AAAA', addressCell(r), r.ttl));
+        list('CNAME').forEach((r) => add('CNAME', pivot(r.value), r.ttl));
+        list('NS').forEach((r) => add('NS', pivot(r.value), r.ttl));
+        list('MX').forEach((r) => add('MX', mxCell(r), r.ttl));
+        list('CAA').forEach((r) => add('CAA', caaCell(r), r.ttl));
+        const soa = object(records.SOA);
+        if (soa.mname) add('SOA', soaCell(soa), soa.ttl);
+        list('TXT').forEach((r) => add('TXT', txtCell(r), r.ttl));
+        if (!rows.length) return renderNoData('Không có dữ liệu DNS & Email Auth');
+        const nonRoutable = list('A').concat(list('AAAA')).some((r) => scanText(r.value, 253) && known(DNS_SCOPE_LABELS, r.scope));
+        const flows = { receives: ['info', 'Nhận thư (có MX)'], null_mx: ['mute', 'Null MX: không nhận thư'], no_mx: ['mute', 'Không có MX'], unknown: ['mute', 'MX không xác định'] };
+        const flow = known(flows, scanText(email.mail_flow, 12));
+        const dnssecChip = data.dnssec === true
+            ? chip('ok', '<i class="fa-solid fa-lock" style="margin-right:4px;"></i>DNSSEC đã xác thực', 'Bộ phân giải xác nhận chữ ký DNSSEC của các bản ghi chính (cờ AD)')
+            : (data.dnssec === false ? chip('mute', '<i class="fa-solid fa-lock-open" style="margin-right:4px;"></i>DNSSEC chưa ký', 'Có bản ghi chính không được bộ phân giải xác thực chữ ký: tên miền chưa ký DNSSEC hoặc không xác thực được') : '');
+        const resolver = scanText(data.resolver, 80);
+        const registered = scanText(data.registered_domain, 253);
+        const word = (list2) => (Array.isArray(list2) ? list2 : []).filter((v) => typeof v === 'string').map((v) => scanText(v, 60)).filter(Boolean).slice(0, 12).join(', ');
+        const incomplete = word(data.incomplete);
+        const truncated = word(data.truncated);
+        const warnBox = (html) => `<div style="background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.35);border-radius:6px;padding:8px 10px;font-size:0.78rem;"><i class="fa-solid fa-triangle-exclamation" style="color:#f59e0b;margin-right:6px;"></i>${html}</div>`;
+        return `<div style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span style="${mono}font-size:1rem;font-weight:700;color:var(--text-main);word-break:break-all;">${esc(domain)}</span>
+                ${dnssecChip}${flow ? chip(flow[0], esc(flow[1])) : ''}${resolver ? `<span title="Bộ phân giải đã trả lời" style="${smallChip}">${esc(resolver)}</span>` : ''}
+            </div>
+            ${registered && registered.toLowerCase() !== domain.toLowerCase() ? note(`Tên miền đăng ký: <span style="${mono}">${esc(registered)}</span> (nơi tìm DMARC kế thừa).`) : ''}
+            ${incomplete ? warnBox(`Một số truy vấn DNS không trả lời được (${esc(incomplete)}): phần tương ứng ghi "không xác định" chứ không phải "không có". Tra lại sau ít phút để có kết quả đầy đủ.`) : ''}
+            ${nonRoutable ? warnBox('Có địa chỉ không định tuyến được trên Internet công cộng (loopback, nội bộ...). Thường là sinkhole, tên đã bị vô hiệu hóa hoặc cấu hình cho mạng nội bộ; cũng là dấu hiệu của kỹ thuật DNS rebinding.') : ''}
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:8px;">${spfHtml}${dmarcHtml}${stsHtml}</div>
+            ${note('DKIM không kiểm tra được: khóa nằm ở &lt;selector&gt;._domainkey.&lt;tên miền&gt; và selector chỉ người gửi thư biết.')}
+            ${rows.length ? `<div style="max-height:420px;overflow-y:auto;">${scanTable(['Loại', 'Giá trị', 'TTL'], rows)}</div>` : ''}
+            ${truncated ? note(`Một số loại bản ghi có nhiều dòng hơn mức hiển thị (${esc(truncated)}).`) : ''}
+            <div style="font-size:0.74rem;color:var(--text-muted);">Bản ghi DNS và chính sách email chỉ là ngữ cảnh: tên miền lành tính có đủ chúng, còn tên miền độc hại thường thiếu SPF hoặc DMARC hay đặt SPF quá lỏng. Bấm một IP hoặc tên máy chủ để nạp vào ô tìm kiếm, rồi nhấn Enter để tra.</div>
+            ${credit}
+        </div>`;
+    };
+
     // ── RansomLook.io: telemetry torrent của một IP ──
     // Backend (query_ransomlook_ip) trả {found, source, ip, service_url, seen_count, seed_count, torrent_total, seeding_torrents, group_total, sampled, latest_scan, asn, asn_org, country, ptr,
     // groups: [{group, torrents, seeding, last_scan}], torrents: [{name, infohash, groups, seeder, peers, last_scan}], timeline: [{day, seen, seed}], timeline_failed}, hoặc {found: false, skipped?, message}, hoặc {error}.
@@ -54897,6 +55169,10 @@ const renderVtExtendedInfo = (data) => {
         if (data.rdap) {
             hasData = true;
             wrapper.appendChild(createIntelCard('RDAP · Đăng ký tên miền', 'fa-solid fa-id-card', renderRdap(data.rdap)));
+        }
+        if (data.dns_email) {
+            hasData = true;
+            wrapper.appendChild(createIntelCard('DNS & Email Auth', 'fa-solid fa-at', renderDnsEmail(data.dns_email)));
         }
 
         if (data.crtsh) {

@@ -230,6 +230,7 @@ SOURCE_CAPABILITIES = {
     "rdap": {"label": "RDAP (domain registration)", "key": None, "icon": "fa-solid fa-id-card", "category": "dns_infrastructure", "requires_api_key": False, "optional_api_key": False, "hash": False, "domain": True, "ip": False, "url": False, "keyword": False, "threat_actor": False, "infra": False, "passive_only": True, "submission": False},
     "internetdb": {"label": "Shodan InternetDB", "key": None, "icon": "fa-solid fa-door-open", "category": "internet_infrastructure", "requires_api_key": False, "optional_api_key": False, "hash": False, "domain": False, "ip": True, "url": False, "keyword": False, "threat_actor": False, "infra": False, "passive_only": True, "submission": False},
     "mnemonic_pdns": {"label": "Mnemonic Passive DNS", "key": None, "icon": "fa-solid fa-clock-rotate-left", "category": "dns_infrastructure", "requires_api_key": False, "optional_api_key": False, "hash": False, "domain": True, "ip": True, "url": False, "keyword": False, "threat_actor": False, "infra": False, "passive_only": True, "submission": False, "dns_history": True},
+    "dns_email": {"label": "DNS & Email Auth (SPF/DMARC)", "key": None, "icon": "fa-solid fa-at", "category": "dns_infrastructure", "requires_api_key": False, "optional_api_key": False, "hash": False, "domain": True, "ip": False, "url": False, "keyword": False, "threat_actor": False, "infra": False, "passive_only": True, "submission": False, "dns_records": True},
     "yara_forge": {"label": "Local Yara Rules", "key": None, "icon": "fa-solid fa-code", "category": "local_rules", "hash": True, "domain": False, "ip": False, "url": False, "keyword": True, "infra": False},
     "ransomlook": {"label": "RansomLook.io", "key": None, "icon": "fa-solid fa-magnifying-glass-dollar", "category": "ransomware", "hash": False, "domain": False, "ip": True, "url": False, "keyword": True, "threat_actor": True, "ransomware_group": True, "ransomware_victim": True, "infra": False},
     "rwlive": {"label": "Ransomware.live", "key": "rwlive", "icon": "fa-solid fa-heart-pulse", "category": "ransomware", "hash": False, "domain": True, "ip": False, "url": False, "keyword": True, "threat_actor": True, "ransomware_group": True, "ransomware_victim": True, "country": True, "sector": True, "yara": True, "kql": False, "infra": False, "api_pro": True, "victim_details": True, "iocs": True, "ransom_notes": True, "negotiations": True, "statistics": True},
@@ -10927,6 +10928,7 @@ def do_domain_intel(domain: str, vt_key: str = "", abusech_key: str = "", otx_ke
         if inc("triage"): futures["triage"] = executor.submit(query_triage_ioc, domain, "domain", triage_key)
         if inc("rdap"): futures["rdap"] = executor.submit(query_rdap_domain, domain)
         if inc("mnemonic_pdns"): futures["mnemonic_pdns"] = executor.submit(query_mnemonic_pdns, domain, "domain")
+        if inc("dns_email"): futures["dns_email"] = executor.submit(query_dns_email, domain)
         res.update(_collect_futures(futures))
 
     res["sources_queried"] = [key for key in res.keys() if key not in {"indicator", "type", "sources_queried", "duration_ms"}]
@@ -14909,9 +14911,10 @@ def _doh_int(value: Any) -> Optional[int]:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-def _doh_query(name: str, qtype: str) -> Dict[str, Any]:
-    """Hỏi một bản ghi DNS bằng DNS-over-HTTPS. Trả {"resolver", "status", "answers": [{"type", "ttl", "data"}], "comment": [...]} (status 0 hoặc 3,
-    3 là tên không tồn tại) hoặc {"error"} khi mọi điểm cuối đều thất bại. Lỗi ở một điểm cuối chỉ làm chuyển sang điểm cuối kế tiếp."""
+def _doh_query(name: str, qtype: str, max_data: int = 512, max_answers: int = 20) -> Dict[str, Any]:
+    """Hỏi một bản ghi DNS bằng DNS-over-HTTPS. Trả {"resolver", "status", "answers": [{"type", "ttl", "data"}], "comment": [...], "ad"} (status 0 hoặc 3,
+    3 là tên không tồn tại; `ad` true khi bộ phân giải đã xác thực DNSSEC) hoặc {"error"} khi mọi điểm cuối đều thất bại. Lỗi ở một điểm cuối chỉ làm chuyển
+    sang điểm cuối kế tiếp. `max_data` và `max_answers` giới hạn độ dài một bản ghi và số bản ghi giữ lại (mặc định đủ cho TXT ngắn; SPF dài cần nhiều hơn)."""
     errors: List[str] = []
     for resolver, url in DOH_ENDPOINTS:
         try:
@@ -14938,12 +14941,12 @@ def _doh_query(name: str, qtype: str) -> Dict[str, Any]:
         answers: List[Dict[str, Any]] = []
         for item in raw.get("Answer") if isinstance(raw.get("Answer"), list) else []:
             if isinstance(item, dict) and _doh_int(item.get("type")) is not None and isinstance(item.get("data"), str):
-                answers.append({"type": item["type"], "ttl": _doh_int(item.get("TTL")), "data": item["data"][:512]})
-            if len(answers) >= 20:
+                answers.append({"type": item["type"], "ttl": _doh_int(item.get("TTL")), "data": item["data"][:max_data]})
+            if len(answers) >= max_answers:
                 break
         comment = raw.get("Comment")  # Cloudflare: danh sách (ví dụ "EDE(16): Censored"); Google: một chuỗi
         notes = [str(c).strip()[:200] for c in (comment if isinstance(comment, list) else [comment]) if isinstance(c, str) and c.strip()]
-        return {"resolver": resolver, "status": status, "answers": answers, "comment": notes[:5]}
+        return {"resolver": resolver, "status": status, "answers": answers, "comment": notes[:5], "ad": raw.get("AD") is True}
     return {"error": "; ".join(errors) or "no resolver answered"}
 
 
@@ -15596,6 +15599,410 @@ def query_mnemonic_pdns(indicator: str, kind: str = "domain") -> Dict[str, Any]:
            "first_seen": min(firsts) if firsts else "", "last_seen": max(lasts) if lasts else "",
            "records": [{k: v for k, v in rec.items() if k != "_order"} for rec in shown]}
     _b3_set(cache_key, out, B3_TTL["transient"] if degraded else B3_TTL["hit"])  # dữ liệu mới vào liên tục (tên mới phân giải về IP) nên không giữ lâu như dữ liệu tĩnh; bản rút gọn thì chỉ giữ rất ngắn để lần tra sau có thể lấy bản đầy đủ
+    return out
+
+
+# ---------------------------------------------------------------------------
+# DNS và xác thực email: bản ghi DNS của một tên miền (A, AAAA, CNAME, NS, MX, TXT, CAA, SOA) cùng tư thế xác thực email (SPF, DMARC, MTA-STS) và cờ DNSSEC,
+# hỏi bằng DNS-over-HTTPS (_doh_query: Cloudflare, dự phòng Google). Không cần khóa và Metis không chạm vào hạ tầng của mục tiêu: chỉ bộ phân giải công cộng
+# thấy tên cần hỏi. Đã quan sát trên dữ liệu thật (Cloudflare và Google):
+#   - TXT: Cloudflare bọc trong dấu nháy, Google trả nguyên văn; nhiều chuỗi trong một bản ghi được nối lại (_doh_txt).
+#   - Tên bậc con có thể là bí danh: câu trả lời gồm CNAME (type 5) rồi bản ghi của tên đích (www.github.com -> github.com).
+#   - MX "0 ." là null MX (RFC 7505): tên miền tuyên bố không nhận thư (example.com). CAA có dạng `0 issue "pki.goog"`; SOA có đúng 7 trường.
+#   - Cờ AD cho biết bộ phân giải đã xác thực DNSSEC cho câu trả lời đó; false là chưa ký HOẶC chưa xác thực được, nên thẻ chỉ nói "đã xác thực", không nói "chưa ký".
+#   - Tên chưa tồn tại là Status 3 (NXDOMAIN); tên nằm dưới ký tự đại diện (wildcard) thì vẫn Status 0 nên NXDOMAIN không phải điều kiện cần để một tên "không tồn tại".
+# Chỉ tên miền công cộng được gửi đi: tên nội bộ (.local, .corp, .internal...) không bao giờ rời máy.
+# ---------------------------------------------------------------------------
+DNS_EMAIL_LABEL = "DNS & Email Auth"
+DNS_EMAIL_CACHE_TTL = 600  # DNS đổi nhanh (TTL thường 1-60 phút) nên giữ ngắn hơn các nguồn tĩnh
+_DNS_HOST_LABEL = re.compile(r"^[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$")
+_DNS_CODES = {"A": 1, "NS": 2, "CNAME": 5, "SOA": 6, "MX": 15, "TXT": 16, "AAAA": 28, "CAA": 257}
+# (nhãn kết quả, tiền tố tên, kiểu bản ghi). Bảy truy vấn đầu hỏi chính tên; hai truy vấn cuối hỏi tên con theo giao thức thư (RFC 7489, RFC 8461).
+_DNS_PLAN = (("A", "", "A"), ("AAAA", "", "AAAA"), ("NS", "", "NS"), ("MX", "", "MX"), ("TXT", "", "TXT"), ("CAA", "", "CAA"), ("SOA", "", "SOA"),
+             ("DMARC", "_dmarc.", "TXT"), ("MTA-STS", "_mta-sts.", "TXT"))
+_DNS_PRIMARY = ("A", "AAAA", "NS", "MX", "TXT", "CAA", "SOA")
+_DNS_SHOWN = {"A": 10, "AAAA": 10, "CNAME": 5, "NS": 13, "MX": 10, "TXT": 20, "CAA": 10}
+_DNS_TXT_CHARS = 2048  # một bản ghi SPF dài có thể vượt 512 ký tự: cắt giữa chừng sẽ làm mất mệnh đề `all` cuối cùng và báo sai chính sách
+_DNS_TXT_ANSWERS = 40
+_DNS_MX = re.compile(r"^([0-9]{1,5})[ \t]+(\S{1,300})$")
+_DNS_CAA = re.compile(r"^([0-9]{1,3})[ \t]+([A-Za-z0-9]{1,20})[ \t]+(.{0,500})$")
+_SPF_VERSION = re.compile(r"^v=spf1(?:[ \t]|$)", re.I)
+_SPF_TERM = re.compile(r"^([+\-~?])?([A-Za-z0-9]+)(?:[:/](.*))?$")
+_SPF_MODIFIER = re.compile(r"^([A-Za-z][A-Za-z0-9_.-]*)=(.*)$")
+_SPF_MAX_LOOKUPS = 10  # RFC 7208 mục 4.6.4; ở đây chỉ đếm các mệnh đề cấp trên cùng, không mở rộng include
+_DMARC_VERSION = re.compile(r"^v=dmarc1[ \t]*(?:;|$)", re.I)
+_STS_VERSION = re.compile(r"^v=stsv1[ \t]*(?:;|$)", re.I)
+_DMARC_POLICIES = {"none": 0, "quarantine": 1, "reject": 2}
+_DMARC_ALIGNMENT = ("r", "s")
+# Tiền tố của bản ghi TXT xác minh quyền sở hữu: cùng một mã ở nhiều tên miền thường là cùng một chủ tài khoản, nên đây cũng là điểm để pivot.
+_DNS_TXT_SERVICES = (
+    ("v=spf1", "SPF"), ("v=dmarc1", "DMARC"), ("v=dkim1", "DKIM"), ("v=bimi1", "BIMI"), ("v=stsv1", "MTA-STS"), ("v=tlsrptv1", "TLS-RPT"),
+    ("google-site-verification=", "Google site verification"), ("facebook-domain-verification=", "Meta domain verification"),
+    ("ms=", "Microsoft 365 verification"), ("atlassian-domain-verification=", "Atlassian"), ("docusign=", "DocuSign"),
+    ("apple-domain-verification=", "Apple"), ("adobe-idp-site-verification=", "Adobe"), ("stripe-verification=", "Stripe"),
+    ("cisco-ci-domain-verification=", "Cisco"), ("onetrust-domain-verification=", "OneTrust"), ("globalsign-smime-dv=", "GlobalSign"),
+    ("zoom-domain-verification=", "Zoom"), ("slack-domain-verification=", "Slack"), ("amazonses:", "Amazon SES"), ("mailchimp=", "Mailchimp"),
+)
+
+
+def _dns_host(value: Any) -> str:
+    """Tên máy chủ trong bản ghi NS, CNAME, MX: chữ thường, bỏ dấu chấm cuối, đúng cú pháp nhãn DNS; rỗng khi không hợp lệ (kể cả "." của null MX)."""
+    if not isinstance(value, str) or not value.strip().isascii():  # kiểm tra TRƯỚC khi hạ chữ thường: ký hiệu Kelvin (U+212A) hạ thành "k" ASCII
+        return ""
+    name = value.strip().lower().rstrip(".")
+    if not name or len(name) > 253:
+        return ""
+    return name if all(_DNS_HOST_LABEL.fullmatch(label) for label in name.split(".")) else ""
+
+
+def _dns_try(name: str, qtype: str) -> Dict[str, Any]:
+    """Một truy vấn DoH; không bao giờ ném lỗi (một luồng hỏng không được làm đổ cả nguồn) và chỉ giữ tên lớp lỗi."""
+    try:
+        if qtype == "TXT":
+            return _doh_query(name, qtype, max_data=_DNS_TXT_CHARS, max_answers=_DNS_TXT_ANSWERS)
+        return _doh_query(name, qtype)
+    except Exception as exc:
+        return {"error": f"request failed ({type(exc).__name__})"}
+
+
+def _dns_rows(replies: Dict[str, Dict[str, Any]], tag: str, kind: str) -> List[Dict[str, Any]]:
+    """Các câu trả lời kiểu `kind` trong kết quả của truy vấn `tag`; rỗng khi truy vấn đó lỗi (kể cả mã trạng thái không phải câu trả lời) hoặc không có."""
+    if not _dns_ok(replies, tag):
+        return []
+    reply = replies[tag]
+    code = _DNS_CODES[kind]
+    return [a for a in reply.get("answers") or [] if isinstance(a, dict) and a.get("type") == code and isinstance(a.get("data"), str)]
+
+
+def _dns_ok(replies: Dict[str, Dict[str, Any]], tag: str) -> bool:
+    reply = replies.get(tag)
+    return isinstance(reply, dict) and "error" not in reply and reply.get("status") in _DOH_ANSWER_STATUS
+
+
+def _dns_addresses(rows: List[Dict[str, Any]], family: int) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    seen = set()
+    for item in rows:
+        try:
+            addr = ipaddress.ip_address(item["data"].strip())
+        except ValueError:
+            continue
+        ip = str(addr)
+        if addr.version != family or ip in seen:
+            continue
+        seen.add(ip)
+        out.append({"value": ip, "ttl": item.get("ttl"), "scope": get_ip_scope(ip)})
+    out.sort(key=lambda row: ipaddress.ip_address(row["value"]))  # bộ phân giải xáo trộn thứ tự: sắp xếp để kết quả ổn định giữa các lần tra
+    return out
+
+
+def _dns_hosts(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    seen = set()
+    for item in rows:
+        host = _dns_host(item["data"])
+        if host and host not in seen:
+            seen.add(host)
+            out.append({"value": host, "ttl": item.get("ttl")})
+    out.sort(key=lambda row: row["value"])
+    return out
+
+
+def _dns_mx_rows(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    for item in rows:
+        match = _DNS_MX.match(item["data"].strip())
+        if not match or int(match.group(1)) > 65535:
+            continue
+        priority = int(match.group(1))
+        if match.group(2) == ".":
+            out.append({"priority": priority, "host": "", "null": True, "ttl": item.get("ttl")})
+            continue
+        host = _dns_host(match.group(2))
+        if host:
+            out.append({"priority": priority, "host": host, "null": False, "ttl": item.get("ttl")})
+    out.sort(key=lambda row: (row["priority"], row["host"]))
+    return out
+
+
+def _dns_caa_rows(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    for item in rows:
+        match = _DNS_CAA.match(item["data"].strip())
+        if not match or int(match.group(1)) > 255:
+            continue
+        value = _rdap_text(match.group(3).strip().strip('"'), 200)
+        out.append({"flag": int(match.group(1)), "tag": match.group(2).lower(), "value": value, "ttl": item.get("ttl")})
+    out.sort(key=lambda row: (row["tag"], row["value"], row["flag"]))
+    return out
+
+
+def _dns_txt_texts(rows: List[Dict[str, Any]]) -> List[Tuple[str, Optional[int]]]:
+    """(nội dung, TTL) của từng bản ghi TXT, đã bỏ dấu nháy bọc và ký tự điều khiển; bỏ bản ghi rỗng."""
+    out: List[Tuple[str, Optional[int]]] = []
+    for item in rows:
+        text = _rdap_text(_doh_txt(item["data"]), _DNS_TXT_CHARS)
+        if text:
+            out.append((text, item.get("ttl")))
+    out.sort(key=lambda row: row[0].lower())
+    return out
+
+
+def _dns_txt_service(text: str) -> str:
+    lower = text.lower()
+    for prefix, label in _DNS_TXT_SERVICES:
+        if lower.startswith(prefix):
+            return label
+    return ""
+
+
+def _dns_soa(rows: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    for item in rows:
+        parts = item["data"].split()
+        if len(parts) != 7 or not all(re.fullmatch(r"[0-9]{1,10}", number) for number in parts[2:]):
+            continue
+        mname, rname = _dns_host(parts[0]), _dns_host(parts[1])
+        if not mname or not rname:
+            continue
+        serial, refresh, retry, expire, minimum = (int(number) for number in parts[2:])
+        # RNAME là hộp thư dạng "tên.miền": dấu chấm đầu tiên thay cho "@" (dấu chấm thoát bằng "\" nằm ngoài _dns_host nên không bao giờ tới đây)
+        local, _, domain = rname.partition(".")
+        return {"mname": mname, "rname": rname, "contact": f"{local}@{domain}" if domain else "", "serial": serial, "refresh": refresh,
+                "retry": retry, "expire": expire, "minimum": minimum, "ttl": item.get("ttl")}
+    return None
+
+
+def _dns_spf_host(mech: str, arg: str) -> str:
+    """Địa chỉ của mệnh đề `ip4:` / `ip6:` khi nó chỉ MỘT máy (không có độ dài tiền tố, hoặc /32 và /128); dải mạng và giá trị sai trả chuỗi rỗng."""
+    addr, _, prefix = arg.partition("/")
+    try:
+        ip = ipaddress.ip_address(addr)
+    except ValueError:
+        return ""
+    if ip.version != (4 if mech == "ip4" else 6) or prefix not in ("", str(ip.max_prefixlen)):
+        return ""
+    return str(ip)
+
+
+def _dns_spf_parse(text: str) -> Dict[str, Any]:
+    """Phân tích một bản ghi SPF (RFC 7208): chính sách cuối (`-all`, `~all`, `?all`, `+all`), include, số mệnh đề tra DNS ở cấp trên cùng, các máy được phép gửi thư
+    theo địa chỉ (`ips`: chỉ mệnh đề cho phép, chỉ một máy, tối đa 10) và các vấn đề. Mệnh đề sau `all` bị bỏ qua (đúng RFC); `redirect=` chỉ có nghĩa khi không có `all`."""
+    includes: List[str] = []
+    sender_ips: List[str] = []
+    include_count = 0
+    all_mark = ""
+    redirect = ""
+    lookups = 0
+    networks = 0
+    ptr_used = False
+    unknown = False
+    for term in text.split()[1:]:
+        modifier = _SPF_MODIFIER.match(term)
+        if modifier:
+            name = modifier.group(1).lower()
+            if name == "redirect":
+                redirect = _dns_host(modifier.group(2)) or _rdap_text(modifier.group(2), 100)
+            elif name != "exp":
+                unknown = True
+            continue
+        match = _SPF_TERM.match(term)
+        if not match:
+            unknown = True
+            continue
+        mech = match.group(2).lower()
+        if mech == "all":
+            all_mark = (match.group(1) or "+") + "all"
+            break
+        if mech == "include":
+            include_count += 1
+            lookups += 1
+            domain = _rdap_text((match.group(3) or "").lower().rstrip("."), 100)
+            if domain and len(includes) < 10 and domain not in includes:
+                includes.append(domain)
+        elif mech in ("a", "mx", "exists"):
+            lookups += 1
+        elif mech == "ptr":
+            lookups += 1
+            ptr_used = True
+        elif mech in ("ip4", "ip6"):
+            networks += 1
+            host = _dns_spf_host(mech, match.group(3) or "") if match.group(1) in (None, "+") else ""  # -ip4:, ~ip4:, ?ip4: không phải "được phép gửi"
+            if host and host not in sender_ips and len(sender_ips) < 10:
+                sender_ips.append(host)
+        else:
+            unknown = True
+    if all_mark:
+        redirect = ""  # RFC 7208 mục 6.1: có `all` thì redirect bị bỏ qua, nên cũng không tốn lần tra DNS nào
+    elif redirect:
+        lookups += 1
+    issues: List[str] = []
+    if all_mark == "+all":
+        issues.append("plus_all")
+    elif all_mark == "?all":
+        issues.append("neutral_all")
+    elif not all_mark and not redirect:
+        issues.append("no_all")
+    if ptr_used:
+        issues.append("ptr_mechanism")
+    if lookups > _SPF_MAX_LOOKUPS:
+        issues.append("too_many_lookups")
+    if unknown:
+        issues.append("invalid_syntax")
+    return {"record": text[:1024], "policy": all_mark or ("redirect" if redirect else "none"), "redirect": redirect, "includes": includes,
+            "include_count": include_count, "lookups": lookups, "networks": networks, "ips": sender_ips, "issues": issues}
+
+
+def _dns_spf(texts: List[str]) -> Dict[str, Any]:
+    records = [t for t in texts if _SPF_VERSION.match(t)]
+    if not records:
+        return {"state": "absent"}
+    parsed = _dns_spf_parse(records[0])
+    if len(records) > 1:  # RFC 7208 mục 4.5: nhiều bản ghi SPF là lỗi cố định (permerror), không phải "một trong số đó"
+        parsed["issues"] = ["multiple_records"] + parsed["issues"]
+        return {"state": "multiple", "record_count": len(records), **parsed}
+    return {"state": "present", **parsed}
+
+
+def _dns_uris(value: str) -> List[str]:
+    return [u for u in (_rdap_text(part, 200) for part in value.split(",")) if u][:5]
+
+
+def _dns_dmarc_parse(text: str) -> Dict[str, Any]:
+    """Phân tích một bản ghi DMARC (RFC 7489). `enforcement`: enforced (quarantine/reject áp cho mọi thư), partial (pct dưới 100), monitoring (p=none), none."""
+    tags: Dict[str, str] = {}
+    for part in text.split(";"):
+        key, sep, value = part.partition("=")
+        key = key.strip().lower()
+        if sep and key and key not in tags:
+            tags[key] = value.strip()
+    policy = tags.get("p", "").lower()
+    if policy not in _DMARC_POLICIES:
+        return {"state": "invalid", "record": text[:1024], "policy": "", "enforcement": "none", "issues": ["invalid_policy"]}
+    pct_text = tags.get("pct", "")
+    pct = int(pct_text) if re.fullmatch(r"[0-9]{1,3}", pct_text) and int(pct_text) <= 100 else 100  # giá trị sai được coi là 100 (RFC 7489 mục 6.3)
+    sub = tags.get("sp", "").lower()
+    sub = sub if sub in _DMARC_POLICIES else ""
+    rua = _dns_uris(tags.get("rua", ""))
+    issues: List[str] = []
+    if policy == "none":
+        issues.append("policy_none")
+    elif pct < 100:
+        issues.append("partial_pct")
+    if not rua:
+        issues.append("no_aggregate_reports")
+    if sub and _DMARC_POLICIES[sub] < _DMARC_POLICIES[policy]:
+        issues.append("subdomain_weaker")
+    enforcement = "monitoring" if policy == "none" else ("enforced" if pct == 100 else "partial")
+    adkim, aspf = tags.get("adkim", "").lower(), tags.get("aspf", "").lower()
+    return {"state": "present", "record": text[:1024], "policy": policy, "subdomain_policy": sub, "pct": pct, "rua": rua, "ruf": _dns_uris(tags.get("ruf", "")),
+            "adkim": adkim if adkim in _DMARC_ALIGNMENT else "", "aspf": aspf if aspf in _DMARC_ALIGNMENT else "", "enforcement": enforcement, "issues": issues}
+
+
+def _dns_dmarc_texts(reply: Optional[Dict[str, Any]]) -> List[str]:
+    return [t for t, _ in _dns_txt_texts(_dns_rows({"x": reply or {}}, "x", "TXT")) if _DMARC_VERSION.match(t)]
+
+
+def _dns_dmarc(own: Optional[Dict[str, Any]], inherited: Optional[Dict[str, Any]], registered: str) -> Dict[str, Any]:
+    """DMARC của tên đang tra; không có thì áp dụng DMARC của tên miền tổ chức (RFC 7489 mục 6.6.3) khi `inherited` đã được hỏi. Truy vấn lỗi thì "unknown",
+    không bao giờ "absent": không thấy vì lỗi không phải là không có."""
+    if not isinstance(own, dict) or "error" in own:
+        return {"state": "unknown", "enforcement": "unknown"}
+    records = _dns_dmarc_texts(own)
+    source = ""
+    if not records and inherited is not None:
+        if "error" in inherited:
+            return {"state": "unknown", "enforcement": "unknown"}
+        records = _dns_dmarc_texts(inherited)
+        source = registered
+    if not records:
+        return {"state": "absent", "enforcement": "none", "also_checked": registered if inherited is not None else ""}
+    if len(records) > 1:  # RFC 7489 mục 6.6.3: nhiều bản ghi thì người nhận bỏ qua tất cả
+        return {"state": "multiple", "record_count": len(records), "policy": "", "enforcement": "none", "issues": ["multiple_records"], "inherited_from": source}
+    return {**_dns_dmarc_parse(records[0]), "inherited_from": source}
+
+
+def _dns_mta_sts(reply: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    if not isinstance(reply, dict) or "error" in reply:
+        return {"state": "unknown"}
+    for text, _ in _dns_txt_texts(_dns_rows({"x": reply}, "x", "TXT")):
+        if _STS_VERSION.match(text):
+            found = re.search(r"\bid=([A-Za-z0-9]{1,32})\b", text, re.I)
+            return {"state": "present", "id": found.group(1) if found else ""}
+    return {"state": "absent"}
+
+
+def _dns_email_build(name: str, registered: str, replies: Dict[str, Dict[str, Any]], inherited: Optional[Dict[str, Any]], base: Dict[str, Any]) -> Dict[str, Any]:
+    """Ghép kết quả các truy vấn DoH thành bản ghi đã chuẩn hóa. Không có bản ghi nào mà còn truy vấn lỗi thì trả {"error"} chứ không phải found=False."""
+    failed = [tag for tag, reply in replies.items() if not _dns_ok(replies, tag)]
+    errors = [str(reply.get("error")) for reply in replies.values() if isinstance(reply, dict) and reply.get("error")]
+    resolvers = sorted({str(r.get("resolver")) for t, r in replies.items() if t not in failed and r.get("resolver")})
+    nxdomain = any(replies[t].get("status") == 3 for t in _DNS_PRIMARY if t not in failed)
+    cname_rows = [row for tag in _DNS_PRIMARY for row in _dns_rows(replies, tag, "CNAME")]
+    records: Dict[str, Any] = {
+        "A": _dns_addresses(_dns_rows(replies, "A", "A"), 4), "AAAA": _dns_addresses(_dns_rows(replies, "AAAA", "AAAA"), 6),
+        "CNAME": _dns_hosts(cname_rows), "NS": _dns_hosts(_dns_rows(replies, "NS", "NS")), "MX": _dns_mx_rows(_dns_rows(replies, "MX", "MX")),
+        "CAA": _dns_caa_rows(_dns_rows(replies, "CAA", "CAA")), "SOA": _dns_soa(_dns_rows(replies, "SOA", "SOA")),
+    }
+    txt = _dns_txt_texts(_dns_rows(replies, "TXT", "TXT"))
+    records["TXT"] = [{"value": text, "ttl": ttl, "service": _dns_txt_service(text)} for text, ttl in txt]
+    has_records = any(records[kind] for kind in ("A", "AAAA", "CNAME", "NS", "MX", "CAA", "TXT"))
+    if nxdomain and not has_records:
+        return {**base, "found": False, "nxdomain": True, "status": "NXDOMAIN", "resolver": ", ".join(resolvers),
+                "message": "The name does not exist in DNS (NXDOMAIN). That does not make it safe: it may be unregistered, expired, or taken down."}
+    if not has_records:
+        if failed:  # không thấy gì mà còn truy vấn lỗi: không thể kết luận "không có bản ghi"
+            return {"error": f"{DNS_EMAIL_LABEL}: DNS lookup failed ({'; '.join(sorted(set(errors))[:2]) or 'no resolver answered'})"}
+        return {**base, "found": False, "nxdomain": False, "status": "NOERROR", "resolver": ", ".join(resolvers), "reason": "no_records",
+                "message": "The name exists but has no address, name server, mail, text or CAA records."}
+    truncated = sorted(kind for kind, limit in _DNS_SHOWN.items() if len(records[kind]) > limit)
+    for kind, limit in _DNS_SHOWN.items():
+        records[kind] = records[kind][:limit]
+    signed = [bool(replies[t].get("ad")) for t in _DNS_PRIMARY if t not in failed and replies[t].get("answers")]
+    mx = records["MX"]
+    if "MX" in failed:
+        mail_flow = "unknown"
+    elif not mx:
+        mail_flow = "no_mx"
+    else:
+        mail_flow = "null_mx" if all(row["null"] for row in mx) else "receives"
+    texts = [text for text, _ in txt]
+    incomplete = sorted(failed)
+    if isinstance(inherited, dict) and "error" in inherited:
+        incomplete.append("DMARC (organizational domain)")
+    email = {"mail_flow": mail_flow, "spf": _dns_spf(texts) if "TXT" not in failed else {"state": "unknown"},
+             "dmarc": _dns_dmarc(replies.get("DMARC"), inherited, registered), "mta_sts": _dns_mta_sts(replies.get("MTA-STS"))}
+    return {**base, "found": True, "nxdomain": False, "status": "NOERROR", "registered_domain": registered, "resolver": ", ".join(resolvers),
+            "dnssec": all(signed) if signed else None, "records": records, "truncated": truncated, "email": email, "incomplete": incomplete}
+
+
+def query_dns_email(domain: str) -> Dict[str, Any]:
+    """Bản ghi DNS và tư thế xác thực email (SPF, DMARC, MTA-STS) của một tên miền công cộng, hỏi qua DNS-over-HTTPS. Tên không tồn tại là found=False
+    (nxdomain=True) chứ không phải lỗi; tên nội bộ không bao giờ bị gửi đi (skipped=True); mọi truy vấn lỗi mà không có gì để hiện là {"error"}, còn khi chỉ
+    một phần lỗi thì kết quả ghi `incomplete` và phần tương ứng là "unknown" chứ không phải "absent"."""
+    raw = domain.strip() if isinstance(domain, str) else ""
+    name = _rdap_clean_domain(raw[2:] if raw.startswith("*.") else raw)  # IOC dạng *.example.com là cả miền example.com
+    base: Dict[str, Any] = {"source": DNS_EMAIL_LABEL, "domain": name or _rdap_text(raw, 253)}
+    if not name:
+        return {**base, "found": False, "reason": "not_a_domain",
+                "message": "DNS records apply to domain names; this value is not a valid one (an IP address, a single label or a malformed name)."}
+    if name.rsplit(".", 1)[-1] in _MNPDNS_INTERNAL_TLDS:
+        return {**base, "found": False, "skipped": True, "reason": "internal_name",
+                "message": "Reserved and internal names are never sent to a public resolver: they do not exist in public DNS."}
+    cache_key = f"dns-email:{name}"
+    cached = _b3_get(cache_key)
+    if cached is not None:
+        return cached
+    with ThreadPoolExecutor(max_workers=len(_DNS_PLAN)) as pool:
+        futures = {tag: pool.submit(_dns_try, prefix + name, qtype) for tag, prefix, qtype in _DNS_PLAN}
+        replies = {tag: future.result() for tag, future in futures.items()}
+    registered = _rdap_registered_name(name)
+    inherited = None
+    exists = any(replies[t].get("answers") for t in _DNS_PRIMARY if _dns_ok(replies, t))
+    if exists and registered != name and _dns_ok(replies, "DMARC") and not _dns_dmarc_texts(replies["DMARC"]):
+        inherited = _dns_try(f"_dmarc.{registered}", "TXT")  # DMARC của tên bậc con nằm ở tên miền tổ chức
+    out = _dns_email_build(name, registered, replies, inherited, base)
+    if "error" not in out:
+        _b3_set(cache_key, out, DNS_EMAIL_CACHE_TTL if not out.get("incomplete") else B3_TTL["transient"])
     return out
 
 

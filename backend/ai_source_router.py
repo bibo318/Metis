@@ -19,7 +19,7 @@ SOURCE_PRIORITY = {
         "hybrid-analysis", "alienvault", "malshare", "tip", "urlscan", "github_repos", "malware_news", "rss_intel",
     ],
     "domain": [
-        "virustotal", "threatfox", "urlhaus", "urlscan", "alienvault", "rdap", "mnemonic_pdns", "pulsedive",
+        "virustotal", "threatfox", "urlhaus", "urlscan", "alienvault", "rdap", "mnemonic_pdns", "dns_email", "pulsedive",
         "reputation_feeds", "greynoise", "silentpush", "validin", "crtsh", "dnsdumpster",
         "shodan", "censys", "fofa", "criminalip", "malware_news", "rss_intel",
     ],
@@ -69,6 +69,7 @@ SOURCE_ROLE = {
     "rdap": "domain registration age, registrar, status, and nameserver context",
     "internetdb": "passive open-port, vulnerability, and tag context for an IP",
     "mnemonic_pdns": "passive DNS resolution history",
+    "dns_email": "current DNS records (addresses, name servers, mail servers) and SPF/DMARC email-authentication posture",
     "feodotracker": "botnet command-and-control listing corroboration",
     "criminalip": "IP and domain risk rating, exposed ports, and vulnerability context",
 }
@@ -96,6 +97,7 @@ SOURCE_SAFETY_CLASS = {
     "dnsdumpster": "PASSIVE_INFRA",
     "internetdb": "PASSIVE_INFRA",
     "mnemonic_pdns": "PASSIVE_INFRA",
+    "dns_email": "PASSIVE_INFRA",
     "criminalip": "PASSIVE_INFRA",
     "urlscan": "PASSIVE_REMOTE",
     "archive": "PASSIVE_ARCHIVE",
@@ -111,7 +113,7 @@ SOURCE_SAFETY_CLASS = {
 
 # Nguồn chỉ cho BỐI CẢNH: gần như luôn trả dữ liệu, kể cả cho chỉ báo hoàn toàn lành tính (tệp hệ điều hành, tên miền phổ biến, IP của CDN), và tự nó không chứng minh điều gì
 # là độc hại. Có dữ liệu từ các nguồn này không được tính là "nguồn có phát hiện" khi tự suy ra mức tin cậy của vụ việc (ai_case_service.assess_case).
-CONTEXT_ONLY_SOURCES = frozenset({"circl_hashlookup", "rdap", "internetdb", "mnemonic_pdns"})
+CONTEXT_ONLY_SOURCES = frozenset({"circl_hashlookup", "rdap", "internetdb", "mnemonic_pdns", "dns_email"})
 
 # Nguồn chỉ nhận một số loại hash (độ dài chuỗi hex). do_hash_intel âm thầm bỏ qua nguồn khi loại hash không hợp, và bước đó của tác tử bị lãng phí kèm báo "lỗi":
 # không đề xuất nguồn không thể trả lời cho hash này.

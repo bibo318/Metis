@@ -1031,6 +1031,8 @@ def _count_result(value: Any) -> int:
             if isinstance(item, list):
                 return len(item)
             if isinstance(item, dict):
+                if key == "records":  # DNS & Email Auth: {"A": [...], "MX": [...], "SOA": {...}}: đếm bản ghi chứ không đếm số loại bản ghi (luôn là 8)
+                    return sum(len(rows) if isinstance(rows, list) else 1 for rows in item.values() if rows)
                 return len(item)
         # Nguồn tự báo "không có bản ghi" (found=False) hoặc "bỏ qua, không gửi đi" (skipped=True): các khóa còn lại chỉ là siêu dữ liệu (tên nguồn, giá trị đã tra,
         # địa chỉ dịch vụ, thông điệp) chứ không phải kết quả, nên không được đếm thành "có kết quả" (kéo theo mức tin cậy tự suy ra của vụ việc).
@@ -1857,6 +1859,7 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
         "rdap": ("RDAP Registration", "fa-id-card"),
         "internetdb": ("Shodan InternetDB", "fa-door-open"),
         "mnemonic_pdns": ("Mnemonic Passive DNS", "fa-clock-rotate-left"),
+        "dns_email": ("DNS & Email Auth", "fa-at"),
         "feodotracker": ("Feodo Tracker", "fa-spider"),
         "criminalip": ("Criminal IP", "fa-fingerprint"),
     }
@@ -2933,6 +2936,7 @@ def _clean_obs_source(raw_source: str, value: str, obs_type: str, stmt: str) -> 
         "rdap": "RDAP Registration",
         "internetdb": "Shodan InternetDB",
         "mnemonic_pdns": "Mnemonic Passive DNS",
+        "dns_email": "DNS & Email Auth",
         "feodotracker": "Feodo Tracker",
         "criminalip": "Criminal IP",
     }

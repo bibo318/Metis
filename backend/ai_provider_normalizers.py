@@ -694,6 +694,182 @@ def _normalize_criminalip(source: str, data: Any, root: Dict[str, str], out: Dic
         _add_observation(out, "asn", f"AS{as_number}", source, f"Criminal IP reports ASN AS{as_number}.", "infra_context", {"as_number": as_number})
 
 
+# Ý nghĩa của mệnh đề `all` cuối bản ghi SPF và của chính sách DMARC, viết cho tác tử AI đọc. "-all" và "~all" rất phổ biến ở tên miền lành tính nên đây chỉ là bối cảnh.
+_DNS_SPF_MEANING = {
+    "-all": "hard fail: servers the record does not list are told to be rejected",
+    "~all": "soft fail: mail from unlisted servers is usually accepted but marked as suspicious",
+    "?all": "neutral: no position on mail from unlisted servers",
+    "+all": "pass: every server is authorised to send mail for the domain, so the record protects nothing",
+    "redirect": "the policy is delegated to another domain's record",
+    "none": "no 'all' mechanism, so unlisted servers get no defined result",
+}
+_DNS_DMARC_MEANING = {
+    "reject": "mail that fails authentication should be rejected",
+    "quarantine": "mail that fails authentication should be treated as suspicious",
+    "none": "monitoring only: mail that fails authentication is still delivered",
+}
+_DNS_MAIL_FLOW = {
+    "receives": ("receives mail", "publishes MX records for servers that accept its mail"),
+    "null_mx": ("null MX", "declares with a null MX record (RFC 7505) that it accepts no mail"),
+    "no_mx": ("no MX", "publishes no MX record, so senders fall back to its address record, if it has one"),
+}
+_DNS_ISSUE_TEXT = {
+    "plus_all": "it allows any server to send mail",
+    "neutral_all": "it takes no position on unlisted servers",
+    "no_all": "it has no 'all' mechanism",
+    "ptr_mechanism": "it uses the discouraged ptr mechanism",
+    "too_many_lookups": "it needs more than 10 DNS lookups, which makes SPF fail with a permanent error",
+    "invalid_syntax": "it contains terms that are not valid SPF",
+    "multiple_records": "more than one record is published, which is a permanent error",
+    "policy_none": "the policy only monitors",
+    "partial_pct": "the policy applies to only part of the mail (pct below 100)",
+    "no_aggregate_reports": "it requests no aggregate reports (no rua)",
+    "subdomain_weaker": "the subdomain policy is weaker than the domain policy",
+    "invalid_policy": "it has no valid p= policy",
+}
+
+
+def _dns_issue_note(issues: Any) -> str:
+    """Các vấn đề của bản ghi SPF/DMARC thành một mệnh đề cuối câu; vấn đề lạ bị bỏ chứ không đưa nguyên văn từ dữ liệu vào câu."""
+    texts: List[str] = []
+    for item in _as_list(issues)[:12]:
+        text = _DNS_ISSUE_TEXT.get(_short(item, 40))
+        if text and text not in texts:
+            texts.append(text)
+    return f" Noted: {'; '.join(texts)}." if texts else ""
+
+
+def _dns_row_host(item: Any, key: str) -> str:
+    """Tên máy chủ hợp lệ và đáng pivot từ một dòng bản ghi; chuỗi rỗng khi sai dạng hoặc là nền tảng dùng chung (Cloudflare, AWS...), nơi tên không phân biệt được tên miền này."""
+    host = normalize_domain(_short(item.get(key) if isinstance(item, dict) else item, 253))
+    if not host or not is_domain(host) or not classify_noise("domain", host)[0]:
+        return ""
+    return host
+
+
+def _normalize_dns_email(source: str, data: Any, root: Dict[str, str], out: Dict[str, List[Dict[str, Any]]]) -> None:
+    """DNS & Email Auth: bản ghi DNS HIỆN TẠI (A/AAAA, NS, MX, CNAME) và tư thế SPF/DMARC của một tên miền. Đây là ngữ cảnh, không phải kết luận: tên miền lành tính và độc hại
+    đều có bản ghi, và "không có SPF/DMARC" cũng là chuyện thường của tên miền không gửi thư. NXDOMAIN và "không có bản ghi" là câu trả lời trực tiếp của DNS nên được ghi lại; mọi
+    kết quả khác của found=False (tên nội bộ không gửi đi, không phải tên miền), lỗi, và phần truy vấn lỗi ("unknown") không bao giờ thành quan sát."""
+    row = _structured_row(data)
+    # Tên đi vào câu chữ của bằng chứng nên chỉ nhận tên miền hợp lệ: giá trị lạ (có khoảng trắng, lời nhắn) không được lọt vào câu mà tác tử AI sẽ đọc.
+    name = next((host for host in (normalize_domain(_short(row.get("domain"), 253)), normalize_domain(_clean(root.get("value")))) if host and is_domain(host)), "")
+    subject = name or "the domain"
+    if row.get("found") is False:
+        if row.get("nxdomain") is True:
+            _add_observation(out, "dns_status", "NXDOMAIN", source,
+                             f"DNS answers NXDOMAIN for {subject}: the name does not exist right now. It may be unregistered, expired or taken down; "
+                             "that says nothing about how it was used before.", "dns_record", {"status": "NXDOMAIN"})
+        elif row.get("reason") == "no_records":
+            _add_observation(out, "dns_status", "no records", source,
+                             f"{subject} exists in DNS but publishes no address, name server, mail, text or CAA records.", "dns_record", {"status": "no_records"})
+        return
+    if row.get("found") is not True:
+        return
+    records = row.get("records") if isinstance(row.get("records"), dict) else {}
+    email = row.get("email") if isinstance(row.get("email"), dict) else {}
+    subject_ref = {"type": "domain", "value": name}
+    shown = 0
+    for kind, item in [(kind, item) for kind in ("A", "AAAA") for item in _as_list(records.get(kind))[:20]]:
+        ip = _safe_ip(_short(item.get("value") if isinstance(item, dict) else item, 64))
+        if not ip:
+            continue
+        routable, reason = classify_noise("ip", ip)
+        note = "" if routable else f" ({reason.replace('_', ' ')})"
+        _add_observation(out, "ip", ip, source, f"DNS {kind} record: {subject} resolves to {ip}{note}.", "dns_record", {"type": kind, "address": ip})
+        if routable:
+            _add_relation(out, subject_ref, "resolves_to", {"type": "ip", "value": ip}, source, {"type": kind, "address": ip})
+        shown += 1
+        if shown >= 4:
+            break
+    kept = 0
+    for item in _as_list(records.get("NS"))[:13]:
+        host = _dns_row_host(item, "value")
+        if not host:
+            continue
+        _add_observation(out, "nameserver", host, source, f"DNS NS record: {host} is a name server of {subject}.", "dns_record", {"nameserver": host})
+        _add_relation(out, subject_ref, "uses_nameserver", {"type": "nameserver", "value": host}, source, {"nameserver": host})
+        kept += 1
+        if kept >= 4:
+            break
+    kept = 0
+    for item in _as_list(records.get("MX"))[:10]:
+        host = "" if isinstance(item, dict) and item.get("null") is True else _dns_row_host(item, "host")
+        if not host:
+            continue
+        priority = _bounded_int(item.get("priority"), 0, 65535) if isinstance(item, dict) else None
+        _add_observation(out, "mail_server", host, source, f"DNS MX record: mail for {subject} is handled by {host}" + (f" (priority {priority})" if priority is not None else "") + ".",
+                         "dns_record", {"host": host, "priority": priority})
+        _add_relation(out, subject_ref, "uses_mail_server", {"type": "mail_server", "value": host}, source, {"host": host, "priority": priority})
+        kept += 1
+        if kept >= 3:
+            break
+    kept = 0
+    for item in _as_list(records.get("CNAME"))[:5]:
+        host = normalize_domain(_short(item.get("value") if isinstance(item, dict) else item, 253))
+        if not host or not is_domain(host) or host == name:
+            continue
+        _add_observation(out, "domain", host, source, f"DNS CNAME record: {subject} is an alias of {host}.", "dns_record", {"cname": host})
+        _add_relation(out, subject_ref, "cname_to", {"type": "domain", "value": host}, source, {"cname": host})
+        kept += 1
+        if kept >= 2:
+            break
+    flow = _DNS_MAIL_FLOW.get(_short(email.get("mail_flow"), 12))
+    if flow:
+        _add_observation(out, "mail_flow", flow[0], source, f"{subject} {flow[1]}.", "dns_record", {"mail_flow": flow[0]})
+    spf = email.get("spf") if isinstance(email.get("spf"), dict) else {}
+    spf_state = _short(spf.get("state"), 12)
+    if spf_state == "absent":
+        _add_observation(out, "spf_policy", "absent", source,
+                         f"{subject} publishes no SPF record, so receivers cannot check which servers may send its mail. Parked, new and throwaway domains often look like this, "
+                         "and so do domains that never send mail.", "email_auth", {"state": "absent"})
+    elif spf_state in ("present", "multiple"):
+        policy = _short(spf.get("policy"), 12)
+        meaning = _DNS_SPF_MEANING.get(policy)
+        if spf_state == "multiple":
+            value, lead = "multiple records", f"{subject} publishes more than one SPF record"
+        elif meaning:
+            value, lead = policy, f"The SPF policy of {subject} is {policy} ({meaning})"
+        else:
+            value = lead = ""
+        if value:
+            _add_observation(out, "spf_policy", value, source, f"{lead}.{_dns_issue_note(spf.get('issues'))}", "email_auth", {"state": spf_state, "policy": policy})
+        # Máy được liệt kê trong SPF của một tên miền độc hại thường chính là hạ tầng gửi thư của kẻ tấn công: đáng pivot. Chỉ lấy địa chỉ của MỘT máy, không lấy dải mạng.
+        taken = 0
+        for item in _as_list(spf.get("ips"))[:10]:
+            ip = _safe_ip(_short(item, 64))
+            if not ip:
+                continue
+            _add_observation(out, "ip", ip, source, f"The SPF record of {subject} authorises {ip} to send mail for the domain.", "email_auth", {"spf_ip": ip})
+            taken += 1
+            if taken >= 3:
+                break
+    dmarc = email.get("dmarc") if isinstance(email.get("dmarc"), dict) else {}
+    dmarc_state = _short(dmarc.get("state"), 12)
+    if dmarc_state == "absent":
+        checked = _short(dmarc.get("also_checked"), 253)
+        where = f" or its organizational domain {checked}" if checked else ""
+        _add_observation(out, "dmarc_policy", "absent", source,
+                         f"No DMARC record was found for {subject}{where}, so receivers have no published instruction for mail that fails authentication.",
+                         "email_auth", {"state": "absent"})
+    elif dmarc_state == "present":
+        policy = _short(dmarc.get("policy"), 12).lower()
+        meaning = _DNS_DMARC_MEANING.get(policy)
+        if meaning:
+            pct = _bounded_int(dmarc.get("pct"), 0, 100)
+            value = policy + (f" ({pct}%)" if pct is not None and pct < 100 else "")
+            inherited = _short(dmarc.get("inherited_from"), 253)
+            where = f", inherited from {inherited}," if inherited else ""
+            _add_observation(out, "dmarc_policy", value, source,
+                             f"The DMARC policy of {subject}{where} is p={policy} ({meaning}).{_dns_issue_note(dmarc.get('issues'))}", "email_auth", {"state": "present", "policy": policy, "pct": pct})
+    elif dmarc_state == "multiple":
+        _add_observation(out, "dmarc_policy", "multiple records", source,
+                         f"{subject} publishes more than one DMARC record, so receivers ignore all of them.", "email_auth", {"state": "multiple"})
+    elif dmarc_state == "invalid":
+        _add_observation(out, "dmarc_policy", "invalid", source,
+                         f"{subject} has a DMARC record without a valid p= policy, so receivers ignore it.", "email_auth", {"state": "invalid"})
+
+
 # Khóa là tên nguồn đã bỏ mọi ký tự không phải chữ-số ("criminal-ip", "Criminal_IP" đều thành "criminalip"): thẻ "tập trung" của giao diện đặt tên theo nhãn hiển thị
 # ("Team Cymru MHR" -> "team-cymru-mhr") chứ không theo mã nguồn.
 _STRUCTURED_NORMALIZERS = {
@@ -708,6 +884,9 @@ _STRUCTURED_NORMALIZERS = {
     "mnemonicpassivedns": _normalize_mnemonic_pdns,
     "feodotracker": _normalize_feodotracker,
     "criminalip": _normalize_criminalip,
+    "dnsemail": _normalize_dns_email,
+    "dnsemailauth": _normalize_dns_email,
+    "dnsemailauthspfdmarc": _normalize_dns_email,
 }
 
 
