@@ -1,6 +1,7 @@
+import hashlib
 import ipaddress
 import re
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from ai_pivot_policy import (
     CA_AND_CERT_DOMAINS,
@@ -712,6 +713,20 @@ def _merge(target: Dict[str, List[Dict[str, Any]]], source: Dict[str, List[Dict[
         target[key].extend(source.get(key) or [])
 
 
+def _evidence_id(bucket: str, key: Tuple[str, ...], used: Set[str]) -> str:
+    """Mã bằng chứng suy ra từ nội dung (loại bằng chứng, loại, giá trị, nguồn), duy nhất trong vụ việc và giống nhau giữa các lần chạy.
+
+    Trước đây mã được đánh số tuần tự (ev-001, ev-002...) cho TỪNG lần chuẩn hóa, nên nguồn nào cũng bắt đầu lại từ ev-001: bằng chứng của hai nguồn khác nhau mang
+    cùng một mã, tác tử AI trích dẫn "ev-001" không chỉ ra được đúng một dòng, quan hệ nối nhầm bằng chứng và danh mục trích dẫn của báo cáo bị dòng sau ghi đè.
+    Chạy lại cùng một nguồn cho cùng mã, nên dòng cũ được giữ (INSERT OR IGNORE) vẫn khớp với các quan hệ mới trỏ tới nó.
+    """
+    digest = hashlib.sha256("\x1f".join((bucket,) + key).encode("utf-8", "replace")).hexdigest()
+    size = 8
+    while f"ev-{digest[:size]}" in used and size < len(digest):
+        size += 4  # va chạm băm 32 bit (hiếm): kéo dài mã thay vì dùng lại mã của dòng khác
+    return f"ev-{digest[:size]}"
+
+
 def _dedupe(data: Dict[str, List[Dict[str, Any]]]) -> Dict[str, List[Dict[str, Any]]]:
     keys = {
         "observations": ("type", "value", "source"),
@@ -719,7 +734,7 @@ def _dedupe(data: Dict[str, List[Dict[str, Any]]]) -> Dict[str, List[Dict[str, A
         "relationships": ("source_type", "source_value", "relation", "target_type", "target_value", "evidence_source"),
     }
     out: Dict[str, List[Dict[str, Any]]] = {}
-    ev_idx = 1
+    used_ids: Set[str] = set()
     val_to_ev_ids: Dict[str, List[str]] = {}
 
     for bucket, fields in keys.items():
@@ -731,8 +746,10 @@ def _dedupe(data: Dict[str, List[Dict[str, Any]]]) -> Dict[str, List[Dict[str, A
                 continue
             seen.add(key)
             if bucket in ("observations", "claims"):
-                ev_id = str(row.get("evidence_id") or "").strip() or f"ev-{ev_idx:03d}"
-                ev_idx += 1
+                ev_id = str(row.get("evidence_id") or "").strip()
+                if not ev_id or ev_id in used_ids:
+                    ev_id = _evidence_id(bucket, key, used_ids)
+                used_ids.add(ev_id)
                 row["evidence_id"] = ev_id
                 val_key = str(row.get("value") or "").strip().lower()
                 if val_key:

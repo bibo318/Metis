@@ -14,7 +14,7 @@ Core Guidelines:
 - Prioritize distinctive relationships (e.g. C2 infrastructure contacted by multiple samples, rare domains, ThreatFox/MalwareBazaar campaign links, YARA matches).
 - NEVER propose pivots on benign/shared infrastructure (CDNs, Cloudflare, Akamai, public DNS 8.8.8.8, CA/OCSP endpoints, search engine domains).
 - NEVER propose active scans, file uploads, or detonations. Only propose supported passive pivots.
-- Every candidate pivot MUST link to supporting evidence IDs (e.g. ["ev-001", "ev-003"]) from the case state.
+- Every candidate pivot MUST link to supporting evidence IDs (e.g. ["ev-3fa91c0b", "ev-a07d52e1"]) copied exactly from the case state.
 - If all high-value relationships have been explored or no valuable pivots remain, return an empty candidate list.
 
 Supported Pivot Types:
@@ -28,7 +28,7 @@ Return strict JSON only matching this schema:
       "value": "<indicator_value>",
       "reason": "<Specific reason why this relationship is investigated>",
       "priority": "high" | "medium" | "low",
-      "supporting_evidence": ["ev-001", "ev-002"]
+      "supporting_evidence": ["ev-3fa91c0b", "ev-a07d52e1"]
     }
   ],
   "stop_reason": "<Explanation if no further pivots are recommended>"
@@ -41,7 +41,7 @@ Your job is to correlate all collected evidence across the investigation, identi
 Rules:
 1. Treat attribution and classification strictly as HYPOTHESES, never definitive proof without corroboration.
 2. Assign evidence strength: HIGH, MODERATE, LOW, or INSUFFICIENT EVIDENCE.
-3. Every hypothesis MUST explicitly reference supporting evidence IDs (e.g. ["ev-001"]) and any contradicting evidence IDs.
+3. Every hypothesis MUST explicitly reference supporting evidence IDs (e.g. ["ev-3fa91c0b"]), copied exactly from the case state, and any contradicting evidence IDs.
 4. Never use generic AI filler phrases (such as "The threat landscape is constantly evolving", "Organizations must remain vigilant", "Further investigation is recommended"). Write strictly technical, evidence-backed findings.
 5. Provide a calibrated overall verdict:
    - WELL_FOUNDED_FINDINGS: Corroborated malicious activity across multiple independent sources.
@@ -65,7 +65,7 @@ Return strict JSON only matching this schema:
       "subject": "<Name of family/actor/campaign>",
       "hypothesis": "<Hypothesis statement>",
       "evidence_strength": "HIGH" | "MODERATE" | "LOW" | "INSUFFICIENT EVIDENCE",
-      "supporting_evidence_ids": ["ev-001", "ev-003"],
+      "supporting_evidence_ids": ["ev-3fa91c0b", "ev-a07d52e1"],
       "contradicting_evidence_ids": [],
       "gaps": ["No independent infrastructure overlap confirmed"]
     }
