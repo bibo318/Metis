@@ -22899,6 +22899,13 @@ const KEY_STORE = {
         if (isQuotaMessage(message)) return `<div class="hash-intel-empty" style="color:#f59e0b;">Giới hạn quota: ${esc(message)}</div>`;
         return renderError(message);
     };
+    // Backend chuẩn hóa HTTP 404 thành {error: "Not Found"} (VirusTotal, AlienVault OTX, URLScan, GitHub, Malware.News, ThreatFox, DNSDumpster...) hoặc "<nhãn> not found (404)":
+    // nguồn chưa có bản ghi cho chỉ báo này. Đó là khối trống trung tính "Không tìm thấy kết quả <nguồn>" (như Shodan, Censys, Silent Push), không phải "Lỗi tra cứu";
+    // lỗi thật (khóa sai, hết thời gian, 5xx) vẫn qua renderError nên tab nguồn và trạng thái tổng vẫn báo lỗi.
+    const renderNotFoundOrFailure = (data, label, errorText) => {
+        if (isEmptyResultError(data)) return renderNoData(`Không tìm thấy kết quả ${label}`);
+        return renderError(errorText === undefined ? (data && data.error) : errorText);
+    };
 
 
 
@@ -31489,7 +31496,7 @@ const KEY_STORE = {
 
 
 
-        if (data && data.error) return renderError(data.error);
+        if (data && data.error) return renderNotFoundOrFailure(data, 'YARAify');
 
 
 
@@ -32217,7 +32224,7 @@ const KEY_STORE = {
 
 
 
-        if (data && data.error) return renderError(data.error);
+        if (data && data.error) return renderNotFoundOrFailure(data, 'VirusTotal');
 
 
 
@@ -32493,7 +32500,8 @@ const KEY_STORE = {
 
 
 
-        if (!data || data.error) return renderError(data?.error || 'OTX lookup failed');
+        if (!data) return renderError('OTX lookup failed');
+        if (data.error) return renderNotFoundOrFailure(data, 'AlienVault OTX');
 
 
 
@@ -34655,7 +34663,7 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-        if (data && data.error) return renderError(data.error);
+        if (data && data.error) return isEmptyResultError(data) ? '' : renderError(data.error);
 
 
 
@@ -35503,7 +35511,7 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-        if (data && data.error) return renderError(data.error);
+        if (data && data.error) return isEmptyResultError(data) ? '' : renderError(data.error);
 
 
 
@@ -39556,7 +39564,7 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-            if (/bad request|status 400|400 client error|valid domain/i.test(msg)) return renderNoData('Không tìm thấy bản ghi DNSDumpster');
+            if (isEmptyResultError(data) || /bad request|status 400|400 client error|valid domain/i.test(msg)) return renderNoData('Không tìm thấy bản ghi DNSDumpster');
 
 
 
@@ -42908,7 +42916,7 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-        if (data.error) return renderError(data.error);
+        if (data.error) return renderNotFoundOrFailure(data, 'Malware.News');
 
 
 
@@ -45124,7 +45132,7 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-        if (data.error) return renderError(data.error);
+        if (data.error) return renderNotFoundOrFailure(data, 'SANS ISC');
 
 
 
@@ -45826,7 +45834,7 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-        if (data.error) return renderError(data.error);
+        if (data.error) return renderNotFoundOrFailure(data, 'GitHub');
 
 
 
@@ -50909,7 +50917,7 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-        if (data.error) return renderError(data.error);
+        if (data.error) return renderNotFoundOrFailure(data, 'URLScan.io');
 
 
 
@@ -50965,7 +50973,7 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-            return `<span style="color:var(--text-muted); font-style:italic;">Không tìm thấy lịch sử quét trên URLScan. Vắng mặt không có nghĩa là lành tính.</span>`;
+            return renderNoData('Không tìm thấy lịch sử quét trên URLScan. Vắng mặt không có nghĩa là lành tính.');
 
 
 
@@ -53139,7 +53147,8 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-        if (!data || data.error) return renderError(data?.error || 'Tra cứu CyberBriefing thất bại');
+        if (!data) return renderError('Tra cứu CyberBriefing thất bại');
+        if (data.error) return renderNotFoundOrFailure(data, 'CyberBriefing');
 
 
 
@@ -56462,7 +56471,7 @@ const renderVtExtendedInfo = (data) => {
 
 
 
-                data.threatfox.error ? renderError(readableProviderError(data.threatfox)) : renderThreatFox(data.threatfox)));
+                data.threatfox.error ? renderNotFoundOrFailure(data.threatfox, 'ThreatFox', readableProviderError(data.threatfox)) : renderThreatFox(data.threatfox)));
 
 
 

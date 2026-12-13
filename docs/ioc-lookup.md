@@ -46,6 +46,8 @@ When the AI is configured, analysts and admins also get an **AI analysis bar** (
 
 Depending on the indicator and available sources, results may include reputation, detections, MISP event context, passive DNS, certificates, related infrastructure, malware families, sandbox observations, sightings, and other provider context. Values returned by providers can also be used as pivots for follow-up searches inside Metis: click an underlined indicator in a card (a related host name, IP address, hash or URL) and Metis opens the matching tab and puts the value in the search box. It does not run the lookup for you, so a stray click never replaces the results you are reading or spends provider quota; press **Enter** to look it up.
 
+**No record is not an error.** When a source has simply never seen the indicator (most often VirusTotal, AlienVault OTX, URLScan, ThreatFox, Malware.News, GitHub or CyberBriefing answering `Not Found`, HTTP 404), its card says *Không tìm thấy kết quả* followed by the source name, its tab reads *Không tìm thấy kết quả*, and the verdict banner shows *Chưa có bản ghi* as a signal that counts for nothing. Only a real failure (a rejected key, an exhausted quota, a timeout, a server error, a source that cannot be used) turns the card red and the tab and the overall status into *Lỗi tra cứu*. Silence is not safety either: an indicator nobody has reported yet is unknown, not clean.
+
 ## Enrichment workflow
 
 1. Open **IOC Search**.
