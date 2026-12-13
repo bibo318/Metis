@@ -9,7 +9,6 @@ from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, Q
 from fastapi.responses import JSONResponse, StreamingResponse
 import requests
 from typing import Any, Dict, List, Optional, Union
-from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from misp_updater import download_misp_clusters
 from yara_updater import download_yara_forge, download_elastic_yara
@@ -507,6 +506,8 @@ import software_monitor as sw_mod
 import auth_service as auth_mod
 import audit_log
 import unicode_guard
+import security_headers
+import static_assets
 import login_throttle as throttle_mod
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
@@ -1237,6 +1238,8 @@ app.add_middleware(audit_log.AuditMiddleware)
 # bộ dựng phản hồi JSON nổ khi lời báo lỗi phản chiếu lại đầu vào (500). Đường lui cho dữ liệu từ nguồn ngoài nằm ở install_safe_json_response.
 app.add_middleware(unicode_guard.JsonSurrogateMiddleware)
 unicode_guard.install_safe_json_response()
+# Ngoài cùng hơn cả lớp trên: header bảo mật mặc định cho mọi phản hồi, kể cả 401/403/422 do các lớp bên trong sinh ra (xem security_headers).
+app.add_middleware(security_headers.SecurityHeadersMiddleware, frame_ancestors=security_headers.frame_ancestors_from_env())
 app.include_router(agent_tools_router)
 
 # Basic input validation for lazy detail endpoints: accept legitimate
@@ -5444,19 +5447,6 @@ if not os.path.exists(frontend_path):
     os.makedirs(frontend_path)
 
 
-def _asset_version() -> int:
-    """Cache-buster for app.js/styles.css: max mtime of the frontend files.
-
-    Served as ?v= so browsers always refetch JS/CSS after an update instead
-    of running stale cached code (stale JS caused real UI bugs before).
-    """
-    try:
-        return int(max(os.path.getmtime(os.path.join(frontend_path, f))
-                       for f in ("app.js", "styles.css", "index.html", "similarity.js")))
-    except OSError:
-        return 0
-
-
 @app.get("/", include_in_schema=False)
 def _index():
     from fastapi.responses import HTMLResponse
@@ -5466,10 +5456,8 @@ def _index():
     except OSError:
         return HTMLResponse("<h1>Metis: Không tìm thấy frontend</h1>", status_code=500)
 
-    v = _asset_version()
-    html = html.replace('href="styles.css"', f'href="styles.css?v={v}"')
-    html = html.replace('src="app.js"', f'src="app.js?v={v}"')
-    html = html.replace('src="similarity.js"', f'src="similarity.js?v={v}"')
+    # Mọi script/stylesheet cục bộ được gắn ?v=<hash nội dung> để trình duyệt không chạy bản JS/CSS cũ sau khi nâng cấp (static_assets).
+    html = static_assets.version_html_assets(html, frontend_path)
     return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
 @app.get("/api/poc/stats")
@@ -6442,5 +6430,5 @@ def taxii_attack_techniques(limit: int = 200, domain: str = "enterprise-attack",
 
 
 # Mount frontend static files as fallback route (must remain at the end of the file)
-app.mount("/", StaticFiles(directory=frontend_path, html=True), name="frontend")
+app.mount("/", static_assets.frontend_app(frontend_path), name="frontend")
 
