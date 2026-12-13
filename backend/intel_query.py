@@ -11,6 +11,7 @@ import time
 import random
 import html
 import hashlib
+import unicodedata
 import logging
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
@@ -230,7 +231,7 @@ SOURCE_CAPABILITIES = {
     "internetdb": {"label": "Shodan InternetDB", "key": None, "icon": "fa-solid fa-door-open", "category": "internet_infrastructure", "requires_api_key": False, "optional_api_key": False, "hash": False, "domain": False, "ip": True, "url": False, "keyword": False, "threat_actor": False, "infra": False, "passive_only": True, "submission": False},
     "mnemonic_pdns": {"label": "Mnemonic Passive DNS", "key": None, "icon": "fa-solid fa-clock-rotate-left", "category": "dns_infrastructure", "requires_api_key": False, "optional_api_key": False, "hash": False, "domain": True, "ip": True, "url": False, "keyword": False, "threat_actor": False, "infra": False, "passive_only": True, "submission": False, "dns_history": True},
     "yara_forge": {"label": "Local Yara Rules", "key": None, "icon": "fa-solid fa-code", "category": "local_rules", "hash": True, "domain": False, "ip": False, "url": False, "keyword": True, "infra": False},
-    "ransomlook": {"label": "RansomLook.io", "key": None, "icon": "fa-solid fa-magnifying-glass-dollar", "category": "ransomware", "hash": False, "domain": False, "ip": False, "url": False, "keyword": True, "threat_actor": True, "ransomware_group": True, "ransomware_victim": True, "infra": False},
+    "ransomlook": {"label": "RansomLook.io", "key": None, "icon": "fa-solid fa-magnifying-glass-dollar", "category": "ransomware", "hash": False, "domain": False, "ip": True, "url": False, "keyword": True, "threat_actor": True, "ransomware_group": True, "ransomware_victim": True, "infra": False},
     "rwlive": {"label": "Ransomware.live", "key": "rwlive", "icon": "fa-solid fa-heart-pulse", "category": "ransomware", "hash": False, "domain": True, "ip": False, "url": False, "keyword": True, "threat_actor": True, "ransomware_group": True, "ransomware_victim": True, "country": True, "sector": True, "yara": True, "kql": False, "infra": False, "api_pro": True, "victim_details": True, "iocs": True, "ransom_notes": True, "negotiations": True, "statistics": True},
     "misp": {"label": "MISP Intelligence", "key": "misp", "requires_api_key": True, "key_required": True, "icon": "fa-solid fa-diagram-project", "category": "threat_intelligence", "hash": True, "domain": True, "ip": True, "url": True, "keyword": False, "infra": False, "passive_only": True, "read_only": True, "submission": False, "contextual_correlation": True, "events": True, "related_indicators": True, "galaxies": True, "taxonomies": True, "warninglists": True, "sightings": True, "event_reports": True, "enrichment": False, "mutation": False},
     "misp_galaxy": {"label": "MISP Galaxy", "key": None, "icon": "fa-solid fa-meteor", "category": "knowledge_base", "hash": False, "domain": False, "ip": False, "url": False, "keyword": True, "infra": False},
@@ -10972,6 +10973,7 @@ def do_ip_intel(ip: str, vt_key: str = "", abusech_key: str = "", otx_key: str =
         if inc("feodotracker"): futures["feodotracker"] = executor.submit(query_feodotracker_ip, ip)
         if inc("internetdb"): futures["internetdb"] = executor.submit(query_internetdb_ip, ip)
         if inc("mnemonic_pdns"): futures["mnemonic_pdns"] = executor.submit(query_mnemonic_pdns, ip, "ip")
+        if inc("ransomlook"): futures["ransomlook"] = executor.submit(query_ransomlook_ip, ip)
         if inc("criminalip") and (criminalip_key or has_server_key("criminalip")): futures["criminalip"] = executor.submit(query_criminalip_ip, ip, criminalip_key)
         if inc("misp"): futures["misp"] = executor.submit(query_misp_ioc, ip, "ip", misp_url, misp_key, misp_verify_ssl)
         if inc("sans"): futures["sans"] = executor.submit(query_sans_ip, ip)
@@ -12849,40 +12851,177 @@ def query_ransomware_live(keyword: str, api_key: str = "") -> Dict[str, Any]:
                 return candidate
     return _rwlive_result(keyword, victims=victims, groups=groups, raw=raw)
 
-def query_ransomlook_ip(ip: str) -> Dict[str, Any]:
-    res = {}
-    
-    def fetch_rl(endpoint):
-        url = f"https://www.ransomlook.io/api/{endpoint}"
-        try:
-            r = requests.get(url, timeout=30)
-            if r.status_code == 200:
-                data = r.json()
-                if isinstance(data, list) and len(data) > 0 and isinstance(data[0], dict) and 'error' in data[0]:
-                    return None
-                if isinstance(data, dict) and 'error' in data:
-                    return None
-                return data
-        except:
-            pass
+# ---------------------------------------------------------------------------
+# RansomLook.io - telemetry torrent: IP từng được thấy trong swarm của các torrent chứa dữ liệu bị nhóm ransomware rò rỉ. Không cần khóa.
+# Chỉ ĐỌC dữ liệu RansomLook đã thu sẵn (chính họ theo dõi swarm); Metis không kết nối tới IP đang tra. Dạng dữ liệu đã đối chiếu với API thật (2026-12-13):
+#   (1) GET /api/torrent/ip/<ip> -> 200 {ip, enrichment: {asn, asn_org, country, ptr, fetched_at}, seen_count, seed_count,
+#       torrents: [{name, infohash, groups: [...], is_seeder, last_peers_count, last_scan}]}. Khi RansomLook chưa thấy IP thì trả 404 KÈM thân JSON cùng dạng với
+#       `torrents` rỗng: đó là "không có dữ liệu" chứ không phải lỗi. Một 404 mà thân không phải JSON dạng ấy (trang HTML, tuyến đã bị gỡ) mới là lỗi.
+#   (2) GET /api/torrent/ip/<ip>/timeline?days=30 -> 200 {days, ip, series: [{day, seen, seed}]}. IP lạ cũng được 200 với toàn số 0, nên chỉ hỏi khi IP có dữ liệu.
+# `seen_count` là số lần IP xuất hiện trong các lần quét swarm, `seed_count` là số lần xuất hiện ở vai trò seeder (người giữ đủ dữ liệu): hai con số này tích lũy theo thời gian,
+# còn `is_seeder` của từng torrent chỉ là trạng thái ở lần quét gần nhất. Seeder là bên đang chia sẻ dữ liệu rò rỉ nên mới là tín hiệu đáng chú ý (hạ tầng của nhóm hoặc seedbox
+# thuê); chỉ thấy ở vai trò leecher là đã tải về, có thể là nhà nghiên cứu, nhà báo hay bot theo dõi, nên KHÔNG chứng minh liên quan tới nhóm nào. Tên torrent thường là tên nạn nhân
+# và do bên thứ ba đặt, nên luôn là chuỗi không tin cậy. Phiên bản cũ của hàm này không hề được gọi, nuốt mọi lỗi như "không có dữ liệu" và đọc các khóa `torrent`, `timeline`
+# không có trong API thật.
+# ---------------------------------------------------------------------------
+RANSOMLOOK_TORRENT_BASE = "https://www.ransomlook.io/api/torrent/ip/"
+RANSOMLOOK_TORRENT_LIMITS = {"groups": 15, "torrents": 25, "torrent_input": 5000, "timeline_days": 30}
+_RL_INFOHASH = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")  # infohash BitTorrent: SHA-1 (v1) hoặc SHA-256 (v2)
+_RL_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+_RL_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_RL_ASN = re.compile(r"(?:AS)?([0-9]{1,10})", re.IGNORECASE)
+_RL_COUNTRY = re.compile(r"[A-Za-z]{2}")
+_RL_COUNT_CAP = 10 ** 12
+
+
+def _rl_text(value: Any, limit: int) -> str:
+    """Văn bản của bên thứ ba: chỉ nhận chuỗi, đổi ký tự điều khiển và ký tự định dạng (gồm ký tự đảo chiều chữ, ký tự rộng bằng không) thành khoảng trắng, gộp khoảng trắng, cắt ngắn."""
+    if not isinstance(value, str):
+        return ""
+    plain = "".join(" " if unicodedata.category(ch) in ("Cc", "Cf", "Cs") else ch for ch in value)
+    return " ".join(plain.split())[:limit]
+
+
+def _rl_count(value: Any) -> Optional[int]:
+    """Số nguyên không âm (bool không phải số), chặn trên để con số lạ không làm phình giao diện."""
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return min(value, _RL_COUNT_CAP)
+    return None
+
+
+def _rl_time(value: Any) -> str:
+    return value if isinstance(value, str) and _RL_TIME.fullmatch(value) else ""
+
+
+def _rl_torrent(item: Any) -> Optional[Dict[str, Any]]:
+    """Một torrent trong swarm đã chuẩn hóa, hoặc None khi mục không dùng được (không phải đối tượng, không có cả infohash hợp lệ lẫn tên)."""
+    if not isinstance(item, dict):
         return None
+    infohash = item.get("infohash")
+    infohash = infohash.lower() if isinstance(infohash, str) and _RL_INFOHASH.fullmatch(infohash.lower()) else ""
+    name = _rl_text(item.get("name"), 80)
+    if not infohash and not name:
+        return None
+    groups: List[str] = []
+    raw_groups = item.get("groups")
+    for entry in (raw_groups if isinstance(raw_groups, list) else [])[:50]:  # cắt SAU khi làm sạch: mục rác đứng trước không được đẩy nhóm thật ra ngoài
+        text = _rl_text(entry, 60)
+        if text and text not in groups:
+            groups.append(text)
+            if len(groups) >= 6:
+                break
+    return {"name": name, "infohash": infohash, "groups": groups, "seeder": item.get("is_seeder") is True,
+            "peers": _rl_count(item.get("last_peers_count")), "last_scan": _rl_time(item.get("last_scan"))}
 
-    urls = {
-        "torrent": f"torrent/ip/{ip}",
-        "timeline": f"torrent/ip/{ip}/timeline"
-    }
 
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        futures = {k: executor.submit(fetch_rl, v) for k, v in urls.items()}
-        for k, f in futures.items():
-            data = f.result()
-            if data:
-                if isinstance(data, list) and len(data) > 0:
-                    res[k] = data
-                elif isinstance(data, dict):
-                    res[k] = data
+def _rl_group_summary(torrents: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Gộp theo nhóm ransomware: số torrent và số torrent mà IP là seeder (nhóm có seeder xếp trước vì đó mới là vai trò mang nghĩa). Torrent không ghi nhóm gộp vào nhóm tên rỗng."""
+    by_group: Dict[str, Dict[str, Any]] = {}
+    for torrent in torrents:
+        for group in (torrent["groups"] or [""]):
+            entry = by_group.setdefault(group, {"group": group, "torrents": 0, "seeding": 0, "last_scan": ""})
+            entry["torrents"] += 1
+            if torrent["seeder"]:
+                entry["seeding"] += 1
+            if torrent["last_scan"] > entry["last_scan"]:
+                entry["last_scan"] = torrent["last_scan"]
+    return sorted(by_group.values(), key=lambda e: (-e["seeding"], -e["torrents"], e["group"].lower()))
 
-    return res
+
+def _rl_timeline(address: str) -> Optional[List[Dict[str, Any]]]:
+    """Số lần thấy IP theo ngày trong 30 ngày gần nhất ([{day, seen, seed}], cũ nhất trước), hoặc None khi không lấy được (lỗi mềm: phần còn lại của thẻ vẫn dùng được)."""
+    try:
+        resp = requests.get(f"{RANSOMLOOK_TORRENT_BASE}{address}/timeline", params={"days": RANSOMLOOK_TORRENT_LIMITS["timeline_days"]}, timeout=(5, 15),
+                            headers={"User-Agent": "Metis-RansomLook/1.0", "Accept": "application/json"}, allow_redirects=False)
+        if resp.status_code != 200:
+            return None
+        raw = resp.json()
+    except Exception:  # biểu đồ chỉ là phần phụ: mọi lỗi (mạng, JSON hỏng, đệ quy quá sâu) đều không được làm hỏng cả kết quả của IP
+        return None
+    series = raw.get("series") if isinstance(raw, dict) else None
+    if not isinstance(series, list):
+        return None
+    days: Dict[str, Dict[str, Any]] = {}
+    for item in series[:120]:
+        if not isinstance(item, dict):
+            continue
+        day, seen, seed = item.get("day"), _rl_count(item.get("seen")), _rl_count(item.get("seed"))
+        if isinstance(day, str) and _RL_DAY.fullmatch(day) and seen is not None and seed is not None:
+            days[day] = {"day": day, "seen": seen, "seed": seed}
+    return [days[d] for d in sorted(days)]
+
+
+def query_ransomlook_ip(ip: str) -> Dict[str, Any]:
+    """Telemetry torrent của RansomLook.io cho một IP công khai: các nhóm ransomware có torrent rò rỉ mà IP từng xuất hiện trong swarm, vai trò seeder hay không, các torrent
+    gần nhất và số lần thấy theo ngày (30 ngày). Chưa thấy IP là found=False chứ không phải lỗi; lỗi thật (hết thời gian, 429, 5xx, thân không đúng dạng) trả {"error"} để giao diện
+    không nhầm với "không có dữ liệu". IP không công khai không bao giờ bị gửi đi (skipped=True)."""
+    label = "RansomLook.io"
+    address = normalize_ip(ip) if isinstance(ip, str) else ""
+    if not address:
+        return {"error": f"{label}: a valid IP address is required."}
+    base = {"source": label, "ip": address, "service_url": f"{RANSOMLOOK_TORRENT_BASE}{address}"}
+    if get_ip_scope(address) != "public":
+        return {**base, "found": False, "skipped": True,
+                "message": "Only public IP addresses are looked up: private, loopback and reserved addresses are never sent to RansomLook.io."}
+    cache_key = f"ransomlook_ip:{address}"
+    cached = _b3_get(cache_key)
+    if cached is not None:
+        return cached
+    not_seen = {**base, "found": False,
+                "message": "RansomLook.io has not seen this IP in the swarms of the ransomware leak torrents it tracks. Its crawler covers only part of the Internet, so that does not make the IP safe."}
+    try:
+        resp = requests.get(base["service_url"], timeout=(5, 20), headers={"User-Agent": "Metis-RansomLook/1.0", "Accept": "application/json"}, allow_redirects=False)
+    except requests.exceptions.Timeout:
+        return {"error": f"{label}: timed out"}
+    except Exception as e:
+        return {"error": f"{label}: request failed ({type(e).__name__})"}
+    try:
+        raw = resp.json()
+    except (ValueError, RecursionError):
+        raw = None
+    shaped = isinstance(raw, dict) and isinstance(raw.get("torrents"), list)
+    if resp.status_code == 404:
+        if shaped and not raw["torrents"]:
+            _b3_set(cache_key, not_seen, B3_TTL["miss"])
+            return not_seen
+        return {"error": f"{label}: unexpected reply (the endpoint did not answer with its usual JSON)"}
+    if resp.status_code != 200:
+        return _b3_http_error(label, resp.status_code)
+    if not shaped:
+        return {"error": f"{label}: unexpected response shape"}
+    seen_ids = set()
+    torrents: List[Dict[str, Any]] = []
+    for item in raw["torrents"][:RANSOMLOOK_TORRENT_LIMITS["torrent_input"]]:
+        torrent = _rl_torrent(item)
+        key = torrent["infohash"] or torrent["name"] if torrent else ""
+        if torrent and key not in seen_ids:
+            seen_ids.add(key)
+            torrents.append(torrent)
+    seen_count = _rl_count(raw.get("seen_count")) or 0
+    seed_count = _rl_count(raw.get("seed_count")) or 0
+    if not torrents and not seen_count:
+        _b3_set(cache_key, not_seen, B3_TTL["miss"])
+        return not_seen
+    enrichment = raw.get("enrichment") if isinstance(raw.get("enrichment"), dict) else {}
+    asn_raw = enrichment.get("asn")
+    asn_match = _RL_ASN.fullmatch(str(asn_raw)) if isinstance(asn_raw, (str, int)) and not isinstance(asn_raw, bool) else None
+    country = enrichment.get("country")
+    groups = _rl_group_summary(torrents)
+    ordered = sorted(torrents, key=lambda t: (t["seeder"], t["last_scan"], t["name"].lower()), reverse=True)  # seeder trước, rồi lần quét mới nhất
+    scans = [t["last_scan"] for t in torrents if t["last_scan"]]
+    timeline = _rl_timeline(address)
+    out = {**base, "found": True,
+           "seen_count": seen_count, "seed_count": seed_count,
+           "torrent_total": len(torrents), "seeding_torrents": sum(1 for t in torrents if t["seeder"]), "group_total": len(groups),
+           "sampled": len(torrents) > RANSOMLOOK_TORRENT_LIMITS["torrents"],
+           "latest_scan": max(scans) if scans else "",
+           "asn": asn_match.group(1) if asn_match else "", "asn_org": _rl_text(enrichment.get("asn_org"), 80),
+           "country": country.upper() if isinstance(country, str) and _RL_COUNTRY.fullmatch(country) else "",
+           "ptr": _rl_text(enrichment.get("ptr"), 253),
+           "groups": groups[:RANSOMLOOK_TORRENT_LIMITS["groups"]], "torrents": ordered[:RANSOMLOOK_TORRENT_LIMITS["torrents"]],
+           "timeline": timeline or [], "timeline_failed": timeline is None}
+    _b3_set(cache_key, out, B3_TTL["transient"] if timeline is None else B3_TTL["short"])  # telemetry cập nhật theo lần quét nên chỉ giữ 1 giờ; thiếu biểu đồ thì giữ rất ngắn để lần sau thử lại
+    return out
 
 ORKL_API_BASE = "https://orkl.eu/api/v1"
 _ORKL_CACHE: Dict[Any, Any] = {}

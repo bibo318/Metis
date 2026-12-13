@@ -40,6 +40,8 @@
     const MHR_MAX_P = 0.9;
     const MHR_FULL_AT = 20; // 20% của hơn 30 CSDL chống virus (khoảng 6 engine) coi như bị phát hiện đầy đủ, ngang ngưỡng VirusTotal ở trên
     const RDAP_NEW_DOMAIN = [[7, 0.3], [30, 0.2], [90, 0.1]]; // [số ngày tối đa, p]: tên miền càng mới càng đáng chú ý, nhưng đều chỉ là tín hiệu yếu
+    const RANSOMLOOK_SEEDING_P = 0.3; // đang là seeder của torrent rò rỉ ở lần quét gần nhất: đáng chú ý nhưng một mình chỉ là tín hiệu yếu (seedbox thuê, VPN dùng chung)
+    const RANSOMLOOK_PAST_SEEDER_P = 0.15; // từng là seeder nhưng lần quét gần nhất không còn chia sẻ torrent nào
 
     const SUPPORTED_TYPES = ['ip', 'domain', 'url', 'hash'];
 
@@ -263,6 +265,23 @@
         return { state: 'unknown', text: `Đăng ký${day ? ` ${day}` : ''} (${age}); tuổi tên miền không phải bằng chứng lành tính${tail}` };
     }
 
+    // RansomLook.io telemetry torrent (ip, backend đã chuẩn hóa): { found, seeding_torrents, seed_count, torrent_total, group_total, groups: [{group, seeding}] }.
+    // Seeder là bên đang giữ và chia sẻ dữ liệu rò rỉ của nhóm ransomware: đáng chú ý nhưng chưa chắc chắn (seedbox đi thuê, VPN dùng chung, nhà nghiên cứu cũng có thể seed lại),
+    // nên p thấp và KHÔNG "hard": một mình nó chỉ ra "Tín hiệu yếu". Chỉ thấy ở vai trò leecher (tải về) có thể là nhà nghiên cứu hay nhà báo nên không tính. Không thấy IP chỉ là kết quả hẹp
+    // (trình thu thập của họ phủ một phần Internet): 'unknown', không phải "sạch", và không tính vào số nguồn đã quan sát.
+    function readRansomLook(raw) {
+        if (raw.skipped === true) return { state: 'unknown', text: 'IP không công khai nên không tra RansomLook.io' };
+        if (raw.found === false) return { state: 'unknown', text: 'RansomLook.io chưa thấy IP này trong swarm torrent rò rỉ' };
+        if (raw.found !== true) return { state: 'unknown', text: 'Phản hồi không rõ' };
+        const count = (v) => Math.max(0, Math.round(toNumber(v) || 0));
+        const seeding = count(raw.seeding_torrents);
+        const groupTotal = count(raw.group_total);
+        const names = (Array.isArray(raw.groups) ? raw.groups : []).filter((g) => isObject(g) && count(g.seeding) > 0).map((g) => short(g.group, 30)).filter(Boolean).slice(0, 3);
+        if (seeding > 0) return { state: 'hit', p: RANSOMLOOK_SEEDING_P, text: `Đang là seeder của ${seeding} torrent rò rỉ (${groupTotal} nhóm ransomware${names.length ? `: ${names.join(', ')}` : ''})` };
+        if (count(raw.seed_count) > 0) return { state: 'hit', p: RANSOMLOOK_PAST_SEEDER_P, text: `Từng là seeder ${count(raw.seed_count)} lần trong swarm torrent rò rỉ (${groupTotal} nhóm ransomware)` };
+        return { state: 'unknown', text: `Thấy trong swarm của ${count(raw.torrent_total)} torrent rò rỉ (${groupTotal} nhóm ransomware), chỉ ở vai trò tải xuống` };
+    }
+
     // Thứ tự ở đây là thứ tự tie-break khi hiển thị.
     const PROVIDERS = [
         { id: 'feodotracker', label: 'Feodo Tracker', types: ['ip'], read: readFeodo },
@@ -275,6 +294,7 @@
         { id: 'abuseipdb', label: 'AbuseIPDB', types: ['ip'], read: readAbuseIpdb },
         { id: 'greynoise', label: 'GreyNoise', types: ['ip'], read: readGreyNoise },
         { id: 'criminalip', label: 'Criminal IP', types: ['ip', 'domain'], read: readCriminalIp },
+        { id: 'ransomlook', label: 'RansomLook.io', types: ['ip'], read: readRansomLook },
         { id: 'rdap', label: 'RDAP', types: ['domain'], read: readRdap },
     ];
 

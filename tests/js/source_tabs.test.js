@@ -52,7 +52,7 @@ const REAL_CARD_TITLES = {
     driftnet: ['Tình báo Driftnet'], etugen: ['Etugen'], feodotracker: ['Feodo Tracker'], fofa: ['FOFA Results'], github: ['GitHub Code Search'], github_repos: ['GitHub Threat Intel Repos'],
     greynoise: ['GreyNoise'], 'hybrid-analysis': ['Hybrid Analysis'], internetdb: ['Shodan InternetDB'], leakix: ['LeakIX'], malshare: ['MalShare'], malware_news: ['Malware.News Mentions'],
     malware_tools_knowledge: ['Malware & Tools'], malwarebazaar: ['MalwareBazaar Details'], misp: ['MISP Intelligence'], misp_galaxy: ['MISP Galaxy'], mnemonic_pdns: ['Mnemonic Passive DNS'], openphish: ['OpenPhish'],
-    orkl: ['ORKL CTI Library'], phishstats: ['PhishStats'], pulsedive: ['Pulsedive Intelligence'], ransom_yara_explorer: ['Ransomware Monitor YARA'], ransomlook: ['RansomLook.io Feed'],
+    orkl: ['ORKL CTI Library'], phishstats: ['PhishStats'], pulsedive: ['Pulsedive Intelligence'], ransom_yara_explorer: ['Ransomware Monitor YARA'], ransomlook: ['RansomLook.io Feed', 'RansomLook.io Torrent Telemetry'],
     rdap: ['RDAP · Đăng ký tên miền'], reputation_feeds: ['Reputation Feeds'], ripe: ['Tình báo mạng'], rss_intel: ['Đề cập RSS cục bộ'], rwlive: ['Ransomware.live Feed'], sans: ['SANS ISC'],
     shodan: ['Shodan'], silentpush: ['Tình báo Silent Push'], threat_actor_knowledge: ['Threat Actor'], threatbook: ['ThreatBook Community'], threatfox: ['ThreatFox IOC Data'],
     threatminer: ['ThreatMiner'], tip: ['Kaspersky TIP'], triage: ['Triage Sandbox Intel'], tweetfeed: ['TweetFeed Social IOC Context'], twitter: ['OSINT Twitter'], urlhaus: ['URLhaus'],

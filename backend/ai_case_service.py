@@ -1689,6 +1689,11 @@ def _sanitize_summary_html(fragment: Any) -> str:
     return _TAG_LIKE.sub(_fix, str(fragment))
 
 
+def _nonneg_int(value: Any) -> int:
+    """Số nguyên không âm từ dữ liệu của nguồn ngoài (bool và mọi kiểu khác thành 0): chỉ để chèn số vào câu tóm tắt."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+
 def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
     import html as html_lib
     sources = case.get("source_health") or []
@@ -2600,6 +2605,28 @@ def _build_source_breakdown_html(case_id: str, case: Dict[str, Any]) -> str:
                 summary = f"Correlated with active ransomware syndicate profile <strong>{html_lib.escape(str(groups[0]))}</strong>."
             else:
                 summary = "No ransomware victim disclosures or leak site associations found."
+
+        # 37a. Ransomlook cho gốc là IP: telemetry torrent (IP có mặt trong swarm của torrent rò rỉ dữ liệu), không phải bài đăng rò rỉ
+        elif lower_id == "ransomlook" and is_ip:
+            rl = raw_provider_data if isinstance(raw_provider_data, dict) else {}
+            if rl.get("error"):
+                is_error = True
+                summary = "Ransomlook torrent telemetry lookup failed."
+            elif rl.get("skipped") is True:
+                summary = "Ransomlook torrent telemetry skipped: only public IP addresses are looked up."
+            elif rl.get("found") is True:
+                is_active = True
+                seeding = _nonneg_int(rl.get("seeding_torrents"))
+                if seeding:
+                    role = f"currently seeding <strong>{seeding}</strong> of them"
+                elif _nonneg_int(rl.get("seed_count")):
+                    role = "seeded in the past but was not sharing at the latest scan"
+                else:
+                    role = "leecher role only (downloading, not sharing)"
+                summary = (f"Seen in <strong>{_nonneg_int(rl.get('torrent_total'))}</strong> ransomware leak torrent swarm(s) across "
+                           f"<strong>{_nonneg_int(rl.get('group_total'))}</strong> group(s); {role}.")
+            else:
+                summary = "This IP was not seen in the ransomware leak torrent swarms Ransomlook tracks."
 
         # 37. Ransomlook
         elif lower_id == "ransomlook":

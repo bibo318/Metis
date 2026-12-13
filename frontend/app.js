@@ -3841,6 +3841,7 @@ document.addEventListener('DOMContentLoaded', () => {
             { id: 'feodotracker', label: 'Feodo Tracker', icon: 'fa-solid fa-spider', key: null },
             { id: 'internetdb', label: 'Shodan InternetDB', icon: 'fa-solid fa-door-open', key: null },
             { id: 'mnemonic_pdns', label: 'Mnemonic Passive DNS', icon: 'fa-solid fa-clock-rotate-left', key: null },
+            { id: 'ransomlook', label: 'RansomLook.io', icon: 'fa-solid fa-magnifying-glass-dollar', key: null },
             { id: 'criminalip', label: 'Criminal IP', icon: 'fa-solid fa-fingerprint', key: 'criminalip' },
 
 
@@ -25210,159 +25211,6 @@ const KEY_STORE = {
 
 
 
-    const renderRansomLookIP = (data) => {
-
-
-
-        if (!data || data.error || (!data.torrent && !data.timeline)) {
-
-
-
-            return renderSourceFailure(data, 'Không tìm thấy dữ liệu Torrent Telemetry cho IP này');
-
-
-
-        }
-
-
-
-        let html = '';
-
-
-
-
-
-
-
-        if (data.torrent && Array.isArray(data.torrent) && data.torrent.length > 0) {
-
-
-
-            html += `<div style="margin-bottom: 15px;">
-
-
-
-                <div style="font-weight: 700; color: var(--accent); margin-bottom: 8px;"><i class="fa-solid fa-tower-broadcast" style="margin-right: 6px;"></i>Active Swarm Participation (${data.torrent.length})</div>
-
-
-
-                <div style="max-height: 200px; overflow-y:auto; border: 1px solid rgba(255,255,255,0.1); border-radius:8px; background: rgba(0,0,0,0.15);" class="dark-scroll">
-
-
-
-            `;
-
-
-
-            for (const t of data.torrent) {
-
-
-
-                html += `<div style="padding: 10px; border-bottom: 1px solid rgba(255,255,255,0.05); display: flex; flex-direction: column; gap: 4px;">
-
-
-
-                    <div style="font-weight: 700; font-size: 0.9rem; color: var(--text-main);">${esc(t.group)}</div>
-
-
-
-                    <div style="font-family: 'JetBrains Mono', monospace; font-size: 0.75rem; color: var(--text-muted); word-break: break-all;">InfoHash: ${esc(t.infohash)}</div>
-
-
-
-                    <div style="font-size: 0.75rem; color: var(--text-muted);">ASN: ${esc(t.asn)} | Quốc gia: ${esc(t.country)} | Loại: ${esc(t.connection_type)}</div>
-
-
-
-                </div>`;
-
-
-
-            }
-
-
-
-            html += `</div></div>`;
-
-
-
-        }
-
-
-
-
-
-
-
-        if (data.timeline && Array.isArray(data.timeline) && data.timeline.length > 0) {
-
-
-
-            html += `<div style="margin-top: 15px;">
-
-
-
-                <div style="font-weight: 700; color: var(--accent); margin-bottom: 8px;"><i class="fa-solid fa-clock-rotate-left" style="margin-right: 6px;"></i>Timeline Events (${data.timeline.length})</div>
-
-
-
-                <div style="max-height: 250px; overflow-y:auto; border: 1px solid rgba(255,255,255,0.1); border-radius:8px; background: rgba(0,0,0,0.15); padding: 10px;" class="dark-scroll">
-
-
-
-                    <ul style="list-style: none; padding-left: 0; margin: 0;">
-
-
-
-            `;
-
-
-
-            for (const ev of data.timeline) {
-
-
-
-                html += `<li style="margin-bottom: 8px; font-size: 0.8rem; color: var(--text-main); display: flex; gap: 10px;">
-
-
-
-                    <span style="color: var(--accent); white-space: nowrap; font-family: 'JetBrains Mono', monospace;">${esc(ev.timestamp)}</span>
-
-
-
-                    <span>${esc(ev.event)} ${ev.group ? `(<span style="color: var(--danger); font-weight: bold;">${esc(ev.group)}</span>)` : ''}</span>
-
-
-
-                </li>`;
-
-
-
-            }
-
-
-
-            html += `</ul></div></div>`;
-
-
-
-        }
-
-
-
-
-
-
-
-        if (!html) return `<div class="hash-intel-empty">Không có telemetry Torrent cho IP này.</div>`;
-
-
-
-        return html;
-
-
-
-    };
 
 
 
@@ -48716,6 +48564,121 @@ const renderVtExtendedInfo = (data) => {
             <div style="max-height:420px;overflow-y:auto;">${scanTable(['Truy vấn', 'Loại', 'Trả lời', 'Số lần', 'Thấy đầu', 'Thấy cuối'], rows)}</div>
             ${sampleNote}
             <div style="font-size:0.74rem;color:var(--text-muted);">${esc(meaning)} Lịch sử phân giải không có nghĩa là độc hại, và không thấy cũng không có nghĩa là sạch. Bấm một tên hoặc IP để nạp vào ô tìm kiếm, rồi nhấn Enter để tra.</div>
+            ${credit}
+        </div>`;
+    };
+
+    // ── RansomLook.io: telemetry torrent của một IP ──
+    // Backend (query_ransomlook_ip) trả {found, source, ip, service_url, seen_count, seed_count, torrent_total, seeding_torrents, group_total, sampled, latest_scan, asn, asn_org, country, ptr,
+    // groups: [{group, torrents, seeding, last_scan}], torrents: [{name, infohash, groups, seeder, peers, last_scan}], timeline: [{day, seen, seed}], timeline_failed}, hoặc {found: false, skipped?, message}, hoặc {error}.
+    // Seeder là bên đang giữ và chia sẻ đủ dữ liệu rò rỉ của một nhóm ransomware nên mới là tín hiệu đáng chú ý; chỉ thấy ở vai trò leecher là đã tải về, có thể là nhà nghiên cứu hay bot theo dõi.
+    // Tên torrent thường là tên nạn nhân và do bên thứ ba đặt: mọi chuỗi đi qua scanText trước khi vào HTML, không dựng liên kết nào từ tên torrent hay infohash (infohash dài 40 ký tự hex
+    // trùng dạng SHA-1 nhưng KHÔNG phải mã băm tệp nên cố ý không thành liên kết pivot); chỉ tên máy chủ PTR đúng dạng chặt mới thành liên kết pivot, và pivot chỉ NẠP chỉ báo vào ô tìm kiếm.
+    const RANSOMLOOK_MAX_GROUPS = 15;
+    const RANSOMLOOK_MAX_TORRENTS = 25;
+    const renderRansomLookIP = (data) => {
+        if (!data) return renderNoData('Không có dữ liệu Torrent Telemetry của RansomLook.io');
+        if (data.error) return renderSourceFailure(data, 'Không có dữ liệu Torrent Telemetry của RansomLook.io');
+        const attr = (v) => esc(v).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        const mono = 'font-family:var(--font-mono);';
+        const rawUrl = typeof data.service_url === 'string' && /^https:\/\/www\.ransomlook\.io\/api\/torrent\/ip\/[0-9A-Fa-f:.]{2,45}$/.test(data.service_url) ? data.service_url : '';
+        const credit = `<div style="font-size:0.72rem;color:var(--text-muted);margin-top:2px;">Nguồn: <a href="https://www.ransomlook.io/" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">RansomLook.io</a>, API công khai không cần khóa.${rawUrl ? ` <a href="${attr(rawUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">Xem dữ liệu thô (JSON)</a>.` : ''}</div>`;
+        const info = (message) => `<div style="display:flex;flex-direction:column;gap:8px;">
+                <div class="hash-intel-empty" style="display:flex;align-items:center;gap:8px;"><i class="fa-solid fa-circle-info" style="color:#94a3b8;"></i><span>${message}</span></div>
+                ${credit}
+            </div>`;
+        if (data.skipped === true) return info('Không tra IP nội bộ hay dành riêng: Metis không gửi những địa chỉ này tới RansomLook.io.');
+        if (data.found === false) return info('RansomLook.io chưa thấy IP này trong swarm của các torrent rò rỉ dữ liệu mà họ theo dõi. Trình thu thập của họ chỉ phủ một phần Internet nên điều đó không có nghĩa là IP an toàn.');
+        if (data.found !== true) return renderNoData('Không có dữ liệu Torrent Telemetry của RansomLook.io');
+        const count = (v) => (Number.isInteger(v) && v >= 0 ? v : 0);
+        const num = (v) => String(count(v)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+        const when = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(v) ? `${v.slice(0, 10)} ${v.slice(11, 16)} UTC` : '');
+        const isHost = (v) => v.length <= 253 && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$/i.test(v);
+        const smallChip = 'background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);border-radius:10px;padding:1px 8px;font-size:0.72rem;';
+        const bigChip = 'background:rgba(148,163,184,0.14);border:1px solid rgba(148,163,184,0.4);color:var(--text-main);padding:3px 12px;border-radius:20px;font-size:0.78rem;font-weight:700;';
+        const warnChip = 'background:rgba(245,158,11,0.14);border:1px solid rgba(245,158,11,0.5);color:var(--text-main);padding:3px 12px;border-radius:20px;font-size:0.78rem;font-weight:700;';
+        const noteStyle = 'font-size:0.78rem;color:var(--text-muted);';
+        const seen = count(data.seen_count);
+        const seedEver = count(data.seed_count);
+        const seedingNow = count(data.seeding_torrents);
+        const torrentTotal = count(data.torrent_total);
+        const groupTotal = count(data.group_total);
+        const groups = scanRecords(data.groups).slice(0, RANSOMLOOK_MAX_GROUPS);
+        const torrents = scanRecords(data.torrents).slice(0, RANSOMLOOK_MAX_TORRENTS);
+        const groupRows = groups.map((g) => {
+            const name = scanText(g.group, 60);
+            return [name ? `<b>${esc(name)}</b>` : scanDim('không rõ nhóm'), `<span style="${mono}">${num(g.torrents)}</span>`, count(g.seeding) ? `<span style="${mono}font-weight:700;">${num(g.seeding)}</span>` : scanDim('0'), esc(when(g.last_scan))];
+        });
+        const torrentRows = torrents.map((t) => {
+            const hash = typeof t.infohash === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(t.infohash) ? t.infohash : '';
+            const names = (Array.isArray(t.groups) ? t.groups : []).map((x) => scanText(x, 60)).filter(Boolean).join(', ');
+            return [
+                scanText(t.name, 80) ? `<span style="word-break:break-all;">${esc(scanText(t.name, 80))}</span>` : '',
+                esc(names),
+                t.seeder === true ? `<span title="Đang giữ đủ dữ liệu và chia sẻ cho các peer khác" style="background:rgba(245,158,11,0.14);border:1px solid rgba(245,158,11,0.5);border-radius:10px;padding:1px 8px;font-size:0.72rem;font-weight:700;">Seeder</span>` : scanDim('Leecher'),
+                Number.isInteger(t.peers) && t.peers >= 0 ? `<span style="${mono}">${t.peers}</span>` : '',
+                esc(when(t.last_scan)),
+                hash ? `<span title="${attr(hash)}" style="${mono}">${esc(hash.slice(0, 12))}…</span>` : '',
+            ];
+        }).filter((cells) => cells[0] || cells[5]);
+        const days = (Array.isArray(data.timeline) ? data.timeline : []).filter((d) => d && typeof d === 'object' && /^\d{4}-\d{2}-\d{2}$/.test(d.day) && Number.isInteger(d.seen) && d.seen >= 0 && Number.isInteger(d.seed) && d.seed >= 0).slice(-31);
+        // Biểu đồ cột 30 ngày: cột xám là số lần thấy IP mỗi ngày (từ đường cơ sở, cao tối đa bằng ngày đỉnh); ngày có lần ở vai trò seeder đổi sang màu hổ phách VÀ có thêm chấm tròn bên dưới,
+        // nên không chỉ dựa vào màu. Mỗi cột có tooltip và nhãn truy cập; bảng số liệu là bản thay thế đầy đủ.
+        const plotHeight = 44;
+        const peak = Math.max(1, ...days.map((d) => d.seen));
+        const columns = days.map((d) => {
+            const seeded = d.seed > 0;
+            const label = `${d.day}: ${num(d.seen)} lần thấy${seeded ? `, ${num(d.seed)} lần ở vai trò seeder` : ''}`;
+            const height = d.seen > 0 ? Math.max(3, Math.round(plotHeight * d.seen / peak)) : 2;
+            return `<div title="${attr(label)}" aria-label="${attr(label)}" role="img" style="flex:1 1 0;min-width:4px;max-width:24px;display:flex;flex-direction:column;">
+                <div style="height:${plotHeight}px;display:flex;align-items:flex-end;"><div style="width:100%;height:${height}px;border-radius:4px 4px 0 0;background:${seeded ? '#f59e0b' : 'rgba(148,163,184,0.7)'};opacity:${d.seen > 0 ? 1 : 0.45};"></div></div>
+                <div style="height:8px;margin-top:3px;display:flex;justify-content:center;"><span style="width:8px;height:8px;border-radius:50%;background:${seeded ? '#f59e0b' : 'transparent'};"></span></div>
+            </div>`;
+        }).join('');
+        const dayTable = days.length ? `<details style="font-size:0.78rem;"><summary style="cursor:pointer;color:var(--text-muted);">Xem dạng bảng</summary><div style="max-height:220px;overflow-y:auto;overflow-x:auto;"><table class="vt-table"><thead><tr><th>Ngày</th><th>Lần thấy</th><th>Lần ở vai trò seeder</th></tr></thead><tbody>${days.slice().reverse().map((d) => `<tr><td>${esc(d.day)}</td><td>${num(d.seen)}</td><td>${num(d.seed)}</td></tr>`).join('')}</tbody></table></div></details>` : '';
+        // Mỗi cột rộng tối đa 24px + khe 2px: khung biểu đồ chỉ rộng bằng các cột (31 ngày = 806px) để nhãn ngày đầu và cuối thẳng hàng với cột đầu và cuối thay vì nằm tận mép thẻ.
+        const chartWidth = Math.max(days.length * 26, 260);
+        const chart = days.length
+            ? `<div style="display:flex;flex-direction:column;gap:6px;max-width:${chartWidth}px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:0.74rem;color:var(--text-muted);">
+                    <span>${days.length} ngày gần nhất: số lần thấy IP mỗi ngày (cao nhất ${num(peak)})</span>
+                    <span style="display:flex;align-items:center;gap:10px;"><span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:rgba(148,163,184,0.7);margin-right:4px;vertical-align:-1px;"></span>có thấy IP</span>${days.some((d) => d.seed > 0) ? '<span><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#f59e0b;margin-right:4px;vertical-align:-1px;"></span>có lần là seeder</span>' : ''}</span>
+                </div>
+                <div style="position:relative;"><div style="position:absolute;left:0;right:0;top:${plotHeight}px;height:1px;background:rgba(255,255,255,0.12);"></div><div style="display:flex;gap:2px;align-items:flex-start;">${columns}</div></div>
+                <div style="display:flex;justify-content:space-between;font-size:0.7rem;color:var(--text-muted);${mono}"><span>${esc(days[0].day)}</span>${days.length > 1 ? `<span>${esc(days[days.length - 1].day)}</span>` : ''}</div>
+                ${dayTable}
+            </div>`
+            : (data.timeline_failed === true ? `<div style="${noteStyle}">Chưa lấy được biểu đồ hoạt động 30 ngày của IP này; tra lại sau ít phút để thử lại.</div>` : '');
+        const asn = typeof data.asn === 'string' && /^\d{1,10}$/.test(data.asn) ? `AS${data.asn}` : '';
+        const org = scanText(data.asn_org, 80);
+        const country = typeof data.country === 'string' && /^[A-Za-z]{2}$/.test(data.country) ? data.country.toUpperCase() : '';
+        const ptr = scanText(data.ptr, 253).toLowerCase();
+        const ptrCell = ptr ? (isHost(ptr) ? `<a href="#" class="pivot-link" data-type="domain" data-indicator="${attr(ptr)}" title="Nạp vào ô tìm kiếm" style="${mono}color:var(--accent);text-decoration:none;border-bottom:1px dashed var(--accent);word-break:break-all;">${esc(ptr)}</a>` : `<span style="${mono}word-break:break-all;">${esc(ptr)}</span>`) : '';
+        const latest = when(data.latest_scan);
+        const metaParts = [asn || org ? esc([asn, org].filter(Boolean).join(' · ')) : '', country ? esc(country) : '', ptrCell ? `PTR ${ptrCell}` : '', latest ? `lần quét gần nhất ${esc(latest)}` : ''].filter(Boolean);
+        const topGroups = groups.filter((g) => count(g.seeding) > 0).slice(0, 4).map((g) => scanText(g.group, 60)).filter(Boolean);
+        const meaning = seedingNow > 0
+            ? `<div style="background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.35);border-radius:6px;padding:8px 10px;font-size:0.78rem;"><i class="fa-solid fa-triangle-exclamation" style="color:#f59e0b;margin-right:6px;"></i>Ở lần quét gần nhất IP này đang là <b>seeder</b> của ${num(seedingNow)} torrent rò rỉ${topGroups.length ? ` (${esc(topGroups.join(', '))})` : ''}: nó giữ đủ dữ liệu và đang chia sẻ cho người khác. Đó là dấu hiệu đáng chú ý, thường là hạ tầng của nhóm hoặc máy chủ seedbox đi thuê, nhưng chưa phải bằng chứng: hãy đối chiếu nhà cung cấp, ASN và các nguồn khác.</div>`
+            : `<div style="${noteStyle}">${seedEver > 0 ? 'IP này từng là seeder nhưng ở lần quét gần nhất không còn chia sẻ torrent nào.' : 'IP này chỉ thấy ở vai trò leecher (đang tải xuống).'} Người tải về có thể là nhà nghiên cứu, nhà báo hay bot theo dõi, nên chỉ riêng việc có mặt trong swarm chưa cho thấy IP liên quan tới nhóm nào.</div>`;
+        const cutGroups = groupTotal > groupRows.length ? `${groupRows.length} trên ${num(groupTotal)} nhóm` : '';
+        const cutTorrents = torrentTotal > torrentRows.length ? `${torrentRows.length} trên ${num(torrentTotal)} torrent` : '';
+        const sampleNote = cutGroups || cutTorrents
+            ? `<div style="${noteStyle}">Hiển thị ${[cutGroups, cutTorrents].filter(Boolean).join(' và ')}${cutTorrents ? ' (torrent đang chia sẻ xếp trước, rồi theo lần quét mới nhất)' : ''}. Dữ liệu đầy đủ nằm ở liên kết JSON thô bên dưới.</div>`
+            : '';
+        return `<div style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span title="Số lần IP xuất hiện trong các lần quét swarm của RansomLook.io, cộng dồn theo thời gian" style="${bigChip}"><i class="fa-solid fa-tower-broadcast" style="margin-right:4px;"></i>Thấy ${num(seen)} lần trong swarm</span>
+                ${seedingNow > 0 ? `<span title="Số torrent mà IP là seeder ở lần quét gần nhất" style="${warnChip}">Đang chia sẻ ${num(seedingNow)} torrent</span>` : ''}
+                ${seedEver > 0 ? `<span title="Số lần IP xuất hiện ở vai trò seeder, cộng dồn theo thời gian" style="${smallChip}"><b>${num(seedEver)}</b> lần là seeder</span>` : ''}
+                <span style="${smallChip}"><b>${num(torrentTotal)}</b> torrent · <b>${num(groupTotal)}</b> nhóm</span>
+            </div>
+            ${metaParts.length ? `<div style="${noteStyle}">${metaParts.join(' · ')}</div>` : ''}
+            ${meaning}
+            ${groupRows.length ? scanTable(['Nhóm ransomware', 'Torrent', 'Đang chia sẻ', 'Lần quét gần nhất'], groupRows) : ''}
+            ${chart}
+            ${torrentRows.length ? `<div style="max-height:420px;overflow-y:auto;">${scanTable(['Torrent', 'Nhóm', 'Vai trò', 'Peer', 'Lần quét', 'InfoHash'], torrentRows)}</div>` : ''}
+            ${sampleNote}
+            <div style="font-size:0.74rem;color:var(--text-muted);">Tên torrent thường là tên nạn nhân của một vụ rò rỉ: Metis không tải, không mở và không liên kết tới các torrent này. RansomLook.io chỉ theo dõi những swarm họ biết, nên không thấy IP cũng không có nghĩa là IP sạch.</div>
             ${credit}
         </div>`;
     };

@@ -227,6 +227,68 @@ test('Criminal IP: ánh xạ năm mức rủi ro, không phân biệt hoa thư�
     assert.strictEqual(V.compute(ip({ criminalip: cip('Moderate') })).level, 'suspicious');
 });
 
+test('RansomLook.io (IP): đang là seeder chỉ là tín hiệu yếu và không bao giờ cứng; chưa thấy, chỉ tải xuống, bị bỏ qua hay lỗi đều không phải bằng chứng', () => {
+    const rl = (extra = {}) => Object.assign({ source: 'RansomLook.io', ip: '203.0.113.9', found: true, seen_count: 40, seed_count: 6, torrent_total: 12, seeding_torrents: 3, group_total: 2,
+        groups: [{ group: 'akira', torrents: 9, seeding: 3 }, { group: 'clop', torrents: 3, seeding: 0 }] }, extra);
+    const read = (raw) => signalOf(V.compute(ip({ ransomlook: raw })), 'ransomlook');
+    const seeding = V.compute(ip({ ransomlook: rl() }));
+    assert.strictEqual(signalOf(seeding, 'ransomlook').state, 'hit');
+    near(signalOf(seeding, 'ransomlook').p, 0.3);
+    assert.strictEqual(signalOf(seeding, 'ransomlook').hard, false);
+    assert.strictEqual(signalOf(seeding, 'ransomlook').text, 'Đang là seeder của 3 torrent rò rỉ (2 nhóm ransomware: akira)', 'chỉ nêu nhóm đang được seed');
+    assert.strictEqual(seeding.level, 'weak', 'một mình RansomLook không bao giờ kết luận độc hại hay đáng ngờ');
+    assert.strictEqual(seeding.hard, false);
+    near(seeding.score, 0.3);
+    const past = read(rl({ seeding_torrents: 0 }));
+    assert.strictEqual(past.state, 'hit');
+    near(past.p, 0.15);
+    assert.strictEqual(past.text, 'Từng là seeder 6 lần trong swarm torrent rò rỉ (2 nhóm ransomware)');
+    const leecher = read(rl({ seeding_torrents: 0, seed_count: 0, groups: [{ group: 'akira', torrents: 9, seeding: 0 }] }));
+    assert.strictEqual(leecher.state, 'unknown', 'chỉ tải xuống có thể là nhà nghiên cứu hay nhà báo');
+    assert.strictEqual(leecher.text, 'Thấy trong swarm của 12 torrent rò rỉ (2 nhóm ransomware), chỉ ở vai trò tải xuống');
+    for (const raw of [{ source: 'RansomLook.io', ip: '8.8.8.8', found: false }, { found: false, skipped: true }, { found: 'true', seeding_torrents: 5 }, { found: 1, seeding_torrents: 5 }, {}, { seeding_torrents: 5 }]) {
+        assert.strictEqual(read(raw).state, 'unknown', JSON.stringify(raw));
+    }
+    assert.strictEqual(read({ error: 'RansomLook.io: timed out' }).state, 'error');
+    assert.strictEqual(read({ error: 'RansomLook.io: rate limited (429)', rate_limited: true }).state, 'error');
+    // Số đếm âm hay không phải số về 0 nên không tạo tín hiệu; chuỗi số vẫn đọc được như ở các nguồn khác (ThreatFox).
+    for (const bad of [-2, 'abc', '', null, NaN, Infinity, {}, [], true]) assert.strictEqual(read(rl({ seeding_torrents: bad, seed_count: bad })).state, 'unknown', String(bad));
+    assert.strictEqual(read(rl({ seeding_torrents: '3' })).state, 'hit');
+    assert.strictEqual(read(rl({ seeding_torrents: 2.6 })).text, 'Đang là seeder của 3 torrent rò rỉ (2 nhóm ransomware: akira)', 'số lẻ được làm tròn');
+});
+
+test('RansomLook.io (IP): kết hợp với tín hiệu khác, không làm loãng nguồn sạch và chỉ áp dụng cho IP', () => {
+    const rl = { source: 'RansomLook.io', found: true, seed_count: 6, torrent_total: 12, seeding_torrents: 3, group_total: 2, groups: [{ group: 'akira', torrents: 9, seeding: 3 }] };
+    assert.strictEqual(V.compute(ip({ threatfox: tf(30) })).level, 'weak');
+    const both = V.compute(ip({ ransomlook: rl, threatfox: tf(30) }));
+    assert.strictEqual(both.level, 'suspicious', 'hai tín hiệu yếu cộng lại thành đáng ngờ');
+    near(both.score, 0.49);
+    assert.strictEqual(both.hard, false);
+    const strong = V.compute(ip({ ransomlook: rl, threatfox: tf(100) }));
+    assert.strictEqual(strong.level, 'malicious');
+    assert.strictEqual(strong.hard, true, 'tín hiệu cứng đến từ ThreatFox');
+    assert.strictEqual(signalOf(strong, 'ransomlook').hard, false);
+    // Không thấy IP không tính là nguồn đã quan sát, nên không đẩy kết quả sang "chưa thấy dấu hiệu" cũng không làm loãng.
+    const base = V.compute(ip({ threatfox: tfNone, virustotal: vt(0) }));
+    const withRl = V.compute(ip({ threatfox: tfNone, virustotal: vt(0), ransomlook: { source: 'RansomLook.io', found: false } }));
+    assert.strictEqual(withRl.observed, base.observed);
+    assert.strictEqual(withRl.level, base.level);
+    assert.strictEqual(withRl.score, base.score);
+    assert.strictEqual(V.compute(ip({ ransomlook: { found: false } })).level, 'insufficient');
+    for (const type of ['domain', 'url', 'hash']) assert.deepStrictEqual(ids(V.compute({ type, virustotal: vt(0), ransomlook: rl })), ['virustotal'], `${type}: RansomLook chỉ cho IP`);
+    // Tên nhóm là dữ liệu của bên thứ ba: tối đa 3 nhóm, mỗi tên cắt ngắn, cả câu không vượt giới hạn.
+    const many = V.compute(ip({ ransomlook: { ...rl, group_total: 9, groups: ['a', 'b', 'c', 'd', 'e'].map((g) => ({ group: g.repeat(60), torrents: 1, seeding: 1 })) } }));
+    const text = signalOf(many, 'ransomlook').text;
+    assert.ok(text.length <= 140, text.length);
+    assert.ok(!text.includes('d'.repeat(10)), 'chỉ lấy tối đa 3 nhóm');
+    const named = V.compute(ip({ ransomlook: { ...rl, group_total: 5, groups: ['g1', 'g2', 'g3', 'g4', 'g5'].map((g) => ({ group: g, torrents: 1, seeding: 1 })) } }));
+    assert.strictEqual(signalOf(named, 'ransomlook').text, 'Đang là seeder của 3 torrent rò rỉ (5 nhóm ransomware: g1, g2, g3)', 'ba nhóm đầu, tên không bị cắt');
+    for (const raw of [{ found: true, groups: 'x', seeding_torrents: 2 }, { found: true, groups: [null, 5, 'x', { group: { a: 1 }, seeding: 2 }], seeding_torrents: 2 }, { found: true, seeding_torrents: 2, group_total: {} }]) {
+        assert.doesNotThrow(() => V.compute(ip({ ransomlook: raw })), JSON.stringify(raw));
+        assert.strictEqual(signalOf(V.compute(ip({ ransomlook: raw })), 'ransomlook').state, 'hit', JSON.stringify(raw));
+    }
+});
+
 test('MalwareBazaar và URLhaus: có trong kho mã độc là tín hiệu cứng khi đang hoạt động', () => {
     const mb = (r) => signalOf(V.compute({ type: 'hash', malwarebazaar: r }), 'malwarebazaar');
     const found = V.compute({ type: 'hash', malwarebazaar: { query_status: 'ok', data: [{ signature: 'AgentTesla', sha256_hash: 'a' }] } });
@@ -1032,7 +1094,7 @@ test('tên trường đọc ở verdict.js có thật trong backend (chống l�
 test('khóa nhà cung cấp trong verdict.js trùng với khóa mà do_*_intel đặt trong kết quả', () => {
     const py = read('backend', 'intel_query.py');
     const expected = {
-        ip: ['feodotracker', 'threatfox', 'virustotal', 'abuseipdb', 'greynoise', 'criminalip'],
+        ip: ['feodotracker', 'threatfox', 'virustotal', 'abuseipdb', 'greynoise', 'criminalip', 'ransomlook'],
         domain: ['threatfox', 'virustotal', 'criminalip', 'rdap'],
         url: ['urlhaus', 'threatfox', 'virustotal'],
         hash: ['malwarebazaar', 'threatfox', 'virustotal', 'circl_hashlookup', 'cymru_mhr'],
@@ -1049,7 +1111,7 @@ test('providers: bảng nhà cung cấp công khai khớp với những gì comp
     // Tra cứu hàng loạt chỉ hỏi các nguồn này; lệch bảng thì nó hỏi thừa hoặc bỏ sót nguồn mà banner sẽ đọc.
     assert.ok(Array.isArray(V.providers) || Object.isFrozen(V.providers));
     const expected = {
-        ip: ['feodotracker', 'threatfox', 'virustotal', 'abuseipdb', 'greynoise', 'criminalip'],
+        ip: ['feodotracker', 'threatfox', 'virustotal', 'abuseipdb', 'greynoise', 'criminalip', 'ransomlook'],
         domain: ['threatfox', 'virustotal', 'criminalip', 'rdap'],
         url: ['urlhaus', 'threatfox', 'virustotal'],
         hash: ['malwarebazaar', 'threatfox', 'virustotal', 'circl_hashlookup', 'cymru_mhr'],
@@ -1070,7 +1132,7 @@ test('providers: bảng nhà cung cấp công khai khớp với những gì comp
     assert.deepStrictEqual(Object.fromEntries(table.map((p) => [p.id, p.label])), {
         feodotracker: 'Feodo Tracker', malwarebazaar: 'MalwareBazaar', urlhaus: 'URLhaus', threatfox: 'ThreatFox',
         virustotal: 'VirusTotal', abuseipdb: 'AbuseIPDB', greynoise: 'GreyNoise', criminalip: 'Criminal IP',
-        circl_hashlookup: 'CIRCL hashlookup', cymru_mhr: 'Team Cymru MHR', rdap: 'RDAP',
+        circl_hashlookup: 'CIRCL hashlookup', cymru_mhr: 'Team Cymru MHR', rdap: 'RDAP', ransomlook: 'RansomLook.io',
     }, 'nhãn hiển thị là tên nguồn, không phải mã nội bộ');
 });
 
