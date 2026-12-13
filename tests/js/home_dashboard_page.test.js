@@ -307,6 +307,9 @@ async function expectNoMoreIntelCalls(env, n, message) {
     await sleep(700);
     assert.strictEqual(intelCallsOf(env).length, n, message);
 }
+// Đợi lần tải đang chạy xong (dòng trạng thái từ "Đang tải..." thành "Cập nhật: ..."). expectIntelCalls chỉ đợi yêu cầu ĐI, chưa đợi nó VỀ; hẹn giờ gặp lần tải còn dở
+// thì dùng chung nó và không gọi thêm (đúng thiết kế), nên tua đồng hồ trước lúc đó là cuộc đua của chính bài test (máy bận là lệch: 3 !== 4).
+const loadSettled = (env) => env.page.waitForFunction(() => /^Cập nhật/.test(document.getElementById('home-dash-refresh-status').textContent), null, { timeout: 10000 });
 
 test('dòng trạng thái ghi giờ dựng của dữ liệu (generated_at); thiếu hoặc hỏng thì dùng giờ hiện tại', { timeout: 90000 }, async (t) => {
     const cases = [
@@ -359,6 +362,7 @@ test('hẹn giờ 5 phút chỉ tải lại khi khung Trang chủ đang hiện v
         await tick();
         await expectIntelCalls(env, 2, 'Trang chủ đang hiện: hẹn giờ phải tải lại');
         assert.deepStrictEqual(JSON.parse(intelCallsOf(env)[1].body), { range: 'today', max_age: 240 });
+        await loadSettled(env);
 
         // 2) Sang trang khác bằng thanh điều hướng thật (ẩn khung Trang chủ): đến hạn cũng không được gọi chục nguồn ngoài vô ích.
         await env.page.evaluate(() => document.querySelector('.nav-item[data-tab="ioc-search"]').click());
@@ -369,8 +373,10 @@ test('hẹn giờ 5 phút chỉ tải lại khi khung Trang chủ đang hiện v
         // 3) Về Trang chủ: tự tải một lần khi mở (lời gọi thường), rồi hẹn giờ lại hoạt động.
         await env.page.evaluate(() => document.getElementById('nav-item-home').click());
         await expectIntelCalls(env, 3, 'mở lại Trang chủ thì tải');
+        await loadSettled(env);
         await tick();
         await expectIntelCalls(env, 4, 'hiện lại rồi thì hẹn giờ lại tải');
+        await loadSettled(env);
 
         // 4) Tab trình duyệt bị ẩn (người dùng đang ở cửa sổ khác): không tải; hiện lại thì tải.
         await env.page.evaluate(() => Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }));
